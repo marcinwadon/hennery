@@ -99,7 +99,7 @@ tool_args! {
     }
 }
 tool_args! {
-    /// Start one independently configured direct child, without provider fallback.
+    /// Start one independently configured session, without provider fallback.
     pub struct SpawnArgs {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub worktree_base: Option<String>,
@@ -140,6 +140,13 @@ tool_args! {
     pub struct StatusArgs {
         pub child_id: String,
         pub operation_key: Option<String>,
+    }
+}
+tool_args! {
+    /// Read the receipt for a standalone session created by this caller.
+    pub struct CreationStatusArgs {
+        #[schemars(length(min = 1, max = 128))]
+        pub operation_key: String,
     }
 }
 tool_args! {
@@ -234,7 +241,7 @@ impl<'de> Deserialize<'de> for OperationState {
 }
 
 /// Self-contained tool argument schemas for MCP discovery.
-pub fn argument_schemas() -> [(&'static str, serde_json::Value); 7] {
+pub fn argument_schemas() -> [(&'static str, serde_json::Value); 9] {
     macro_rules! schema {
         ($name:literal, $ty:ty) => {
             (
@@ -251,5 +258,7 @@ pub fn argument_schemas() -> [(&'static str, serde_json::Value); 7] {
         schema!("session_status", StatusArgs),
         schema!("session_list", ListArgs),
         schema!("session_close", CloseArgs),
+        schema!("session_create", SpawnArgs),
+        schema!("session_create_status", CreationStatusArgs),
     ]
 }

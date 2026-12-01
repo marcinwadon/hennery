@@ -144,7 +144,8 @@ impl Store {
                 AND sh.revoked_at IS NULL AND th.revoked_at IS NULL AND h.access='read_write' AND h.revision=p.revision
                 AND NOT EXISTS(SELECT 1 FROM purged_hats x WHERE x.owner_id = ?1 AND x.hat_id=p.hat_id))",
                 params![self.owner_id(),operation_id,session_id,target],|r|r.get(0))?;
-            if !allowed {
+            if !allowed && !self.standalone_origin_in(tx, target, operation_id, session_id)? {
+                self.fail_unstarted_standalone_in(tx, target, id, "peer_access_changed")?;
                 self.fail_operator_item_in(tx, id, "peer_access_changed")?;
                 return Ok(None);
             }

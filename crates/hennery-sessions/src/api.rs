@@ -670,7 +670,7 @@ pub(crate) async fn start_in_hat(
 
 /// Every model, mode and axis the request leaves unset takes the saved
 /// default; what it names wins. Cache retention is not a saved default.
-fn fill_defaults(config: &mut SessionConfig, defaults: SessionConfig) {
+pub(crate) fn fill_defaults(config: &mut SessionConfig, defaults: SessionConfig) {
     if config.model.is_none() {
         config.model = defaults.model;
     }

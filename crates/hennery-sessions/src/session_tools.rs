@@ -36,17 +36,26 @@ pub async fn execute(
     args: Value,
 ) -> Result<Value> {
     let call = decode_tool(name, &args)?;
+    let standalone = matches!(call, ToolCall::Create(_));
     let digest = call.request_digest();
     let caller = state
         .store
         .session_tool_context(identity, revision, true)?
         .ok_or_else(|| anyhow::anyhow!("session_starting"))?;
-    if let Some(key) = call.operation_key().filter(|_| !matches!(call, ToolCall::Status(_)))
-        && let Some(receipt) = state.store.delegation_retry(identity, revision, key, &digest)?
-    {
-        return Ok(serde_json::to_value(receipt)?);
+    if let ToolCall::CreationStatus(args) = &call {
+        return state.store.standalone_status(identity, revision, &args.operation_key);
+    }
+    if let Some(key) = call.operation_key().filter(|_| !matches!(call, ToolCall::Status(_))) {
+        if standalone {
+            if let Some(receipt) = state.store.standalone_retry(identity, revision, key, &digest)? {
+                return Ok(receipt);
+            }
+        } else if let Some(receipt) = state.store.delegation_retry(identity, revision, key, &digest)? {
+            return Ok(serde_json::to_value(receipt)?);
+        }
     }
     match call {
+        ToolCall::CreationStatus(_) => unreachable!("handled above"),
         ToolCall::Capabilities(args) => {
             let cwd = checked_cwd(
                 state,
@@ -88,12 +97,18 @@ pub async fn execute(
                 },
             })?)
         }
-        ToolCall::Spawn(mut args) => {
+        ToolCall::Spawn(mut args) | ToolCall::Create(mut args) => {
             state.store.precheck_spawn(identity, revision, None)?;
             ensure!(
                 state.hub.has_capability(caller.host_id(), Capability::DelegationConfig),
                 "session_tools_unavailable"
             );
+            if standalone {
+                ensure!(
+                    state.hub.has_capability(caller.host_id(), Capability::OperatorResume),
+                    "session_tools_unavailable"
+                );
+            }
             let agent = args.agent.as_deref().unwrap_or(caller.agent());
             ensure!(
                 state.hub.runtime_ids(caller.host_id()).contains(&agent.to_string()),
@@ -132,7 +147,7 @@ pub async fn execute(
                 .get_for_spawn(state, caller.host_id(), caller.hat_id(), &cwd, agent)
                 .await?;
             let parent = state.store.find_session(caller.session_id())?;
-            if let Some(parent) = parent {
+            if let Some(parent) = parent.filter(|_| !standalone) {
                 if args.config.model.is_none() && agent == caller.agent() {
                     args.config.model = parent.config.model;
                 }
@@ -165,9 +180,27 @@ pub async fn execute(
                     });
                 }
             }
+            if standalone && let Some(defaults) = state.hosts.session_defaults(caller.hat_id(), agent)? {
+                crate::api::fill_defaults(&mut args.config, defaults.config);
+            }
             let required = crate::delegation_runtime::launch_configuration(&catalog, &args.config);
             ensure!(config_offered(&catalog, &required), "configuration_unavailable");
             let mcp = crate::api::mcp_context(state, caller.host_id(), agent)?;
+            let launch = crate::delegation_queue::DelegatedLaunch {
+                key: &args.operation_key,
+                agent,
+                cwd: &cwd,
+                brief: &args.brief,
+                name: args.name.as_deref(),
+                config: &required,
+                mcp,
+            };
+            if standalone {
+                state
+                    .store
+                    .queue_standalone_admitted(identity, revision, &digest, &launch, &operation)?;
+                return state.store.standalone_status(identity, revision, &args.operation_key);
+            }
             Ok(serde_json::to_value(state.store.queue_spawn_admitted(
                 identity,
                 revision,

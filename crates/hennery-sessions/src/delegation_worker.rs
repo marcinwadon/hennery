@@ -220,7 +220,9 @@ async fn drain_target(state: &AppState, target: &str) -> anyhow::Result<()> {
             read.unwrap_or_else(|_| crate::session_tools::unknown_catalog(session.agent.clone()))
         } else {
             let not_before = operation_not_before(&candidate.as_ref().expect("nonactive attach candidate").operation);
-            let catalog = if candidate.as_ref().is_some_and(|head| head.operator) {
+            // New agent-created sessions retain the host workspace-root fence.
+            // The independent queue class alone is not operator launch authority.
+            let catalog = if session.lifecycle != "starting" && candidate.as_ref().is_some_and(|head| head.operator) {
                 state
                     .catalogs
                     .get_for_operator_attach(

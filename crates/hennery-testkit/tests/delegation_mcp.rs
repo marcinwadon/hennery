@@ -341,7 +341,7 @@ impl Harness {
     }
 }
 #[tokio::test]
-async fn starting_discovery_stateless_protocol_and_seven_control_tools() {
+async fn starting_discovery_stateless_protocol_and_native_control_tools() {
     let h = Harness::new().await;
     for version in ["2025-03-26", "2025-06-18", "2025-11-25"] {
         let response = h.rpc(json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":version,"capabilities":{},"clientInfo":{"name":"fixture", "version":"1"}}})).await;
@@ -364,6 +364,8 @@ async fn starting_discovery_stateless_protocol_and_seven_control_tools() {
         names,
         [
             "session_capabilities",
+            "session_create",
+            "session_create_status",
             "session_spawn",
             "session_send",
             "session_status",

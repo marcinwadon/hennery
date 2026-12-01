@@ -487,6 +487,7 @@ END;",
     include_str!("external_steering.sql"),
     include_str!("workspaces.sql"),
     include_str!("peer_messages.sql"),
+    include_str!("standalone_starts.sql"),
 ];
 
 /// The most distinct (agent session id, roots) pairs a session records
@@ -3473,6 +3474,7 @@ impl Store {
                          AND lifecycle <> 'deleted')",
             params![self.owner, host_id, hat_id, cwd, session_id],
         )?;
+        self.delete_standalone_links_in(&tx, session_id)?;
         // Peer input uses the independent scheduler's self-source class. Walk
         // its real sender/recipient ledger before dropping either endpoint.
         // An operator edit belongs to the recipient; keep that input when only
