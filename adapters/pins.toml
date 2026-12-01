@@ -12,12 +12,12 @@
 
 # npm resolves the lockfiles as of this instant, so `lock` is reproducible.
 # Committed locks may include targeted security refreshes (packaging/README.md).
-npm_before = "2026-11-26T15:09:56Z"
+npm_before = "2026-12-01T10:51:24Z"
 
 [node]
 # Stable Node 24 runtime; refreshed with the agent set on 2026-10-28.
 # Security update 2026-10-22: CVE-2026-111497.
-version = "24.22.3"
+version = "24.23.0"
 
 [adapters.claude]
 # Adapter and SDK are pinned independently; see packaging/README.md.
@@ -57,7 +57,7 @@ title = "hennery"
 version = "1"
 
 [adapters.claude.overrides]
-"@anthropic-ai/claude-agent-sdk" = "0.3.332"
+"@anthropic-ai/claude-agent-sdk" = "0.3.333"
 
 [adapters.codex.overrides]
 "@openai/codex" = "0.172.0"
