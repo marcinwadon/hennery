@@ -120,7 +120,7 @@ impl Collector {
             panic!("the registration did not begin");
         };
         let options: CreationChallengeResponse = serde_json::from_value(options).unwrap();
-        let credential = WebauthnAuthenticator::new(SoftPasskey::new(true))
+        let credential = SoftPasskey::new(true)
             .do_registration(Url::parse(PUBLIC_URL).unwrap(), options)
             .unwrap();
         op.finish_passkey_registration(
