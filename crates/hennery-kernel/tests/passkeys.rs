@@ -28,8 +28,8 @@ const OTHER_CREATED_AT: i64 = i64::MAX;
 
 /// A software passkey that claims user verification, as a platform
 /// authenticator does after a fingerprint or a PIN.
-fn authenticator() -> WebauthnAuthenticator<SoftPasskey> {
-    WebauthnAuthenticator::new(SoftPasskey::new(true))
+fn authenticator() -> SoftPasskey {
+    SoftPasskey::new(true)
 }
 
 /// `op` set up at `public_url`, and the id of a session it signed in.
@@ -47,7 +47,7 @@ fn set_up(op: &Operator, public_url: &str) -> String {
 fn begin_registration(
     op: &Operator,
     session_id: &str,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
+    authenticator: &mut SoftPasskey,
     origin: &str,
     label: &str,
 ) -> (String, serde_json::Value) {
@@ -62,12 +62,7 @@ fn begin_registration(
 }
 
 /// Register a passkey labelled `label` at `PUBLIC_URL`.
-fn register(
-    op: &Operator,
-    session_id: &str,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
-    label: &str,
-) -> PasskeyRecord {
+fn register(op: &Operator, session_id: &str, authenticator: &mut SoftPasskey, label: &str) -> PasskeyRecord {
     let (ceremony_id, credential) = begin_registration(op, session_id, authenticator, PUBLIC_URL, label);
     op.finish_passkey_registration(session_id, &ceremony_id, &credential, NOW)
         .unwrap()
@@ -440,11 +435,7 @@ fn another_owners_passkeys_are_invisible_to_registration_and_the_list() {
 }
 
 /// The authenticator's answer to `options`, made at `origin`.
-fn assert_with(
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
-    origin: &str,
-    options: serde_json::Value,
-) -> serde_json::Value {
+fn assert_with(authenticator: &mut SoftPasskey, origin: &str, options: serde_json::Value) -> serde_json::Value {
     let options: RequestChallengeResponse = serde_json::from_value(options).unwrap();
     let assertion = authenticator
         .do_authentication(Url::parse(origin).unwrap(), options)
@@ -454,12 +445,7 @@ fn assert_with(
 
 /// A login begun at `now`: its ceremony id and the authenticator's answer,
 /// made at `origin`.
-fn begin_login(
-    op: &Operator,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
-    origin: &str,
-    now: i64,
-) -> (String, serde_json::Value) {
+fn begin_login(op: &Operator, authenticator: &mut SoftPasskey, origin: &str, now: i64) -> (String, serde_json::Value) {
     let Start::Begun { ceremony_id, options } = op.start_passkey_login(CLIENT, now).unwrap() else {
         panic!("the login did not begin");
     };
@@ -472,7 +458,7 @@ fn begin_login(
 fn begin_step_up(
     op: &Operator,
     session_id: &str,
-    authenticator: &mut WebauthnAuthenticator<SoftPasskey>,
+    authenticator: &mut SoftPasskey,
     now: i64,
 ) -> (String, serde_json::Value) {
     let Start::Begun { ceremony_id, options } = op.start_passkey_step_up(session_id, now).unwrap() else {
