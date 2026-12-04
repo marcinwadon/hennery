@@ -28,7 +28,8 @@ const CANDIDATES: &str = "SELECT e.event_id,e.session_id,e.kind,e.ts,s.host_id,s
  LEFT JOIN turns t ON t.owner_id = ?1 AND t.session_id = s.id AND t.turn_id = json_extract(e.body,'$.turn_id')
  LEFT JOIN events u ON u.owner_id = ?1 AND u.session_id = s.id AND u.kind = 'user_turn' AND u.applied = 1
     AND json_extract(u.body,'$.turn_id') = t.turn_id
- WHERE e.owner_id = ?1 AND e.applied = 1 AND e.event_id > ?4 AND e.event_id <= ?5
+ WHERE e.kind IN ('turn_ended','hat_reassigned','session_deleted')
+ AND e.owner_id = ?1 AND e.applied = 1 AND e.event_id > ?4 AND e.event_id <= ?5
  AND EXISTS(SELECT 1 FROM gw_connections c WHERE c.owner_id = ?1 AND c.id = ?3 AND c.hat_id = ?2)
  AND EXISTS(SELECT 1 FROM gw_mounts m JOIN hosts h ON h.owner_id = ?1 AND h.id = m.host_id
     WHERE m.owner_id = ?1 AND m.connection_id = ?3 AND m.host_id = s.host_id AND h.revoked_at IS NULL)
@@ -371,5 +372,78 @@ impl Store {
             )?),
             InputOrigin::PluginContext { .. } => Ok(false),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_work_is_independent_of_transcript_chunk_backlog() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("query.db");
+        let store = Store::open(&path).unwrap();
+        let _gateway = hennery_gateway::store::GatewayStore::open(&path).unwrap();
+        let conn = store.conn();
+        let owner = store.owner_id();
+        let hat: String = conn
+            .query_row("SELECT id FROM hats WHERE owner_id=?1 LIMIT 1", [owner], |r| r.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO hosts(id,owner_id,name,public_key,platform,host_version,default_hat_id,created_at)
+            VALUES('host',?1,'host','key','linux','test',?2,0)",
+            params![owner, hat],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions(id,host_id,agent,cwd,lifecycle,created_at,last_event_at,owner_id,hat_id)
+            VALUES('session','host','codex','/scratch','active','now','now',?1,?2)",
+            params![owner, hat],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO gw_connections(id,owner_id,slug,label,url,hat_id,cred_kind,internal_network,status_at,created_at,updated_at)
+            VALUES('connection',?1,'feed','feed','https://example.test/mcp',?2,'none',0,0,0,0)", params![owner,hat]).unwrap();
+        conn.execute(
+            "INSERT INTO gw_mounts(connection_id,host_id,owner_id) VALUES('connection','host',?1)",
+            [owner],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turns(turn_id,session_id,content,outcome,created_at,state,owner_id)
+            VALUES('turn','session','[]','completed','now','ended',?1)",
+            [owner],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO events(session_id,kind,body,ts,owner_id) VALUES('session','user_turn','{\"turn_id\":\"turn\"}','now',?1)", [owner]).unwrap();
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+            INSERT INTO events(session_id,kind,body,ts,owner_id) SELECT 'session','acp_update','{}','now',?1 FROM n",
+            [owner],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO events(session_id,kind,body,ts,owner_id)
+            VALUES('session','turn_ended','{\"turn_id\":\"turn\",\"outcome\":\"completed\"}','now',?1)",
+            [owner],
+        )
+        .unwrap();
+        let high: i64 = conn
+            .query_row("SELECT max(event_id) FROM events", [], |r| r.get(0))
+            .unwrap();
+        let mut stmt = conn.prepare(CANDIDATES).unwrap();
+        let ids = stmt
+            .query_map(params![owner, hat, "connection", 0, high, 0, 21], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(ids, vec![high]);
+        // VM instructions give a deterministic work bound, independent of CPU
+        // contention. Scanning 20,000 transcript chunks exceeds this by orders
+        // of magnitude, even though the page contains just one completed turn.
+        let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+        assert!(steps < 2_000, "candidate selection used {steps} VM instructions");
     }
 }

@@ -1,3 +1,6 @@
+-- Rewind plug-in paging indexes (v52) before historical fixtures.
+DROP INDEX events_plugin_candidates;
+DROP INDEX events_plugin_operator_input;
 -- Rewind independent standalone starts (v51).
 DROP TABLE standalone_starts;
 -- Rewind independent peer messages (v50) before historical fixtures.

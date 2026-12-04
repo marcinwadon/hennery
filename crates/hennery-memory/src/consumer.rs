@@ -113,13 +113,20 @@ impl Consumer {
     pub async fn poll(&self, store: &Store, key: &MasterKey, id: &str) -> Result<bool> {
         let job = store.job(key, id)?;
         let result = tokio::time::timeout(Duration::from_secs(20 * 60), self.run(store, &job)).await;
-        match result {
-            Ok(Ok(more)) => Ok(more),
-            _ => {
-                store.failed(&job, true);
-                anyhow::bail!("activity unavailable")
-            }
-        }
+        let reason = match result {
+            Ok(Ok(more)) => return Ok(more),
+            Ok(Err(error)) => match error.downcast_ref::<reqwest::Error>() {
+                Some(error) if error.is_timeout() => "request_timeout",
+                Some(_) => "request_failed",
+                None => "projection_failed",
+            },
+            Err(_) => "poll_timeout",
+        };
+        store.failed(&job, true);
+        // Never log upstream errors, URLs or grant credentials. The namespace
+        // and a fixed category make a stale feed diagnosable without secrets.
+        eprintln!("memory synchronization unavailable: namespace={id} reason={reason}");
+        anyhow::bail!("activity unavailable")
     }
     async fn request(&self, job: &Job, path: &str, after: Option<&str>, post: bool) -> Result<Vec<u8>> {
         let mut url = Url::parse(&job.config.collector_url)?;

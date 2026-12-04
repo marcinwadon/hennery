@@ -488,6 +488,12 @@ END;",
     include_str!("workspaces.sql"),
     include_str!("peer_messages.sql"),
     include_str!("standalone_starts.sql"),
+    // Keep plug-in paging independent of the volume of tool/transcript chunks.
+    "CREATE INDEX events_plugin_candidates ON events(owner_id,event_id)
+     WHERE applied=1 AND kind IN ('turn_ended','hat_reassigned','session_deleted');
+     CREATE INDEX events_plugin_operator_input
+     ON events(owner_id,session_id,json_extract(body,'$.turn_id'),event_id)
+     WHERE applied=1 AND kind='user_turn';",
 ];
 
 /// The most distinct (agent session id, roots) pairs a session records
