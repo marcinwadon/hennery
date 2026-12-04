@@ -195,7 +195,7 @@ export type RuntimeProfile = "claude" | "codex" | "claude_own_cli" | "generic" |
 export type CapabilitiesArgs = { agent: string | null, cwd: string | null, };
 
 /**
- * Start one independently configured direct child, without provider fallback.
+ * Start one independently configured session, without provider fallback.
  */
 export type SpawnArgs = { worktree_base?: string | null, operation_key: string, cwd: string, brief: string, name: string | null, agent: string | null, config: SessionConfig, };
 
@@ -218,6 +218,11 @@ content: unknown | null, };
  * Read a direct child's state, optionally selecting one operation receipt.
  */
 export type StatusArgs = { child_id: string, operation_key: string | null, };
+
+/**
+ * Read the receipt for a standalone session created by this caller.
+ */
+export type CreationStatusArgs = { operation_key: string, };
 
 /**
  * Page direct children only, never owner-wide sessions or grandchildren.

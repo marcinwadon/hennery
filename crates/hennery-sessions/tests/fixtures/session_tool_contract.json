@@ -31,7 +31,7 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "SpawnArgs",
-        "description": "Start one independently configured direct child, without provider fallback.",
+        "description": "Start one independently configured session, without provider fallback.",
         "type": "object",
         "properties": {
           "operation_key": {
@@ -260,6 +260,115 @@
           "operation_key",
           "child_id"
         ]
+      }
+    },
+    {
+      "name": "session_create",
+      "description": "Start a standalone session on this host in the same hat with an initial brief. It is an ordinary operator session, never a child: closing the caller does not close it. Choose runtime/model/mode from session_capabilities; omitted settings use hat/runtime defaults. The initial brief waits for confirmed configuration and is attributed to the creating peer. worktree_base optionally creates an isolated checkout. Requires the existing session-tools execution grant and shares its start limits. Read session_create_status with the operation_key after uncertain delivery; use peer tools for subsequent collaboration when enabled. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "SpawnArgs",
+        "description": "Start one independently configured session, without provider fallback.",
+        "type": "object",
+        "properties": {
+          "operation_key": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigFields"
+          },
+          "worktree_base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "operation_key",
+          "cwd",
+          "brief",
+          "config"
+        ],
+        "$defs": {
+          "ConfigFields": {
+            "description": "Object-only strict decoding/schema adapter for the shared session config.",
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "mode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "axes": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/ConfigValue"
+                },
+                "default": {}
+              }
+            },
+            "additionalProperties": false
+          },
+          "ConfigValue": {
+            "description": "The value of one config option (ACP `session/set_config_option`): a\nselect's value id, or a boolean toggle's state.",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "session_create_status",
+      "description": "Read the durable receipt for one standalone session you created using its operation_key. Does not grant child controls or acknowledge operator attention. Completion of a turn is not proof of task completion.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "operation_key"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "CreationStatusArgs",
+        "description": "Read the receipt for a standalone session created by this caller."
       }
     }
   ]

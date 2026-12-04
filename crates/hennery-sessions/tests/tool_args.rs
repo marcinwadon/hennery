@@ -43,7 +43,7 @@ fn discovery_allows_non_asking_modes_and_explains_child_permission_requests() {
 }
 
 #[test]
-fn all_seven_tools_decode_and_discover_generated_strict_schemas() {
+fn all_native_tools_decode_and_discover_strict_schemas() {
     let cases = [
         ("session_capabilities", json!({})),
         ("session_spawn", spawn()),
@@ -56,12 +56,14 @@ fn all_seven_tools_decode_and_discover_generated_strict_schemas() {
             json!({"operation_key":"a", "child_id":"child", "pending_id":"question", "action":"accept", "content":{}}),
         ),
         ("session_status", json!({"child_id":"child"})),
+        ("session_create", spawn()),
+        ("session_create_status", json!({"operation_key":"creation"})),
         ("session_list", json!({"limit":100})),
         ("session_close", json!({"operation_key":"c", "child_id":"child"})),
     ];
     let listed = discovery();
     let tools = listed["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 7);
+    assert_eq!(tools.len(), 9);
     for (name, args) in cases {
         let call = decode_tool(name, &args).unwrap();
         assert_eq!(call.name(), name);
@@ -92,6 +94,8 @@ fn every_argument_and_nested_config_requires_exact_object_fields() {
     for value in [json!([]), json!(null), json!(false), json!("bad")] {
         for name in [
             "session_capabilities",
+            "session_create",
+            "session_create_status",
             "session_spawn",
             "session_send",
             "session_answer",

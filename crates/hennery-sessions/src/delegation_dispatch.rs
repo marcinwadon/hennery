@@ -263,7 +263,7 @@ impl Store {
         };
         let config: SessionConfig = serde_json::from_str(&required)?;
         if catalog.agent != agent
-            || !(operator && config == SessionConfig::default()
+            || !(operator && !new_start && config == SessionConfig::default()
                 || crate::delegation_runtime::config_offered(catalog, &config))
         {
             return Ok(false);
@@ -294,7 +294,7 @@ impl Store {
             params![self.owner_id(), target, request_id],
         )?;
         let frame = CollectorFrame::DelegatedAttach {
-            operator_initiated: operator,
+            operator_initiated: operator && !new_start,
             request_id,
             session_id: target.into(),
             committed_seq: u64::try_from(committed)?,

@@ -56,6 +56,11 @@ input; already retained copies in another session's history remain there.
 The schema migration appends new fields
 and a receipt ledger without rewriting historical turns or delegation grants.
 
+Standalone agent creation is exposed separately by the native `hennery` server
+under the existing session-tools execution grant; see
+[native creation](2026-12-01-native-session-create.md). Peer ReadWrite alone
+does not grant agent launch authority.
+
 ## Verification
 
 Cover independent same-hat sessions on different hosts, closed history, opaque

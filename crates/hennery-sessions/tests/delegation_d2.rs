@@ -7309,3 +7309,476 @@ fn file_tools_have_session_identity_without_a_delegation_grant() {
     w.store.revoke_host_tokens("host").unwrap();
     assert!(w.store.file_tool_context(&identity, true).unwrap().is_none());
 }
+
+fn standalone_start(w: &World, source: &SessionIdentity, key: &str, digest: &str) -> anyhow::Result<String> {
+    w.store.queue_standalone_admitted(
+        source,
+        1,
+        digest,
+        &hennery_sessions::delegation_queue::DelegatedLaunch {
+            key,
+            agent: "claude",
+            cwd: "/project",
+            brief: "Implement the independent task",
+            name: Some("Independent task"),
+            config: &config("wanted"),
+            mcp: McpContext::NONE,
+        },
+        &format!("standalone-{key}"),
+    )?;
+    let hennery_gateway::scope::PrincipalKind::Session { session_id, .. } = &source.principal.kind;
+    Ok(raw(w).query_row(
+        "SELECT target_id FROM standalone_starts WHERE source_id=?1 AND operation_key=?2",
+        [session_id.as_str(), key],
+        |r| r.get(0),
+    )?)
+}
+fn standalone_world() -> (World, SessionIdentity) {
+    let w = World::new();
+    let p = w.start("parent", &w.hat, McpIsolation::ClaudeStrict).unwrap();
+    w.active("parent");
+    (w, p)
+}
+fn standalone_hub() -> (Arc<Hub>, tokio::sync::mpsc::UnboundedReceiver<CollectorFrame>) {
+    let hub = Arc::new(Hub::new());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let reg = hub
+        .register(
+            "host",
+            tx,
+            Capabilities(vec![
+                Capability::McpServers,
+                Capability::DelegationConfig,
+                Capability::CatalogProbe,
+                Capability::ResolvePath,
+                Capability::OperatorResume,
+            ]),
+            AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
+        )
+        .unwrap();
+    hub.mark_ready("host", reg.conn_id);
+    (hub, rx)
+}
+#[test]
+fn standalone_start_is_not_a_child_and_operator_can_continue() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "independent", "digest").unwrap();
+    assert!(
+        !raw(&w)
+            .query_row("SELECT delegated_child FROM sessions WHERE id=?1", [&target], |r| r
+                .get::<_, bool>(0))
+            .unwrap()
+    );
+    assert!(w.store.direct_child(&p, 1, &target).unwrap().is_none());
+    assert!(w.store.child_work_list(&p, 1, None, 25).unwrap().children.is_empty());
+    let (hub, _rx) = standalone_hub();
+    assert!(
+        w.store
+            .queue_child_close(&p, 1, "close", "close-digest", &target, &hub)
+            .is_err()
+    );
+    w.active(&target);
+    let content = hennery_sessions::content::check(vec![json!({"type":"text","text":"My own follow-up"})]).unwrap();
+    assert!(w.store.enqueue_operator_prompt(&target, &content).is_ok());
+    w.store.ingest("parent", 2, &SessionBody::SessionClosed).unwrap();
+    assert_eq!(w.store.find_session(&target).unwrap().unwrap().lifecycle, "active");
+}
+#[test]
+fn standalone_start_retries_and_conflicts_survive_store_reopen() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "retry", "digest").unwrap();
+    assert_eq!(standalone_start(&w, &p, "retry", "digest").unwrap(), target);
+    let reopened = Store::open(&w.db).unwrap();
+    reopened
+        .queue_standalone_admitted(
+            &p,
+            1,
+            "digest",
+            &hennery_sessions::delegation_queue::DelegatedLaunch {
+                key: "retry",
+                agent: "claude",
+                cwd: "/project",
+                brief: "same canonical request",
+                name: None,
+                config: &SessionConfig::default(),
+                mcp: McpContext::NONE,
+            },
+            "different-attempt",
+        )
+        .unwrap();
+    assert_eq!(
+        raw(&w)
+            .query_row("SELECT count(*) FROM standalone_starts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        standalone_start(&w, &p, "retry", "changed").unwrap_err().to_string(),
+        "operation_conflict"
+    );
+    assert!(spawn(&w, &p, "retry").is_err());
+}
+#[test]
+fn standalone_brief_waits_for_configuration_then_has_peer_provenance() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "dispatch", "digest").unwrap();
+    let (hub, mut rx) = standalone_hub();
+    assert!(
+        w.store
+            .attach_delegated(&target, McpContext::NONE, None, &catalog(), &hub)
+            .unwrap()
+    );
+    assert!(
+        matches!(rx.try_recv().unwrap(),CollectorFrame::DelegatedAttach{session_id,operator_initiated:false,..}if session_id==target)
+    );
+    w.active(&target);
+    assert!(
+        !w.store
+            .dispatch_operator_prompt(&target, &hub, &mut None, Some(&catalog()))
+            .unwrap()
+    );
+    proof(&w, &target, 2, 1, 1, ConfigCompleteness::Complete, config("wanted"));
+    assert!(
+        w.store
+            .dispatch_operator_prompt(&target, &hub, &mut None, Some(&catalog()))
+            .unwrap()
+    );
+    assert!(matches!(rx.try_recv().unwrap(),CollectorFrame::Prompt{session_id,..} if session_id==target));
+    let origin: String = raw(&w)
+        .query_row("SELECT input_origin FROM turns WHERE session_id=?1", [&target], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(
+        matches!(serde_json::from_str::<InputOrigin>(&origin).unwrap(),InputOrigin::Peer{session_id,..}if session_id=="parent")
+    );
+}
+#[test]
+fn standalone_revocation_before_attach_never_starts_an_adapter() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "revoke", "digest").unwrap();
+    let (hub, mut rx) = standalone_hub();
+    w.gateway.set_session_tools(&w.hat, false).unwrap();
+    assert!(
+        !w.store
+            .attach_delegated(&target, McpContext::NONE, None, &catalog(), &hub)
+            .unwrap()
+    );
+    assert!(rx.try_recv().is_err());
+    assert_eq!(w.store.find_session(&target).unwrap().unwrap().lifecycle, "failed");
+}
+#[test]
+fn standalone_deleting_creator_scrubs_unstarted_brief_without_deleting_target() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "forget", "digest").unwrap();
+    w.store.ingest("parent", 2, &SessionBody::SessionClosed).unwrap();
+    w.store.delete_session("parent", None).unwrap();
+    let s = w.store.find_session(&target).unwrap().unwrap();
+    assert_eq!(s.lifecycle, "failed");
+    assert_eq!(
+        raw(&w)
+            .query_row("SELECT count(*) FROM standalone_starts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(w.store.operator_prompt_queue(&target).unwrap().is_empty());
+}
+#[test]
+fn standalone_shares_start_capacity_and_execution_grant() {
+    let (w, p) = standalone_world();
+    w.gateway.set_session_tools(&w.hat, false).unwrap();
+    assert!(standalone_start(&w, &p, "denied", "digest").is_err());
+    let (w, p) = standalone_world();
+    let limit = w.store.delegation_limits().unwrap().children;
+    for i in 0..limit {
+        standalone_start(&w, &p, &format!("k{i}"), &format!("d{i}")).unwrap();
+    }
+    assert_eq!(
+        standalone_start(&w, &p, "excess", "digest").unwrap_err().to_string(),
+        "child_limit"
+    );
+    assert_eq!(spawn(&w, &p, "excess-child").unwrap_err().to_string(), "child_limit");
+}
+#[tokio::test]
+async fn standalone_status_uses_session_id_without_granting_family_controls() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "status", "digest").unwrap();
+    let state = hennery_sessions::AppState::new(
+        Store::open(&w.db).unwrap(),
+        Hosts::open(&w.db).unwrap(),
+        Operator::open(&w.db).unwrap(),
+    );
+    let r = hennery_sessions::session_tools::execute(
+        &state,
+        &p,
+        1,
+        "session_create_status",
+        json!({"operation_key":"status"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r["session_id"], target);
+    assert!(r.get("child_id").is_none());
+    let other = w.start("other-source", &w.hat, McpIsolation::ClaudeStrict).unwrap();
+    w.active("other-source");
+    assert!(
+        hennery_sessions::session_tools::execute(
+            &state,
+            &other,
+            1,
+            "session_create_status",
+            json!({"operation_key":"status"})
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[test]
+fn standalone_operator_edit_survives_creator_deletion_and_can_launch() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "edit", "digest").unwrap();
+    let operation: String = raw(&w)
+        .query_row(
+            "SELECT operation_id FROM standalone_starts WHERE target_id=?1",
+            [&target],
+            |r| r.get(0),
+        )
+        .unwrap();
+    w.store
+        .edit_operator_prompt(&target, &operation, "My replacement task")
+        .unwrap();
+    w.store.ingest("parent", 2, &SessionBody::SessionClosed).unwrap();
+    w.store.delete_session("parent", None).unwrap();
+    assert_eq!(w.store.find_session(&target).unwrap().unwrap().lifecycle, "starting");
+    assert_eq!(w.store.operator_prompt_queue(&target).unwrap().len(), 1);
+    let (hub, _rx) = standalone_hub();
+    assert!(
+        w.store
+            .attach_delegated(&target, McpContext::NONE, None, &catalog(), &hub)
+            .unwrap()
+    );
+}
+#[test]
+fn standalone_hat_budget_is_not_reset_by_closing_generated_sessions() {
+    let (w, p) = standalone_world();
+    let limit = w.store.delegation_limits().unwrap().starts_per_operator_epoch;
+    for i in 0..limit {
+        let id = standalone_start(&w, &p, &format!("budget-{i}"), &format!("digest-{i}")).unwrap();
+        w.active(&id);
+        w.store.ingest(&id, 2, &SessionBody::SessionClosed).unwrap();
+    }
+    let next = w.start("next-coordinator", &w.hat, McpIsolation::ClaudeStrict).unwrap();
+    w.active("next-coordinator");
+    assert_eq!(
+        standalone_start(&w, &next, "one-more", "digest")
+            .unwrap_err()
+            .to_string(),
+        "start_budget"
+    );
+}
+#[tokio::test]
+async fn standalone_native_create_handler_uses_hat_runtime_defaults_not_creator_mode() {
+    let (w, p) = standalone_world();
+    w.store
+        .ingest(
+            "parent",
+            2,
+            &SessionBody::ConfigApplied {
+                request_id: "configure".into(),
+                indexed: Indexed {
+                    current_mode: Some("plan".into()),
+                    current_model: Some("wrong".into()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let state = hennery_sessions::AppState::new(
+        Store::open(&w.db).unwrap(),
+        Hosts::open(&w.db).unwrap(),
+        Operator::open(&w.db).unwrap(),
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let reg = state
+        .hub
+        .register(
+            "host",
+            tx,
+            Capabilities(vec![
+                Capability::McpServers,
+                Capability::ResolvePath,
+                Capability::CatalogProbe,
+                Capability::DelegationConfig,
+                Capability::OperatorResume,
+            ]),
+            AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
+        )
+        .unwrap();
+    state.hub.mark_ready("host", reg.conn_id);
+    let mut offered = catalog();
+    offered.defaults.model = Some("wanted".into());
+    offered.defaults.mode = Some("default".into());
+    let args =
+        json!({"operation_key":"native-create","cwd":"/project","brief":"Build an independent feature","config":{}});
+    let create = hennery_sessions::session_tools::execute(&state, &p, 1, "session_create", args.clone());
+    tokio::pin!(create);
+    let receipt = loop {
+        tokio::select! {
+            result=&mut create=>break result.unwrap(),
+            frame=rx.recv()=>{
+                let reply=match frame.unwrap(){
+                    CollectorFrame::ResolvePath{request_id,path}=>hennery_proto::frames::HostFrame::ResolvedPath{request_id,canonical:path,exists:true,is_dir:true},
+                    CollectorFrame::ProbeCatalog{request_id,..}=>hennery_proto::frames::HostFrame::Catalog{request_id,catalog:offered.clone()},
+                    other=>panic!("unexpected frame: {other:?}"),
+                };state.hub.probe_reply("host",state.hub.routable_conn("host").unwrap(),reply);
+            }
+        }
+    };
+    let id = receipt["session_id"].as_str().unwrap();
+    let required: String = raw(&w)
+        .query_row(
+            "SELECT requested_config FROM session_attach_evidence WHERE session_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let required: SessionConfig = serde_json::from_str(&required).unwrap();
+    assert_eq!(required.model.as_deref(), Some("wanted"));
+    assert_eq!(required.mode.as_deref(), Some("default"));
+    assert!(w.store.direct_child(&p, 1, id).unwrap().is_none());
+    assert_eq!(
+        hennery_sessions::session_tools::execute(&state, &p, 1, "session_create", args)
+            .await
+            .unwrap(),
+        receipt
+    );
+}
+
+#[tokio::test]
+async fn standalone_operator_cancel_is_durable_and_does_not_leave_a_starting_session() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "cancel", "digest").unwrap();
+    let operation = w.store.operator_prompt_queue(&target).unwrap()[0].id.clone();
+    assert!(w.store.remove_operator_prompt(&target, &operation).unwrap());
+    let state = hennery_sessions::AppState::new(
+        Store::open(&w.db).unwrap(),
+        Hosts::open(&w.db).unwrap(),
+        Operator::open(&w.db).unwrap(),
+    );
+    let receipt = hennery_sessions::session_tools::execute(
+        &state,
+        &p,
+        1,
+        "session_create_status",
+        json!({"operation_key":"cancel"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt["state"]["state"], "cancelled");
+    assert_eq!(receipt["session_id"], target);
+    assert_eq!(standalone_start(&w, &p, "cancel", "digest").unwrap(), target);
+    assert_eq!(w.store.find_session(&target).unwrap().unwrap().lifecycle, "failed");
+    let (hub, mut rx) = standalone_hub();
+    assert!(
+        !w.store
+            .attach_delegated(&target, McpContext::NONE, None, &catalog(), &hub)
+            .unwrap()
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn standalone_worker_preserves_the_workspace_root_fence_for_discovery_and_attach() {
+    let (w, p) = standalone_world();
+    let target = standalone_start(&w, &p, "root-policy", "digest").unwrap();
+    let mut state = hennery_sessions::AppState::new(
+        Store::open(&w.db).unwrap(),
+        Hosts::open(&w.db).unwrap(),
+        Operator::open(&w.db).unwrap(),
+    );
+    let (hub, mut rx) = standalone_hub();
+    state.hub = hub;
+    let drain = hennery_sessions::delegation_worker::drain(&state);
+    tokio::pin!(drain);
+    let (mut probed, mut attached) = (false, false);
+    loop {
+        tokio::select! {
+            result = &mut drain => { result.unwrap(); break; },
+            frame = rx.recv() => {
+                let reply = match frame.unwrap() {
+                    CollectorFrame::ResolvePath { request_id, path } => Some(hennery_proto::frames::HostFrame::ResolvedPath {request_id, canonical:path, exists:true, is_dir:true}),
+                    CollectorFrame::ProbeCatalog { request_id, operator_initiated, .. } => {
+                        assert!(!operator_initiated, "agent creation must retain the host workspace-root fence");
+                        probed = true;
+                        Some(hennery_proto::frames::HostFrame::Catalog { request_id, catalog:catalog() })
+                    },
+                    CollectorFrame::DelegatedAttach { session_id, operator_initiated, .. } => {
+                        assert_eq!(session_id, target);
+                        assert!(!operator_initiated, "initial attach is agent-initiated");
+                        attached = true;
+                        None
+                    },
+                    _ => None,
+                };
+                if let Some(reply) = reply { state.hub.probe_reply("host", state.hub.routable_conn("host").unwrap(), reply); }
+            }
+        }
+    }
+    // The writer hands the attach to the channel immediately before drain returns.
+    while let Ok(frame) = rx.try_recv() {
+        if let CollectorFrame::DelegatedAttach {
+            session_id,
+            operator_initiated,
+            ..
+        } = frame
+        {
+            assert_eq!(session_id, target);
+            assert!(!operator_initiated);
+            attached = true;
+        }
+    }
+    assert!(probed && attached);
+}
+
+#[tokio::test]
+async fn standalone_retry_after_target_deletion_never_allocates_a_replacement() {
+    let (w, p) = standalone_world();
+    let args = json!({"operation_key":"deleted-target","cwd":"/project","brief":"Implement the independent task","name":"Independent task","agent":"claude","config":config("wanted")});
+    let digest = hennery_sessions::tool_args::decode_tool("session_create", &args)
+        .unwrap()
+        .request_digest();
+    let target = standalone_start(&w, &p, "deleted-target", &digest).unwrap();
+    w.active(&target);
+    w.store.ingest(&target, 2, &SessionBody::SessionClosed).unwrap();
+    w.store.delete_session(&target, None).unwrap();
+    let before: i64 = raw(&w)
+        .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    let state = hennery_sessions::AppState::new(
+        Store::open(&w.db).unwrap(),
+        Hosts::open(&w.db).unwrap(),
+        Operator::open(&w.db).unwrap(),
+    );
+    let result = hennery_sessions::session_tools::execute(&state, &p, 1, "session_create", args.clone())
+        .await
+        .unwrap();
+    assert_eq!(result["state"]["state"], "failed");
+    assert_eq!(result["state"]["code"], "gone");
+    assert!(result["session_id"].is_null());
+    assert_eq!(
+        raw(&w)
+            .query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        before
+    );
+    let mut changed = args;
+    changed["brief"] = json!("A different task");
+    assert_eq!(
+        hennery_sessions::session_tools::execute(&state, &p, 1, "session_create", changed)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "operation_conflict"
+    );
+}

@@ -84,7 +84,12 @@ impl Store {
         self.spawn_precheck_in(&tx, &caller, cwd)?;
         Ok(())
     }
-    fn spawn_precheck_in(&self, tx: &Transaction<'_>, caller: &SessionToolContext, cwd: Option<&str>) -> Result<i64> {
+    pub(crate) fn spawn_precheck_in(
+        &self,
+        tx: &Transaction<'_>,
+        caller: &SessionToolContext,
+        cwd: Option<&str>,
+    ) -> Result<i64> {
         let nested: bool = tx.query_row(
             "SELECT delegated_child = 1 FROM sessions WHERE owner_id = ?1 AND id = ?2",
             params![self.owner_id(), caller.session_id()],
@@ -105,7 +110,8 @@ impl Store {
             |r| r.get(0),
         )?;
         let limits = self.delegation_limits_in(tx)?;
-        ensure!(live < i64::from(limits.children), "child_limit");
+        let independent: i64 = tx.query_row("SELECT count(*) FROM standalone_starts n JOIN sessions c ON c.owner_id = ?1 AND c.id=n.target_id WHERE n.owner_id = ?1 AND n.source_id=?2 AND c.lifecycle NOT IN ('closed','archived','deleted','failed')",params![self.owner_id(),caller.session_id()],|r|r.get(0))?;
+        ensure!(live + independent < i64::from(limits.children), "child_limit");
         let epoch:i64=tx.query_row("SELECT COALESCE(MAX(event_id),0) FROM events WHERE owner_id = ?1 AND session_id = ?2
             AND kind = 'user_turn' AND applied = 1 AND COALESCE(json_extract(body,'$.origin.kind'),'operator') = 'operator'",params![self.owner_id(),caller.session_id()],|r|r.get(0))?;
         let starts: i64 = tx.query_row(
@@ -306,7 +312,7 @@ impl Store {
         digest: &str,
         launch: &DelegatedLaunch<'_>,
     ) -> Result<OperationReceipt> {
-        self.queue_spawn_with_operation(identity, revision, digest, launch, None)
+        self.queue_spawn_with_operation(identity, revision, digest, launch, None, false)
     }
     pub(crate) fn queue_spawn_admitted(
         &self,
@@ -316,7 +322,18 @@ impl Store {
         launch: &DelegatedLaunch<'_>,
         operation: &str,
     ) -> Result<OperationReceipt> {
-        self.queue_spawn_with_operation(identity, revision, digest, launch, Some(operation))
+        self.queue_spawn_with_operation(identity, revision, digest, launch, Some(operation), false)
+    }
+    pub fn queue_standalone_admitted(
+        &self,
+        identity: &SessionIdentity,
+        revision: i64,
+        digest: &str,
+        launch: &DelegatedLaunch<'_>,
+        operation: &str,
+    ) -> Result<()> {
+        self.queue_spawn_with_operation(identity, revision, digest, launch, Some(operation), true)?;
+        Ok(())
     }
     fn queue_spawn_with_operation(
         &self,
@@ -325,6 +342,7 @@ impl Store {
         digest: &str,
         launch: &DelegatedLaunch<'_>,
         operation: Option<&str>,
+        standalone: bool,
     ) -> Result<OperationReceipt> {
         let DelegatedLaunch {
             key,
@@ -340,7 +358,11 @@ impl Store {
         let caller = self
             .session_tool_context_in(&tx, identity, revision, true)?
             .ok_or_else(|| anyhow::anyhow!("not_found"))?;
-        if let Some(receipt) = self.retry_in(&tx, &caller, key, digest)? {
+        if standalone {
+            if let Some(receipt) = self.standalone_retry_in(&tx, &caller, key, digest)? {
+                return Ok(receipt);
+            }
+        } else if let Some(receipt) = self.retry_in(&tx, &caller, key, digest)? {
             return Ok(receipt);
         }
         let epoch = self.spawn_precheck_in(&tx, &caller, Some(cwd))?;
@@ -366,10 +388,12 @@ impl Store {
                 name
             ],
         )?;
-        ensure!(
-            self.bind_family_in(&tx, identity, revision, &child, epoch)?,
-            "not_found"
-        );
+        if !standalone {
+            ensure!(
+                self.bind_family_in(&tx, identity, revision, &child, epoch)?,
+                "not_found"
+            );
+        }
         // Delivery commits at allocation, but launch is performed by the worker
         // with a fresh descriptor on attach (never put a bearer in the queue).
         let (_, cut) = self.deliver_in(&tx, &child, caller.host_id(), caller.hat_id(), mcp, &ts)?;
@@ -386,6 +410,9 @@ impl Store {
                 tool: "session_spawn",
             },
         )?;
+        if standalone {
+            self.bind_standalone_in(&tx, &caller, key, digest, &child, &receipt.operation_id)?;
+        }
         tx.execute(
             "UPDATE session_operations SET epoch = ?3 WHERE owner_id = ?1 AND operation_id = ?2",
             params![self.owner_id(), receipt.operation_id, epoch],

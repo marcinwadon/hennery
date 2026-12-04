@@ -18,6 +18,8 @@ pub const MAX_LIST_LIMIT: u16 = 100;
 pub enum ToolCall {
     Capabilities(CapabilitiesArgs),
     Spawn(SpawnArgs),
+    Create(SpawnArgs),
+    CreationStatus(CreationStatusArgs),
     Send(SendArgs),
     Answer(AnswerArgs),
     Status(StatusArgs),
@@ -57,6 +59,8 @@ pub fn decode_tool(name: &str, arguments: &Value) -> Result<ToolCall, ToolArgsEr
     let mut call = match name {
         "session_capabilities" => decode!(CapabilitiesArgs, Capabilities),
         "session_spawn" => decode!(SpawnArgs, Spawn),
+        "session_create" => decode!(SpawnArgs, Create),
+        "session_create_status" => decode!(CreationStatusArgs, CreationStatus),
         "session_send" => decode!(SendArgs, Send),
         "session_answer" => decode!(AnswerArgs, Answer),
         "session_status" => decode!(StatusArgs, Status),
@@ -107,6 +111,8 @@ impl ToolCall {
         match self {
             Self::Capabilities(_) => "session_capabilities",
             Self::Spawn(_) => "session_spawn",
+            Self::Create(_) => "session_create",
+            Self::CreationStatus(_) => "session_create_status",
             Self::Send(_) => "session_send",
             Self::Answer(_) => "session_answer",
             Self::Status(_) => "session_status",
@@ -116,7 +122,8 @@ impl ToolCall {
     }
     pub fn operation_key(&self) -> Option<&str> {
         match self {
-            Self::Spawn(a) => Some(&a.operation_key),
+            Self::Spawn(a) | Self::Create(a) => Some(&a.operation_key),
+            Self::CreationStatus(a) => Some(&a.operation_key),
             Self::Send(a) => Some(&a.operation_key),
             Self::Answer(a) => Some(&a.operation_key),
             Self::Close(a) => Some(&a.operation_key),
@@ -132,7 +139,7 @@ impl ToolCall {
             Self::Capabilities(a) => {
                 optional(&a.agent, |s| bounded(s, 128)) && optional(&a.cwd, |s| bounded(s, MAX_CWD_BYTES))
             }
-            Self::Spawn(a) => {
+            Self::Spawn(a) | Self::Create(a) => {
                 bounded(&a.cwd, MAX_CWD_BYTES)
                     && bounded(&a.brief, MAX_TEXT_BYTES)
                     && optional(&a.name, |s| bounded(s, 256))
@@ -159,6 +166,7 @@ impl ToolCall {
                     }
             }
             Self::Status(a) => opaque(&a.child_id),
+            Self::CreationStatus(_) => true,
             Self::List(a) => {
                 optional(&a.cursor, opaque) && a.limit.is_none_or(|limit| (1..=MAX_LIST_LIMIT).contains(&limit))
             }
@@ -173,7 +181,8 @@ impl ToolCall {
         }
         let arguments = match self {
             Self::Capabilities(a) => value(a),
-            Self::Spawn(a) => value(a),
+            Self::Spawn(a) | Self::Create(a) => value(a),
+            Self::CreationStatus(a) => value(a),
             Self::Send(a) => value(a),
             Self::Answer(a) => value(a),
             Self::Status(a) => value(a),
@@ -196,6 +205,8 @@ pub fn discovery() -> Value {
     let tools: Vec<Value> = argument_schemas().into_iter().map(|(name, schema)| {
         let summary = match name {
             "session_capabilities" => "Discover the caller host's runtimes and configuration catalogs for a same-hat cwd. With Delegation on, every listed model, mode and option is allowed. Unknown or stale catalogs are reported honestly.",
+            "session_create" => "Start a standalone session on this host in the same hat with an initial brief. It is an ordinary operator session, never a child: closing the caller does not close it. Choose runtime/model/mode from session_capabilities; omitted settings use hat/runtime defaults. The initial brief waits for confirmed configuration and is attributed to the creating peer. worktree_base optionally creates an isolated checkout. Requires the existing session-tools execution grant and shares its start limits. Read session_create_status with the operation_key after uncertain delivery; use peer tools for subsequent collaboration when enabled.",
+            "session_create_status" => "Read the durable receipt for one standalone session you created using its operation_key. Does not grant child controls or acknowledge operator attention. Completion of a turn is not proof of task completion.",
             "session_spawn" => "Spawn one direct child in a selected runtime. Shares cwd by default; worktree_base explicitly creates an isolated worktree from that committed revision without local changes. With Delegation on, you may pick any model, mode and option in the child runtime's catalog (session_capabilities), including modes that don't ask for permission (Claude bypassPermissions, Codex agent-full-access). If mode is omitted, inherit the parent's mode for the same runtime, or map installed Claude bypassPermissions to Codex agent-full-access (and vice versa) across runtimes when offered; otherwise use the runtime default. No provider or model substitute is used. The brief waits for confirmed configuration. Permission requests raised by a child go to the operator; the parent cannot answer them. Children cannot spawn grandchildren.",
             "session_send" => "Queue bounded follow-up text for a direct child. A genuinely parked child may resume after fresh configuration evidence; a closed child never reopens.",
             "session_answer" => "Answer ordinary elicitation only using its pending_id. For action accept, content must be a JSON object matching the child's requestedSchema, embedded in the question delivery and session_status. Example: requestedSchema={\"type\":\"object\",\"properties\":{\"question_0\":{\"type\":\"string\",\"enum\":[\"blue\",\"green\"]}},\"required\":[\"question_0\"]} requires content={\"question_0\":\"blue\"}. Use the actual schema's property names and values, not this example's. Omit content for decline/cancel. Invalid content returns invalid_arguments as a tool error; correct the content and retry. Permission requests raised by a child go to the operator; the parent cannot answer them (operator_required). Escalate missing facts and product decisions to the operator.",
@@ -204,7 +215,7 @@ pub fn discovery() -> Value {
             "session_close" => "Close one direct child and cancel its unstarted follow-ups. Does not delete files, cascade or delete sessions.",
             _ => unreachable!("generated tool names are fixed"),
         };
-        let mutation = matches!(name, "session_spawn" | "session_send" | "session_answer" | "session_close");
+        let mutation = matches!(name, "session_create" | "session_spawn" | "session_send" | "session_answer" | "session_close");
         let description = if mutation { format!("{summary}{RETRY}") } else { summary.to_owned() };
         json!({"name":name,"description":description,"inputSchema":schema})
     }).collect();
