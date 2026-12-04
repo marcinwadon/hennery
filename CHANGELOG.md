@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0
+
 - Preserve SQLite's POSIX database and shared-memory locks when opening
   additional stores, preventing collector SIGBUS crashes during external reads.
 - Index completed-activity paging and move bounded feed requests off async
@@ -11,6 +13,11 @@
 
 - Native MCP starts ordinary standalone sessions with an initial task and
   durable creation receipts, without a parent-child relationship.
+- Update managed Node to 24.23.0, Claude ACP to 0.114.0 with Agent SDK 0.3.336,
+  and Codex ACP to 2.13.0 with CLI 0.174.0. Refresh Rust, frontend and CI
+  dependencies, including scalar arithmetic and cross-spawn security fixes.
+- Back up collector data before upgrading; database migrations require a
+  compatible backup for downgrade. Update collector and agent hosts together.
 
 ## 0.8.0
 
