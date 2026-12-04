@@ -19,10 +19,10 @@ use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 use webauthn_rs::prelude::{CreationChallengeResponse, RequestChallengeResponse, Url};
 
-type Passkey = WebauthnAuthenticator<SoftPasskey>;
+type Passkey = SoftPasskey;
 
 fn authenticator() -> Passkey {
-    WebauthnAuthenticator::new(SoftPasskey::new(true))
+    SoftPasskey::new(true)
 }
 
 struct Collector {

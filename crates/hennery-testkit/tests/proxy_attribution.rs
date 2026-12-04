@@ -230,9 +230,9 @@ async fn forwarded_ipv6_grouping_and_mapped_ipv4_keep_the_existing_budgets() {
 
 /// A collector behind the trusted proxy with a passkey registered, and
 /// its authenticator.
-async fn with_passkey() -> (Collector, WebauthnAuthenticator<SoftPasskey>) {
+async fn with_passkey() -> (Collector, SoftPasskey) {
     let c = Collector::start(true).await;
-    let mut passkey = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    let mut passkey = SoftPasskey::new(true);
     let session = c.session();
     // Registration needs fresh step-up.
     c.state
