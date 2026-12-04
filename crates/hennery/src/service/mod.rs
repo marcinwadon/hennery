@@ -395,7 +395,12 @@ pub fn install(
     let file = cx.service_file(role);
     let restarted = match cx.platform {
         Platform::MacOs => install_launchd(cx, role, &argv, &service_path.path, &shell_text, &file)?,
-        Platform::Linux => install_systemd(cx, role, &argv, &service_path.path, &shell_text, &file)?,
+        Platform::Linux => {
+            // systemd enters WorkingDirectory before starting the process;
+            // a fresh collector/up installation has not created its data yet.
+            create_dir(&data_dir, 0o700)?;
+            install_systemd(cx, role, &argv, &service_path.path, &shell_text, &file)?
+        }
     };
     writeln!(out, "installed the {role} service: {}", file.display())?;
     writeln!(out, "  runs: {}", argv.join(" "))?;

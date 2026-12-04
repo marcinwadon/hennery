@@ -87,6 +87,28 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+#[test]
+fn a_fresh_linux_collector_has_its_working_directory_before_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("new/collector-data");
+    let checked = data.clone();
+    let fake = Fake::new(move |line, _| {
+        if line.contains(" start ") || line.contains(" restart ") {
+            assert!(checked.is_dir());
+            assert_eq!(mode(&checked), 0o700);
+        }
+        if line.contains("is-active") {
+            failed("inactive")
+        } else {
+            ok("Linger=yes")
+        }
+    });
+    let cx = linux(dir.path(), &fake);
+    install(&cx, Role::Collector, Some(&data), None, &mut Vec::new()).unwrap();
+    assert!(data.is_dir());
+    assert!(fake.calls().iter().any(|line| line.contains(" restart ")));
+}
+
 /// A host data directory with a pairing in it.
 fn paired(dir: &Path) -> PathBuf {
     let data = dir.join("host-data");

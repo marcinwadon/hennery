@@ -195,6 +195,18 @@ pub fn systemd_unit(role: Role, argv: &[String], env_file: &str) -> Result<Strin
         bail!("{env_file} holds a backslash or a double quote, which an EnvironmentFile= path cannot");
     }
     let exec: Vec<String> = argv.iter().map(|a| systemd_word(a)).collect();
+    let working_directory = argv
+        .windows(2)
+        .find(|args| args[0] == "--data-dir")
+        .map(|args| {
+            // A relative core_pattern such as "core" writes in the process cwd.
+            // Keep crash artifacts in its private data directory, not unwritable /.
+            format!(
+                "WorkingDirectory=\"{}\"\n",
+                args[1].replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")
+            )
+        })
+        .unwrap_or_default();
     let revoked = if role == Role::Host {
         format!("RestartPreventExitStatus={}\n", crate::supervisor::REVOKED_EXIT)
     } else {
@@ -208,6 +220,7 @@ StartLimitBurst=10
 
 [Service]
 Type=exec
+{working_directory}\
 ExecStart={exec}
 EnvironmentFile={env_file}
 Environment=HENNERY_SERVICE=systemd
@@ -432,6 +445,23 @@ mod tests {
         }
         assert!(systemd_unit(Role::Host, &argv, "/home/me/a\\b/service.env").is_err());
         assert!(systemd_unit(Role::Host, &argv, "/home/me/a\"b/service.env").is_err());
+    }
+
+    #[test]
+    fn systemd_crashes_are_written_in_the_private_data_directory() {
+        for role in Role::ALL {
+            let argv = command_line(
+                role,
+                Path::new("/bin/hennery"),
+                Path::new("/var/lib/hennery 100%/$HOME"),
+            )
+            .unwrap();
+            let text = systemd_unit(role, &argv, "/tmp/env").unwrap();
+            assert!(
+                text.contains("WorkingDirectory=\"/var/lib/hennery 100%%/$HOME\"\n"),
+                "{text}"
+            );
+        }
     }
 
     #[test]
