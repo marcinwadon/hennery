@@ -1582,10 +1582,10 @@ async fn removed_execution_policy_routes_are_not_found() {
 }
 
 #[tokio::test]
-async fn seven_handlers_share_launcher_catalog_and_choose_runtime_and_model_without_substitute() {
+async fn native_handlers_share_launcher_catalog_and_choose_runtime_and_model_without_substitute() {
     let h = Harness::new(script()).await;
     let tools = h.rpc("tools/list", json!({})).await;
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 9);
     let caps = h.ok("session_capabilities", json!({"agent":"worker"})).await;
     assert_eq!(caps["runtimes"], json!(["claude", "worker"]));
     assert_eq!(caps["catalogs"][0]["defaults"]["model"], "small");
@@ -2219,7 +2219,7 @@ async fn queued_parent_answer_reaches_existing_session_stream_before_dispatch() 
 /// the accepted child; its saved brief is never submitted to the adapter.
 #[tokio::test]
 #[ignore = "requires explicitly supplied pinned adapter; starts no provider turn"]
-async fn pinned_adapter_discovers_seven_tools_and_attaches_one_child_without_inference() {
+async fn pinned_adapter_discovers_native_tools_and_attaches_one_child_without_inference() {
     let adapters = PathBuf::from(std::env::var("HENNERY_D2_PINNED_ADAPTER_ROOT").expect("pinned adapter root"));
     let runtime = std::env::var("HENNERY_D2_RUNTIME").unwrap_or_else(|_| "claude".into());
     assert!(matches!(runtime.as_str(), "claude" | "codex"));
@@ -2323,7 +2323,7 @@ async fn pinned_adapter_discovers_seven_tools_and_attaches_one_child_without_inf
         h.state.hub.mcp_isolation(HOST, "worker").unwrap().1,
         profile.mcp_isolation()
     );
-    let trace = eventually("pinned MCP seven-tool discovery", async || {
+    let trace = eventually("pinned MCP native-tool discovery", async || {
         let trace: Vec<_> = h
             .discovery
             .lock()
@@ -2334,7 +2334,7 @@ async fn pinned_adapter_discovers_seven_tools_and_attaches_one_child_without_inf
             .collect();
         trace
             .iter()
-            .any(|t| t["method"] == "tools/list" && t["status"] == 200 && t["tool_count"] == 7)
+            .any(|t| t["method"] == "tools/list" && t["status"] == 200 && t["tool_count"] == 9)
             .then_some(trace)
     })
     .await;
@@ -3036,4 +3036,60 @@ async fn rereview_delete_old_session_preserves_later_sessions_http_preview() {
         after, before,
         "the newer session's full preview and age must remain unchanged"
     );
+}
+
+#[tokio::test]
+async fn native_mcp_create_starts_an_independent_session_and_delivers_its_initial_task() {
+    let h = Harness::new(script()).await;
+    let args = json!({"operation_key":"independent", "cwd":h.cwd, "agent":"worker", "brief":"independent task", "config":{"model":"large"}});
+    let receipt = h.ok("session_create", args.clone()).await;
+    let target = receipt["session_id"].as_str().unwrap();
+    assert!(receipt.get("child_id").is_none());
+    eventually("standalone task completed through MCP and host", async || {
+        let status = h
+            .ok("session_create_status", json!({"operation_key":"independent"}))
+            .await;
+        (status["state"]["state"] == "completed").then_some(())
+    })
+    .await;
+    assert_eq!(h.ok("session_create", args).await["session_id"], target);
+    let session = h.state.store.find_session(target).unwrap().unwrap();
+    assert_eq!(session.agent, "worker");
+    assert_eq!(session.config.model.as_deref(), Some("large"));
+    let events = h.state.store.events(target, 0, 100).unwrap();
+    let task = events.iter().find(|e| e.kind == "user_turn").unwrap();
+    assert_eq!(task.body["origin"]["kind"], "peer");
+    assert_eq!(task.body["origin"]["session_id"], h.parent);
+    assert!(
+        h.ok("session_list", json!({})).await["children"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        h.call(
+            "session_close",
+            json!({"operation_key":"no-family-control", "child_id":target})
+        )
+        .await["structuredContent"]["code"],
+        "not_found"
+    );
+    let (status, body) = h
+        .post(
+            &format!("/api/sessions/{target}/prompt"),
+            json!({"content":[{"type":"text","text":"My own follow-up"}]}),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {body}");
+    eventually("operator continues the standalone session", async || {
+        h.state
+            .store
+            .events(target, 0, 100)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "user_turn" && e.body["origin"]["kind"] == "operator")
+            .then_some(())
+    })
+    .await;
+    h.finish().await;
 }

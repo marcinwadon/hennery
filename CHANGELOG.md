@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Native MCP starts ordinary standalone sessions with an initial task and
+  durable creation receipts, without a parent-child relationship.
+
 ## 0.8.0
 
 - Add independent same-hat session collaboration through native MCP: discover
