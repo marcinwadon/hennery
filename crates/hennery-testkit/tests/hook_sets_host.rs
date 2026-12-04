@@ -114,9 +114,10 @@ async fn assert_adapter_gone(pid_file: &Path) {
         .parse()
         .unwrap();
     let grandchild: i32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
-    assert!(!hennery_testkit::pid_alive(adapter), "the adapter still runs");
+    // Refusal delivery and OS reaping are independently scheduled. Wait for
+    // both processes within the same bound, including the adapter itself.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while hennery_testkit::pid_alive(grandchild) {
+    while hennery_testkit::pid_alive(adapter) || hennery_testkit::pid_alive(grandchild) {
         assert!(tokio::time::Instant::now() < deadline, "the adapter's group still runs");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
