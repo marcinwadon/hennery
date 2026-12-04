@@ -162,6 +162,45 @@ afterEach(() => {
 })
 
 describe('Composer: sending', () => {
+  it('recovers a lost gateway response with the same submission and one accepted turn', async () => {
+    const acceptedKeys = new Set<string>()
+    let attempts = 0
+    const c = mount((_method, _path, body) => {
+      acceptedKeys.add((body as { request_key: string }).request_key)
+      return ++attempts === 1 ? new Response('Bad gateway', { status: 502 }) : json({ turn_id: 'accepted-once' }, 202)
+    })
+    type('recover this submission')
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(textarea()).toHaveValue(''), WAIT)
+    expect(c.prompts()).toHaveLength(2)
+    expect(c.prompts()[1].body).toEqual(c.prompts()[0].body)
+    expect(acceptedKeys.size).toBe(1)
+  })
+
+  it('offers an explicit retry after bounded gateway recovery fails', async () => {
+    let attempts = 0
+    const c = mount(() => ++attempts <= 2 ? new Response('Bad gateway', { status: 502 }) : json({ queue_id: 'q1' }, 202))
+    type('keep this draft')
+    fireEvent.click(sendButton())
+    const retry = await screen.findByRole('button', { name: 'Retry send' }, WAIT)
+    expect(c.prompts()).toHaveLength(2)
+    expect(textarea()).toHaveValue('keep this draft')
+    fireEvent.click(retry)
+    await waitFor(() => expect(textarea()).toHaveValue(''), WAIT)
+    expect(c.prompts()).toHaveLength(3)
+    expect(c.prompts().every(p => JSON.stringify(p.body) === JSON.stringify(c.prompts()[0].body))).toBe(true)
+  })
+
+  it('does not retry a gateway failure after the pending draft is cleared', async () => {
+    const c = mount(() => new Response('Bad gateway', { status: 502 }))
+    type('clear this submission')
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(c.prompts()).toHaveLength(1), WAIT)
+    sessionStorage.clear() // confirmed logout clears the persisted send marker
+    await waitFor(() => expect(sendButton()).toBeEnabled(), WAIT)
+    expect(c.prompts()).toHaveLength(1)
+  })
+
   it.each(['button', 'meta', 'ctrl'])('reuses one request key through a client retry submitted by %s', async via => {
     let attempts = 0
     const c = mount(() => ++attempts === 1 ? json({ code: 'step_up_required', message: 'Confirm' }, 403) : json({ queue_id: 'q1' }, 202))

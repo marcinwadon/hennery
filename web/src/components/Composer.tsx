@@ -335,7 +335,19 @@ function SessionComposer({ sessionId, session, capabilities, catalog, configurat
     try {
       const blocks = await promptBlocks(draft, images)
       markDraftSending(sessionId, draft, requestKey)
-      await prompt(client, sessionId, blocks, requestKey)
+      try {
+        await prompt(client, sessionId, blocks, requestKey)
+      } catch (error) {
+        const gatewayFailure = error instanceof ApiFailure && (error.status === 502 || error.status === 504 || (error.status === 503 && !error.code))
+        if (!gatewayFailure || draftSendingRequestKey(sessionId) !== requestKey) throw error
+        // A proxy can lose the response after acceptance. One bounded retry
+        // replays the exact submission; the server returns its durable receipt.
+        await new Promise(resolve => setTimeout(resolve, 500))
+        const beforeSend = async () => {
+          if (configuration.isPending() || draftSendingRequestKey(sessionId) !== requestKey || loadDraft(sessionId) !== draft) throw error
+        }
+        await prompt(client, sessionId, blocks, requestKey, { beforeSend })
+      }
       void onQueueChange?.()
     } catch (err) {
       if (err instanceof ApiFailure && err.code === 'request_key_conflict') markDraftConflicted(sessionId, draft)
@@ -599,7 +611,10 @@ function SessionComposer({ sessionId, session, capabilities, catalog, configurat
           </p>
         )}
         {restoredSend && !sending && (
-          <p className="composer-hint" role="status">This draft may already have been sent. Check the transcript before sending again.</p>
+          <div className="composer-hint" role="status">
+            <p>This draft may already have been sent. Check the transcript before sending again.</p>
+            {draftSendingRequestKey(sessionId) && <button className="btn btn-primary btn-sm" type="button" disabled={!canSend} onClick={send}>Retry send</button>}
+          </div>
         )}
         {notice && (
           <div className="composer-hint" role="status">

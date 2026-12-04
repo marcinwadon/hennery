@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Preserve SQLite's POSIX database and shared-memory locks when opening
+  additional stores, preventing collector SIGBUS crashes during external reads.
+- Index completed-activity paging and move bounded feed requests off async
+  runtime workers so memory synchronization does not stall session operations.
+- Recover a lost gateway response with one deduplicated prompt retry, retain an
+  explicit Retry send action, and keep systemd crash artifacts in the data directory.
+
 - Native MCP starts ordinary standalone sessions with an initial task and
   durable creation receipts, without a parent-child relationship.
 
