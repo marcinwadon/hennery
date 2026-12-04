@@ -4,9 +4,15 @@ Some locked packages declare a licence but omit the repository-root licence
 file from their published tarball. `manifest.json` binds each such exact package
 version to the verbatim text's SHA-256 and immutable upstream source commit.
 The bytes are not a licence exception or an inference from another project.
-The rolldown native packages use their own repository-root MIT licence carried
-by the same-version rolldown wrapper, whose package integrity is locked in
-`web/pnpm-lock.yaml` and whose source is public in the locked package on npm.
+The rolldown and Tailwind native packages use their own repository-root MIT
+licences carried by their same-version wrappers, whose package integrity is
+locked in `web/pnpm-lock.yaml`. Rolldown's bundled third-party notices are
+preserved alongside its root licence.
+
+The locked `crypto-glue` manifest declares MPL-2.0 but upstream omits a licence
+file. Its mapping records that declaration and the canonical MPL-2.0 text from
+a pinned SPDX licence-list revision. The KBKDF mapping uses its own repository's
+licence texts and the same revision's explicit repository-wide licensing statement.
 
 `supply.py` uses these texts only where the package has no licence file of its
 own. A dependency bump requires reviewing its upstream source and updating the

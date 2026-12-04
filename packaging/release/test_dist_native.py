@@ -86,7 +86,7 @@ class NativeDist(unittest.TestCase):
         cargo = json.loads(produced.read_bytes() if produced.is_file() else subprocess.check_output(
             ['cargo', 'metadata', '--locked', '--all-features', '--format-version=1'], cwd=ROOT))
         mpl = [p for p in cargo['packages'] if p.get('source') and 'MPL-2.0' in (p.get('license') or '')]
-        self.assertTrue({'base64urlsafedata', 'webauthn-attestation-ca', 'webauthn-rs',
+        self.assertTrue({'crypto-glue', 'webauthn-attestation-ca', 'webauthn-rs',
                          'webauthn-rs-core', 'webauthn-rs-proto'} <= {p['name'] for p in mpl})
         _, notices, findings = supply.components({'packages': mpl}, {})
         self.assertEqual(findings, [])

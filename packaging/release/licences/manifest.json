@@ -20,6 +20,13 @@
       "source": "https://raw.githubusercontent.com/agentclientprotocol/rust-sdk/0fe20235100691d2aa1bc38f729e8ab156338b4f/LICENSE"
     }
   ],
+  "cargo:agent-client-protocol-derive@5.6.1": [
+    {
+      "file": "6ed4f049cce59e05197d585bdf8a39980b45d546d6ea718ee344555f3a867c3a.txt",
+      "sha256": "6ed4f049cce59e05197d585bdf8a39980b45d546d6ea718ee344555f3a867c3a",
+      "source": "https://raw.githubusercontent.com/agentclientprotocol/rust-sdk/4656755a625c6747ecde84b3358a0a9e8af9f9b0/LICENSE"
+    }
+  ],
   "cargo:agent-client-protocol-schema@1.12.0": [
     {
       "file": "f250d08cee4549b22b3b4aaaf3a743473336fd280316df5d0340717e5127a221.txt",
@@ -46,6 +53,13 @@
       "file": "f250d08cee4549b22b3b4aaaf3a743473336fd280316df5d0340717e5127a221.txt",
       "sha256": "f250d08cee4549b22b3b4aaaf3a743473336fd280316df5d0340717e5127a221",
       "source": "https://raw.githubusercontent.com/agentclientprotocol/agent-client-protocol/50672b4ce6563a90dd0e4a82a2d3a398dc1181ee/LICENSE"
+    }
+  ],
+  "cargo:agent-client-protocol-schema@1.22.0": [
+    {
+      "file": "f250d08cee4549b22b3b4aaaf3a743473336fd280316df5d0340717e5127a221.txt",
+      "sha256": "f250d08cee4549b22b3b4aaaf3a743473336fd280316df5d0340717e5127a221",
+      "source": "https://raw.githubusercontent.com/agentclientprotocol/agent-client-protocol/065b57951b6b2a91ac5eddd249e145d1f6d54545/LICENSE"
     }
   ],
   "cargo:agent-client-protocol-schema@1.9.1": [
@@ -76,6 +90,13 @@
       "source": "https://raw.githubusercontent.com/agentclientprotocol/rust-sdk/0fe20235100691d2aa1bc38f729e8ab156338b4f/LICENSE"
     }
   ],
+  "cargo:agent-client-protocol@5.6.1": [
+    {
+      "file": "6ed4f049cce59e05197d585bdf8a39980b45d546d6ea718ee344555f3a867c3a.txt",
+      "sha256": "6ed4f049cce59e05197d585bdf8a39980b45d546d6ea718ee344555f3a867c3a",
+      "source": "https://raw.githubusercontent.com/agentclientprotocol/rust-sdk/4656755a625c6747ecde84b3358a0a9e8af9f9b0/LICENSE"
+    }
+  ],
   "cargo:asn1-rs-impl@0.2.0": [
     {
       "file": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513.txt",
@@ -93,6 +114,13 @@
       "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
       "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    }
+  ],
+  "cargo:crypto-glue@0.2.3": [
+    {
+      "file": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+      "source": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/MPL-2.0.txt (MPL-2.0 declared in Cargo.toml of the checksum-locked https://crates.io/api/v1/crates/crypto-glue/0.2.3/download; upstream omits a licence file)"
     }
   ],
   "cargo:defmt-parser@1.0.0": [
@@ -117,6 +145,18 @@
       "file": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c.txt",
       "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c",
       "source": "https://raw.githubusercontent.com/leotaku/web-push-native/6b0a3f10377af3c9401a7c1a60b1e34d41155c5d/LICENSE-APACHE"
+    }
+  ],
+  "cargo:kbkdf@0.1.0-rc.1": [
+    {
+      "file": "d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69.txt",
+      "sha256": "d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69",
+      "source": "https://raw.githubusercontent.com/RustCrypto/KDFs/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/hkdf/LICENSE-MIT (repository-wide licensing: https://github.com/RustCrypto/KDFs/blob/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/README.md#license)"
+    },
+    {
+      "file": "59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018.txt",
+      "sha256": "59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018",
+      "source": "https://raw.githubusercontent.com/RustCrypto/KDFs/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/hkdf/LICENSE-APACHE (repository-wide licensing: https://github.com/RustCrypto/KDFs/blob/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/README.md#license)"
     }
   ],
   "cargo:ts-rs-macros@12.0.1": [
@@ -159,11 +199,25 @@
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
     }
   ],
+  "cargo:webauthn-attestation-ca@0.6.2": [
+    {
+      "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
+      "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/ed367d0316a946c86dd402404a9abbafbcc2165d/LICENSE.md"
+    }
+  ],
   "cargo:webauthn-authenticator-rs@0.5.5": [
     {
       "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
       "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    }
+  ],
+  "cargo:webauthn-authenticator-rs@0.6.2": [
+    {
+      "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
+      "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/ed367d0316a946c86dd402404a9abbafbcc2165d/LICENSE.md"
     }
   ],
   "cargo:webauthn-rs-core@0.5.5": [
@@ -173,11 +227,25 @@
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
     }
   ],
+  "cargo:webauthn-rs-core@0.6.2": [
+    {
+      "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
+      "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/ed367d0316a946c86dd402404a9abbafbcc2165d/LICENSE.md"
+    }
+  ],
   "cargo:webauthn-rs-proto@0.5.5": [
     {
       "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
       "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    }
+  ],
+  "cargo:webauthn-rs-proto@0.6.2": [
+    {
+      "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
+      "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/ed367d0316a946c86dd402404a9abbafbcc2165d/LICENSE.md"
     }
   ],
   "cargo:webauthn-rs@0.5.5": [
@@ -187,11 +255,30 @@
       "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
     }
   ],
+  "cargo:webauthn-rs@0.6.2": [
+    {
+      "file": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85.txt",
+      "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "source": "https://raw.githubusercontent.com/kanidm/webauthn-rs/ed367d0316a946c86dd402404a9abbafbcc2165d/LICENSE.md"
+    }
+  ],
   "npm:@rolldown/binding-darwin-arm64@1.2.12": [
     {
       "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
       "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
       "source": "npm:rolldown@1.2.12/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
+  "npm:@rolldown/binding-darwin-arm64@1.3.4": [
+    {
+      "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
+      "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
+      "source": "npm:rolldown@1.3.4/LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    },
+    {
+      "file": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0.txt",
+      "sha256": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0",
+      "source": "npm:rolldown@1.3.4/THIRD-PARTY-LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
     }
   ],
   "npm:@rolldown/binding-linux-arm64-gnu@1.2.12": [
@@ -201,11 +288,35 @@
       "source": "npm:rolldown@1.2.12/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
     }
   ],
+  "npm:@rolldown/binding-linux-arm64-gnu@1.3.4": [
+    {
+      "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
+      "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
+      "source": "npm:rolldown@1.3.4/LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    },
+    {
+      "file": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0.txt",
+      "sha256": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0",
+      "source": "npm:rolldown@1.3.4/THIRD-PARTY-LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
   "npm:@rolldown/binding-linux-arm64-musl@1.2.12": [
     {
       "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
       "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
       "source": "npm:rolldown@1.2.12/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
+  "npm:@rolldown/binding-linux-arm64-musl@1.3.4": [
+    {
+      "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
+      "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
+      "source": "npm:rolldown@1.3.4/LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    },
+    {
+      "file": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0.txt",
+      "sha256": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0",
+      "source": "npm:rolldown@1.3.4/THIRD-PARTY-LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
     }
   ],
   "npm:@rolldown/binding-linux-x64-gnu@1.2.12": [
@@ -215,11 +326,42 @@
       "source": "npm:rolldown@1.2.12/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
     }
   ],
+  "npm:@rolldown/binding-linux-x64-gnu@1.3.4": [
+    {
+      "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
+      "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
+      "source": "npm:rolldown@1.3.4/LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    },
+    {
+      "file": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0.txt",
+      "sha256": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0",
+      "source": "npm:rolldown@1.3.4/THIRD-PARTY-LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
   "npm:@rolldown/binding-linux-x64-musl@1.2.12": [
     {
       "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
       "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
       "source": "npm:rolldown@1.2.12/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
+  "npm:@rolldown/binding-linux-x64-musl@1.3.4": [
+    {
+      "file": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
+      "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734",
+      "source": "npm:rolldown@1.3.4/LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    },
+    {
+      "file": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0.txt",
+      "sha256": "06ca95d152cebd84d9b67ca6db331a35918fc6a4958f7fb4c6f235a86f74f8e0",
+      "source": "npm:rolldown@1.3.4/THIRD-PARTY-LICENSE (same repository root material; package integrity pinned by web/pnpm-lock.yaml)"
+    }
+  ],
+  "npm:@tailwindcss/oxide-wasm32-wasi@4.3.5": [
+    {
+      "file": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985.txt",
+      "sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
+      "source": "npm:@tailwindcss/oxide@4.3.5/LICENSE (same repository root licence; package integrity pinned by web/pnpm-lock.yaml)"
     }
   ],
   "npm:saxes@6.0.0": [
