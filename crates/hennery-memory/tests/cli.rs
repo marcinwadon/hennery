@@ -204,11 +204,27 @@ fn local_snapshot_import_requires_signed_preview_and_exact_digest() {
     }
 }
 
+#[test]
+fn pinned_wal_reader_child() {
+    use std::io::Read;
+    let Some(path) = std::env::var_os("HENNERY_TEST_PIN_DB") else {
+        return;
+    };
+    let reader = rusqlite::Connection::open(path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let _: i64 = reader
+        .query_row("SELECT count(*) FROM entries", [], |r| r.get(0))
+        .unwrap();
+    std::fs::write(std::env::var_os("HENNERY_TEST_PIN_READY").unwrap(), b"ready").unwrap();
+    std::io::stdin().read_exact(&mut [0]).unwrap();
+    reader.execute_batch("ROLLBACK").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn serving_standalone_memory_recovers_pending_cleanup_without_a_restart() {
     use hennery_memory::{management::NewMemory, store::Store};
     use std::{
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Write},
         process::{Child, Stdio},
         sync::mpsc,
         time::Duration,
@@ -239,15 +255,26 @@ async fn serving_standalone_memory_recovers_pending_cleanup_without_a_restart() 
             },
         )
         .unwrap();
-    // Raw test reader pins WAL without retaining the kernel's process-owner
-    // lock when Store is dropped before the actual service process starts.
-    let reader = rusqlite::Connection::open(&path).unwrap();
-    reader.execute_batch("BEGIN").unwrap();
-    let _: i64 = reader
-        .query_row("SELECT count(*) FROM entries WHERE namespace=?1", [&c.namespace], |r| {
-            r.get(0)
-        })
-        .unwrap();
+    // Keep the external snapshot in its own process. Closing Store's pinned
+    // raw descriptors releases this process's POSIX locks, so an in-process
+    // raw SQLite reader cannot model a reader that outlives that owner.
+    let ready = dir.path().join("reader-ready");
+    let mut reader = Running(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "pinned_wal_reader_child", "--nocapture"])
+            .env("HENNERY_TEST_PIN_DB", &path)
+            .env("HENNERY_TEST_PIN_READY", &ready)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !ready.exists() {
+        assert!(std::time::Instant::now() < deadline, "snapshot reader did not start");
+        assert!(reader.0.try_wait().unwrap().is_none(), "snapshot reader exited");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     assert!(
         store
             .managed_delete(&manager, &c.namespace, &entry.id, entry.revision)
@@ -292,7 +319,8 @@ async fn serving_standalone_memory_recovers_pending_cleanup_without_a_restart() 
             .status(),
         reqwest::StatusCode::NOT_FOUND
     );
-    reader.execute_batch("ROLLBACK").unwrap();
+    reader.0.stdin.take().unwrap().write_all(b"x").unwrap();
+    assert!(reader.0.wait().unwrap().success());
     let response = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let response = client

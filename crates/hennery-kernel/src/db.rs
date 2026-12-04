@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,7 +9,7 @@ use std::sync::Arc;
 /// exposes SQLite only while the ownership handle remains alive.
 #[derive(Debug)]
 pub struct OwnedConnection {
-    conn: Connection,
+    conn: Option<Connection>,
     coordination: Arc<crate::coordination::Coordination>,
 }
 
@@ -22,12 +21,20 @@ impl OwnedConnection {
 impl std::ops::Deref for OwnedConnection {
     type Target = Connection;
     fn deref(&self) -> &Connection {
-        &self.conn
+        self.conn.as_ref().expect("open connection")
     }
 }
 impl std::ops::DerefMut for OwnedConnection {
     fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.conn
+        self.conn.as_mut().expect("open connection")
+    }
+}
+impl Drop for OwnedConnection {
+    fn drop(&mut self) {
+        // SQLite's last close unlinks sidecars. Keep it out of another
+        // connection's open/security checks, just like ordinary DB work.
+        let _gate = self.coordination.gate.lock();
+        drop(self.conn.take());
     }
 }
 
@@ -81,47 +88,20 @@ impl std::ops::DerefMut for ConnectionGuard<'_> {
 /// through the descriptor of the file itself, never through a path that
 /// could name some other file of this user's.
 pub fn open(path: &Path) -> Result<OwnedConnection> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .with_context(|| format!("open {} (a symlink is refused)", path.display()))?;
-    make_private(&file, path)?;
-    let coordination = crate::coordination::Coordination::acquire(file, path)?;
+    let coordination = crate::coordination::Coordination::acquire(path)?;
+    let _gate = coordination.gate.lock();
+    coordination.secure_sidecars(path)?;
     let conn = configure(Connection::open(path)?)?;
-    for suffix in ["-wal", "-shm"] {
-        let mut name = path.as_os_str().to_os_string();
-        name.push(suffix);
-        let sidecar = Path::new(&name);
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(sidecar)
-        {
-            Ok(file) => make_private(&file, sidecar)?,
-            // Gone already is fine: the last connection to close removes them.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => {
-                return Err(err).with_context(|| format!("open {} (a symlink is refused)", sidecar.display()));
-            }
-        }
-    }
-    Ok(OwnedConnection { conn, coordination })
-}
-
-/// `fchmod`, through the open file rather than its path.
-fn make_private(file: &std::fs::File, path: &Path) -> Result<()> {
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("make {} private", path.display()))
+    coordination.secure_sidecars(path)?;
+    Ok(OwnedConnection {
+        conn: Some(conn),
+        coordination,
+    })
 }
 
 pub fn open_in_memory() -> Result<OwnedConnection> {
     Ok(OwnedConnection {
-        conn: configure(Connection::open_in_memory()?)?,
+        conn: Some(configure(Connection::open_in_memory()?)?),
         coordination: Arc::default(),
     })
 }

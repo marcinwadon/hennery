@@ -32,6 +32,14 @@ settings, storage and configuration.
   out a 5 s busy timeout. (A deferred transaction that reads first would fail
   its first write with `SQLITE_BUSY_SNAPSHOT`, which the timeout does not
   cover.)
+- Raw descriptors for the database and SQLite sidecars stay pinned to the
+  process ownership object until all its SQLite connections have closed.
+  Reopens reuse those descriptors for permission checks. On POSIX, closing
+  any descriptor for an inode releases that process's locks on it, including
+  SQLite's database and shared-memory dead-man-switch locks. Ownership teardown
+  and reacquisition are serialized; a security check must not invalidate a
+  live SQLite connection's locks. Connection closes also hold the owner gate
+  so SQLite's last-close sidecar removal cannot race open/security checks.
 - Migrations are embedded SQL lists, one per component sharing the file: the
   sessions store keeps its version in `user_version`, the kernel's tables in a
   `schema_versions(component, version)` row. Each step reads the version in
