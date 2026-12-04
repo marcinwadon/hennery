@@ -1991,6 +1991,21 @@
       ],
       "type": "object"
     },
+    "CreationStatusArgs": {
+      "additionalProperties": false,
+      "description": "Read the receipt for a standalone session created by this caller.",
+      "properties": {
+        "operation_key": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_key"
+      ],
+      "type": "object"
+    },
     "DelegationLimits": {
       "properties": {
         "automatic_wakes_per_operator_epoch": {
@@ -7876,7 +7891,7 @@
     },
     "SpawnArgs": {
       "additionalProperties": false,
-      "description": "Start one independently configured direct child, without provider fallback.",
+      "description": "Start one independently configured session, without provider fallback.",
       "properties": {
         "agent": {
           "type": [

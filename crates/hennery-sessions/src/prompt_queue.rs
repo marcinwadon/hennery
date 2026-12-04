@@ -330,6 +330,7 @@ impl Store {
         if changed == 0 {
             return Ok(false);
         }
+        self.cancel_standalone_prompt_in(&tx, session, id)?;
         tx.execute("DELETE FROM session_operations WHERE owner_id = ?1 AND caller_id=?2 AND operation_id=?3 AND tool='operator_prompt'",params![self.owner_id(),session,id])?;
         let dropped = crate::store::drop_unreferenced(&tx, self.owner_id(), &images)?;
         tx.commit()?;
@@ -361,7 +362,7 @@ impl Store {
         if operator {
             return Ok(tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.owner_id = ?1 AND s.id=?2
-                 AND s.close_requested=0 AND s.presumed_parked=0 AND s.lifecycle IN ('active','parked') AND s.prompt_queue_held=0
+                 AND s.close_requested=0 AND s.presumed_parked=0 AND (s.lifecycle IN ('active','parked') OR (s.lifecycle='starting' AND s.delegated_child=0 AND EXISTS(SELECT 1 FROM session_attach_evidence e WHERE e.owner_id=?1 AND e.session_id=s.id AND e.launch_sent=0))) AND s.prompt_queue_held=0
                  AND s.configuration_error IS NULL
                  AND NOT EXISTS(SELECT 1 FROM hosts h WHERE h.owner_id = ?1 AND h.id=s.host_id AND h.revoked_at IS NOT NULL)
                  AND NOT EXISTS(SELECT 1 FROM purged_hats h WHERE h.owner_id = ?1 AND h.hat_id=s.hat_id)

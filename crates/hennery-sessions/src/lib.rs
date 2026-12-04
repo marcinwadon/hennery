@@ -65,6 +65,7 @@ pub mod session_tools;
 mod shared_files;
 mod skills_api;
 mod skills_sync;
+mod standalone;
 pub mod startup;
 pub mod store;
 pub mod sweep;

@@ -34,6 +34,8 @@ const HOST: &str = "live-acceptance";
 const BOUND: Duration = Duration::from_secs(240);
 const TOOLS: &[&str] = &[
     "session_capabilities",
+    "session_create",
+    "session_create_status",
     "session_spawn",
     "session_send",
     "session_answer",
@@ -2081,7 +2083,7 @@ async fn pinned_parent_child_provider_matrix() -> Result<()> {
         ensure!(matches!(serde_json::from_str::<hennery_proto::plugin::InputOrigin>(&origin)?, hennery_proto::plugin::InputOrigin::Parent {session_id,..} if session_id == h.parent), "delivered schema answer did not originate from the actual parent");
         let trace = h.trace.lock().unwrap().clone();
         for id in [&h.parent, &child] {
-            ensure!(trace.iter().any(|r| r["caller"] == *id && r["method"] == "tools/list" && r["tools"].as_array().is_some_and(|t| t.len() == 7) && r["schemas_valid"] == true), "actual participant did not discover all seven precise inputSchemas");
+            ensure!(trace.iter().any(|r| r["caller"] == *id && r["method"] == "tools/list" && r["tools"].as_array().is_some_and(|t| t.len() == TOOLS.len()) && r["schemas_valid"] == true), "actual participant did not discover all native inputSchemas");
         }
         for tool in ["session_capabilities", "session_spawn", "session_answer"] {
             ensure!(trace.iter().any(|r| r["caller"] == h.parent && r["tool"] == tool && r["is_error"] == false), "real parent did not successfully call {tool}");
