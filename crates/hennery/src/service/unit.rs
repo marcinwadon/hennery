@@ -201,10 +201,10 @@ pub fn systemd_unit(role: Role, argv: &[String], env_file: &str) -> Result<Strin
         .map(|args| {
             // A relative core_pattern such as "core" writes in the process cwd.
             // Keep crash artifacts in its private data directory, not unwritable /.
-            format!(
-                "WorkingDirectory=\"{}\"\n",
-                args[1].replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%")
-            )
+            // This directive takes one literal path, unlike ExecStart's words.
+            // The final /. preserves trailing spaces and avoids a terminal
+            // backslash becoming a unit-file line continuation.
+            format!("WorkingDirectory={}/.\n", args[1].replace('%', "%%"))
         })
         .unwrap_or_default();
     let revoked = if role == Role::Host {
@@ -458,7 +458,7 @@ mod tests {
             .unwrap();
             let text = systemd_unit(role, &argv, "/tmp/env").unwrap();
             assert!(
-                text.contains("WorkingDirectory=\"/var/lib/hennery 100%%/$HOME\"\n"),
+                text.contains("WorkingDirectory=/var/lib/hennery 100%%/$HOME/.\n"),
                 "{text}"
             );
         }
@@ -511,18 +511,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let env = dir.path().join("service 100%.env");
         std::fs::write(&env, env_file("/usr/bin:/bin", "/bin/bash")).unwrap();
-        for role in Role::ALL {
-            let argv = command_line(role, &std::env::current_exe().unwrap(), &awkward()).unwrap();
-            let file = dir.path().join(role.unit());
-            std::fs::write(&file, systemd_unit(role, &argv, env.to_str().unwrap()).unwrap()).unwrap();
-            let out = std::process::Command::new("systemd-analyze")
-                .args(["--user", "verify"])
-                .arg(&file)
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(out.status.success(), "{role}: {stderr}");
-            assert!(!stderr.contains(role.unit()), "{role}: {stderr}");
+        for data in [
+            awkward(),
+            PathBuf::from("/tmp/trailing\\"),
+            PathBuf::from("/tmp/trailing "),
+        ] {
+            for role in Role::ALL {
+                let argv = command_line(role, &std::env::current_exe().unwrap(), &data).unwrap();
+                let file = dir.path().join(role.unit());
+                std::fs::write(&file, systemd_unit(role, &argv, env.to_str().unwrap()).unwrap()).unwrap();
+                let out = std::process::Command::new("systemd-analyze")
+                    .args(["--user", "verify"])
+                    .arg(&file)
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{role} {data:?}: {stderr}");
+                assert!(!stderr.contains(role.unit()), "{role} {data:?}: {stderr}");
+            }
         }
     }
 

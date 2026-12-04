@@ -159,6 +159,13 @@ run on the selected native archive builders (Linux on PRs; all three on main/tag
 already consumes the assembled archives on all three targets. There are four
 core workflows (`ci`, packaging, release, scheduled maintenance) plus `pins`.
 
+Generated Linux services use the private data directory as their working
+directory so a relative kernel core-dump path stays writable. `WorkingDirectory`
+takes a literal absolute path, unlike the quoted words in `ExecStart`; the Linux
+service tests verify all roles with spaces, specifiers, quotes and trailing
+backslashes or spaces using `systemd-analyze --user verify`. Keep that check green
+before qualifying a candidate that changes generated service files.
+
 ## Pinned action compatibility (2026-10-19)
 
 The action upgrade has no contract change requiring a publisher or verifier
