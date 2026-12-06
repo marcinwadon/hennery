@@ -1008,6 +1008,7 @@ fn validate(item: &PluginActivityItem, epoch: &str) -> Result<()> {
                 InputOrigin::ExternalClient {
                     client_id,
                     operation_id,
+                    ..
                 } => ensure!(
                     !client_id.is_empty()
                         && client_id.len() <= 256

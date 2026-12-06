@@ -40,10 +40,17 @@ pub(crate) struct ResolvedPrompt {
     pub hat: String,
 }
 impl Command {
-    pub fn origin(&self) -> InputOrigin {
+    /// `inbox_worker` is read fresh from the client's current grant, not
+    /// cached at admission time: the marker is a classification label, not
+    /// a capability, so a later operator change takes effect immediately.
+    pub fn origin(&self, conn: &rusqlite::Connection, owner: &str) -> InputOrigin {
         InputOrigin::ExternalClient {
             client_id: self.client_id.clone(),
             operation_id: self.operation_id.clone(),
+            inbox_worker: crate::external_clients::record(conn, owner, &self.client_id)
+                .ok()
+                .flatten()
+                .is_some_and(|client| client.inbox_worker),
         }
     }
 }
@@ -904,6 +911,7 @@ mod tests {
                 existing_sessions: true,
                 session_capacity: None,
                 expires_in_days: 1,
+                inbox_worker: false,
             })
             .unwrap();
         let identity = state.store.authenticate_external(&token).unwrap().unwrap();
@@ -928,6 +936,7 @@ mod tests {
                 existing_sessions: true,
                 session_capacity: Some(capacity),
                 expires_in_days: 1,
+                inbox_worker: false,
             })
             .unwrap();
         let identity = state.store.authenticate_external(&token).unwrap().unwrap();
@@ -998,6 +1007,7 @@ mod tests {
                 existing_sessions: true,
                 session_capacity: None,
                 expires_in_days: 1,
+                inbox_worker: false,
             })
             .unwrap();
         state
@@ -1088,6 +1098,7 @@ mod tests {
                 existing_sessions: true,
                 session_capacity: None,
                 expires_in_days: 1,
+                inbox_worker: false,
             })
             .unwrap();
         let identity = state.store.authenticate_external(&token).unwrap().unwrap();
@@ -1435,6 +1446,31 @@ mod tests {
                 .open_turn_id
                 .is_none()
         );
+    }
+
+    #[test]
+    fn origin_reflects_the_client_s_current_inbox_worker_marker_not_a_stale_snapshot() {
+        let (_dir, state, identity) = world();
+        let command = admitted(&state, &identity, "session_resume");
+        let conn = state.store.conn();
+        let origin = command.origin(&conn, state.store.owner_id());
+        assert_eq!(
+            origin,
+            InputOrigin::ExternalClient {
+                client_id: identity.client.client_id.clone(),
+                operation_id: command.operation_id.clone(),
+                inbox_worker: false,
+            }
+        );
+        conn.execute(
+            "UPDATE external_clients SET inbox_worker=1 WHERE owner_id = ?1 AND id=?2",
+            rusqlite::params![state.store.owner_id(), identity.client.client_id],
+        )
+        .unwrap();
+        let InputOrigin::ExternalClient { inbox_worker, .. } = command.origin(&conn, state.store.owner_id()) else {
+            panic!("expected an external client origin")
+        };
+        assert!(inbox_worker);
     }
 
     fn admitted(state: &AppState, identity: &ExternalIdentity, tool: &str) -> Command {

@@ -87,6 +87,9 @@
 .tool-name { font-weight:700; color:var(--fg-1); flex:none; }
 .tool-summary { font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; min-width:0; }
 .tool-status { margin-left:auto; font-size:11px; font-weight:700; flex:none; }
+.tool-group { margin-bottom:22px; }
+.tool-group .msg { margin-top:8px; margin-bottom:0; }
+.tool-group .msg + .msg { margin-top:12px; }
 .tool-io { font-family:var(--font-mono); font-size:12px; background:var(--hn-term-bg); color:var(--hn-term-fg); border-radius:var(--r-sm); padding:11px 14px; margin:6px 0 0; overflow-x:auto; white-space:pre-wrap; word-break:break-word; }
 .tool-io .io-label { color:#8A857F; display:block; margin-bottom:4px; }
 /* A tool call's JSON input, one line per element, tokenised into the .tk-* classes below. */

@@ -5,7 +5,7 @@
 // A row renders again only when its item (a new object for each version the
 // store takes) or the session's environment changes: an upsert at the tail
 // does not parse every message's Markdown again.
-import { Fragment, memo } from 'react'
+import { Fragment, memo, useState } from 'react'
 import { clockTime } from '../lib/time'
 import type { Item, ReviewResult } from '../generated/view'
 import ResultReadObserver from './ResultReadObserver'
@@ -21,7 +21,8 @@ import ToolCall from './items/ToolCall'
 import Unrecognised from './items/Unrecognised'
 import UserTurn from './items/UserTurn'
 import { ArtifactCard } from './SessionFiles'
-import type { ItemEnv } from './items/types'
+import { Icon } from '../lib/ui'
+import type { ItemEnv, ItemOf } from './items/types'
 
 export function ItemView({ item, env }: { item: Item; env: ItemEnv }) {
   switch (item.kind) {
@@ -75,19 +76,54 @@ const Row = memo(function Row({ item, env }: { item: Item; env: ItemEnv }) {
   )
 })
 
+/** Runs of adjacent tool calls from the same turn, folded into one group;
+ *  everything else stays its own group of one. A turn-less tool call (no
+ *  `turn_id`) never joins a run — there is nothing to confirm it belongs. */
+export function groupToolCallRuns(items: Item[]): Item[][] {
+  const groups: Item[][] = []
+  for (const item of items) {
+    const head = groups[groups.length - 1]?.[0]
+    if (item.kind === 'tool_call' && head?.kind === 'tool_call' && item.turn_id !== undefined && item.turn_id === head.turn_id) {
+      groups[groups.length - 1].push(item)
+    } else {
+      groups.push([item])
+    }
+  }
+  return groups
+}
+
+/** A run of tool calls, collapsed behind one line by default; expanding
+ *  shows every call exactly as it renders on its own. */
+function ToolCallGroup({ items, env }: { items: Array<ItemOf<'tool_call'>>; env: ItemEnv }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="tool-group fade-in">
+      <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Icon.Wrench size={16} />
+        <span className="tool-name">{open ? 'Hide tool calls' : `${items.length} tool calls`}</span>
+      </button>
+      {open && items.map((item) => <Row key={item.id} item={item} env={env} />)}
+    </div>
+  )
+}
+
 export default function Transcript({ items, env, turnEnds, waiting = false, review }: { items: Item[]; env: ItemEnv; turnEnds?: ReadonlyMap<string, string>; waiting?: boolean; review?: ReviewResult }) {
   if (items.length === 0) return <p className="transcript-empty">Nothing in this session yet.</p>
+  const groups = groupToolCallRuns(items)
   return (
     <>
-      {items.map((item, index) => {
-        const end = item.turn_id && item.turn_id !== items[index + 1]?.turn_id ? turnEnds?.get(item.turn_id) : undefined
-        const reviewEnd = review && item.turn_id === review.turn_id && item.turn_id !== items[index + 1]?.turn_id
-        return <Fragment key={item.id}>
-          <Row item={item} env={env} />
-          {end && <div className="divider turn-complete"><span>Turn complete{waiting && index === items.length - 1 ? ' — waiting for input' : ''} · <time dateTime={end}>{clockTime(end)}</time></span></div>}
+      {groups.map((group, index) => {
+        const first = group[0]
+        const last = group[group.length - 1]
+        const next = groups[index + 1]?.[0]
+        const end = last.turn_id && last.turn_id !== next?.turn_id ? turnEnds?.get(last.turn_id) : undefined
+        const reviewEnd = review && last.turn_id === review.turn_id && last.turn_id !== next?.turn_id
+        return <Fragment key={first.id}>
+          {group.length > 1 ? <ToolCallGroup items={group as Array<ItemOf<'tool_call'>>} env={env} /> : <Row item={first} env={env} />}
+          {end && <div className="divider turn-complete"><span>Turn complete{waiting && index === groups.length - 1 ? ' — waiting for input' : ''} · <time dateTime={end}>{clockTime(end)}</time></span></div>}
           {reviewEnd && <div className="result-review-footer">
             <ResultReview key={review.event_id} id={env.sessionId} review={review} />
-            <ResultReadObserver key={review.event_id} id={env.sessionId} review={review} lastItem={item} />
+            <ResultReadObserver key={review.event_id} id={env.sessionId} review={review} lastItem={last} />
           </div>}
         </Fragment>
       })}

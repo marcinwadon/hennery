@@ -21,7 +21,13 @@ fn parent_and_child_report_preserve_typed_display_authorship() {
             }],
             &|_: &str| false,
         );
-        assert_eq!(serde_json::to_value(&items[0]).unwrap()["origin"], origin);
+        // A pre-marker external_client event round-trips through the
+        // inbox-worker default (false), which re-encoding makes explicit.
+        let mut expected = origin.clone();
+        if expected["kind"] == "external_client" {
+            expected["inbox_worker"] = json!(false);
+        }
+        assert_eq!(serde_json::to_value(&items[0]).unwrap()["origin"], expected);
     }
 }
 

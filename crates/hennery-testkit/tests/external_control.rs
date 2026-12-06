@@ -124,6 +124,7 @@ impl Harness {
                 control_sessions: control,
                 session_capacity: None,
                 expires_in_days: 1,
+                inbox_worker: false,
             })
             .unwrap()
             .1
@@ -1271,6 +1272,7 @@ async fn one_mcp_connection_controls_two_hats_on_two_real_hosts() {
             existing_sessions: false,
             session_capacity: None,
             expires_in_days: 1,
+            inbox_worker: false,
         })
         .unwrap()
         .1;
@@ -1387,6 +1389,7 @@ async fn capabilities_report_limits_and_tool_descriptions_mention_them() {
             control_sessions: true,
             session_capacity: Some(7),
             expires_in_days: 1,
+            inbox_worker: false,
         })
         .unwrap();
     let caps = h.rpc_as(&token, "hennery_capabilities", json!({})).await;
@@ -1759,7 +1762,7 @@ async fn late_external_steering_ack_after_restart_preserves_image_origin_and_tar
     let event = raw.iter().find(|e| e.kind == "user_steering").unwrap();
     assert_eq!(
         event.body["origin"],
-        json!({"kind":"external_client","client_id":client,"operation_id":hint["operation_id"]})
+        json!({"kind":"external_client","client_id":client,"operation_id":hint["operation_id"],"inbox_worker":false})
     );
     assert_eq!(event.body["turn_id"], first);
     assert!(event.body["display_at"].as_i64().unwrap() < before);

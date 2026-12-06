@@ -495,7 +495,7 @@ pub(crate) async fn execute(state: &AppState, command: &Command, args: Value) ->
                         state.store.owner_id(),
                         &command.session_id,
                         kind,
-                        json!({"origin":command.origin()}),
+                        json!({"origin":command.origin(&tx, state.store.owner_id())}),
                         &crate::store::stamp_ago(std::time::Duration::ZERO),
                     )?);
                 }
@@ -574,10 +574,11 @@ fn queue_answer(state: &AppState, command: &Command, q: Answer) -> Result<()> {
         form_in(&tx, state.store.owner_id(), &q.session_id, &q.pending_id)? == payload,
         "form_changed"
     );
+    let origin = command.origin(&tx, state.store.owner_id());
     let crate::store::AnswerSubmission::Queued(queued) =
         state
             .store
-            .submit_answer_in(&tx, &q.session_id, &q.pending_id, &answer, &command.origin())?
+            .submit_answer_in(&tx, &q.session_id, &q.pending_id, &answer, &origin)?
     else {
         bail!("already_answered")
     };
@@ -658,7 +659,7 @@ pub(crate) fn dispatch_answers(state: &AppState) -> Result<()> {
                     state.store.owner_id(),
                     &command.session_id,
                     "answer_cancelled",
-                    json!({"pending_id":pending,"reason":"external_authority_changed","origin":command.origin()}),
+                    json!({"pending_id":pending,"reason":"external_authority_changed","origin":command.origin(&tx, state.store.owner_id())}),
                     &crate::store::stamp_ago(std::time::Duration::ZERO),
                 )?;
                 tx.execute("UPDATE external_operations SET state='cancelled',code='grant_changed',args=json_object() WHERE owner_id = ?1 AND id=?2",params![state.store.owner_id(),command.operation_id])?;

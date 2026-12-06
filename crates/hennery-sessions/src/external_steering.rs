@@ -101,7 +101,7 @@ impl Store {
                     target,
                     &checked.stored,
                     checked.sent,
-                    command.origin(),
+                    command.origin(&tx, self.owner_id()),
                     true,
                 )?;
                 tx.execute("UPDATE external_operations SET state='running',request_id=?3,turn_id=NULL,steering_deadline=unixepoch()+30,result=?4

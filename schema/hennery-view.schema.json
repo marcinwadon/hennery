@@ -430,6 +430,11 @@
             "client_id": {
               "type": "string"
             },
+            "inbox_worker": {
+              "default": false,
+              "description": "Explicit operator marker (never inferred): this client is a\nbackground inbox watch/worker automation. Defaulted for events\nrecorded before this marker existed.",
+              "type": "boolean"
+            },
             "kind": {
               "const": "external_client",
               "type": "string"

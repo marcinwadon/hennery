@@ -358,6 +358,9 @@ impl Store {
             existing_sessions: c.existing_sessions,
             session_capacity: c.session_capacity,
             expires_in_days: c.expires_in_days,
+            // OAuth self-registration never marks a client as the inbox
+            // watch/worker: that marker is an explicit, separate operator action.
+            inbox_worker: false,
         };
         let (grant, _unpublished_static_credential) = external_clients::issue_in(&tx, owner, &input)?;
         tx.execute(

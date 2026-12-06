@@ -34,7 +34,7 @@ pub const DEFAULT_SESSION_CAPACITY: u32 = 32;
 /// Sanity ceiling for a consented capacity; the creation rate fuse is the
 /// safety control, not this bound.
 pub const MAX_SESSION_CAPACITY: u32 = 1024;
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewClient {
     pub label: String,
@@ -57,6 +57,11 @@ pub struct NewClient {
     pub session_capacity: Option<u32>,
     /// Credentials are finite-lived. Renewal/rotation is a later explicit action.
     pub expires_in_days: u32,
+    /// Explicit operator marker: this client is a background inbox
+    /// watch/worker automation. Never inferred from the label or any other
+    /// client-supplied text.
+    #[serde(default)]
+    pub inbox_worker: bool,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct ClientRecord {
@@ -73,6 +78,7 @@ pub struct ClientRecord {
     pub revision: i64,
     pub expires_at: i64,
     pub revoked: bool,
+    pub inbox_worker: bool,
 }
 impl ClientRecord {
     pub(crate) fn allows_hat(&self, hat: &str) -> bool {
@@ -127,7 +133,7 @@ pub fn valid_token(token: &str) -> bool {
 pub(crate) fn record(conn: &rusqlite::Connection, owner: &str, id: &str) -> Result<Option<ClientRecord>> {
     let row = conn
         .query_row(
-            "SELECT id,label,hat_id,read_metadata,existing_sessions,revision,expires_at,revoked_at IS NOT NULL,read_transcript,control_sessions,all_hats,all_hosts,session_capacity
+            "SELECT id,label,hat_id,read_metadata,existing_sessions,revision,expires_at,revoked_at IS NOT NULL,read_transcript,control_sessions,all_hats,all_hosts,session_capacity,inbox_worker
         FROM external_clients WHERE owner_id = ?1 AND id = ?2",
             params![owner, id],
             |r| {
@@ -145,6 +151,7 @@ pub(crate) fn record(conn: &rusqlite::Connection, owner: &str, id: &str) -> Resu
                     revision: r.get(5)?,
                     expires_at: r.get(6)?,
                     revoked: r.get(7)?,
+                    inbox_worker: r.get(13)?,
                 })
             },
         )
@@ -484,8 +491,8 @@ pub(crate) fn issue_in(
     let id = uuid::Uuid::now_v7().to_string();
     let token = format!("{TOKEN_PREFIX}{}", hex::encode(random_bytes::<32>()));
     let expires = unix_now() + i64::from(input.expires_in_days) * 86400;
-    tx.execute("INSERT INTO external_clients(owner_id,id,label,hat_id,token_hash,read_metadata,existing_sessions,revision,expires_at,read_transcript,control_sessions,all_hats,all_hosts,session_capacity)
-          VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13)",params![owner,id,input.label.trim(),input.scope.is_none().then_some(&input.hat_id),sha256_hex(token.as_bytes()),input.read_metadata,input.existing_sessions,expires,input.read_transcript,input.control_sessions,scope.all_hats,scope.all_hosts,input.session_capacity.unwrap_or(DEFAULT_SESSION_CAPACITY)])?;
+    tx.execute("INSERT INTO external_clients(owner_id,id,label,hat_id,token_hash,read_metadata,existing_sessions,revision,expires_at,read_transcript,control_sessions,all_hats,all_hosts,session_capacity,inbox_worker)
+          VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8,?9,?10,?11,?12,?13,?14)",params![owner,id,input.label.trim(),input.scope.is_none().then_some(&input.hat_id),sha256_hex(token.as_bytes()),input.read_metadata,input.existing_sessions,expires,input.read_transcript,input.control_sessions,scope.all_hats,scope.all_hosts,input.session_capacity.unwrap_or(DEFAULT_SESSION_CAPACITY),input.inbox_worker])?;
     for hat in &scope.hat_ids {
         tx.execute(
             "INSERT OR IGNORE INTO external_client_hats(owner_id,client_id,hat_id) VALUES(?1,?2,?3)",
@@ -551,6 +558,7 @@ mod tests {
                 existing_sessions: existing,
                 session_capacity: None,
                 expires_in_days: 1,
+                inbox_worker: false,
             }
         }
         fn session(&self, id: &str, cwd: &str, hat: &str) {
@@ -1256,6 +1264,30 @@ mod tests {
                 .unwrap()
                 .session_capacity,
             32
+        );
+    }
+    #[test]
+    fn inbox_worker_defaults_false_and_is_only_set_by_explicit_issuance() {
+        let w = World::new();
+        let (unmarked, _) = w.store.issue_external_client(&w.grant(true)).unwrap();
+        assert!(!unmarked.inbox_worker);
+        let marked_input = NewClient {
+            inbox_worker: true,
+            ..w.grant(true)
+        };
+        let (marked, _) = w.store.issue_external_client(&marked_input).unwrap();
+        assert!(marked.inbox_worker);
+        assert!(
+            !record(&w.store.conn(), w.store.owner_id(), &unmarked.client_id)
+                .unwrap()
+                .unwrap()
+                .inbox_worker
+        );
+        assert!(
+            record(&w.store.conn(), w.store.owner_id(), &marked.client_id)
+                .unwrap()
+                .unwrap()
+                .inbox_worker
         );
     }
     #[test]

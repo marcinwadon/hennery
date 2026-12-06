@@ -12,6 +12,11 @@ pub enum InputOrigin {
     ExternalClient {
         client_id: String,
         operation_id: String,
+        /// Explicit operator marker (never inferred): this client is a
+        /// background inbox watch/worker automation. Defaulted for events
+        /// recorded before this marker existed.
+        #[serde(default)]
+        inbox_worker: bool,
     },
     Peer {
         session_id: String,

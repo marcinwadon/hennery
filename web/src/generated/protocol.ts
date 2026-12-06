@@ -89,7 +89,13 @@ export type PluginLease = { namespace_epoch: string, lease_until: number, };
  */
 export type PluginDeletionReceipt = { owner_id: string, hat_id: string, request_id: string, status: ForgetStatus, };
 
-export type InputOrigin = { "kind": "operator", } | { "kind": "external_client", client_id: string, operation_id: string, } | { "kind": "peer", session_id: string, operation_id: string, } | { "kind": "plugin_context", request_id: string, } | { "kind": "parent", session_id: string, operation_id: string, } | { "kind": "child_report", child_id: string, source_event_id: string, delivery_id: string, };
+export type InputOrigin = { "kind": "operator", } | { "kind": "external_client", client_id: string, operation_id: string,
+/**
+ * Explicit operator marker (never inferred): this client is a
+ * background inbox watch/worker automation. Defaulted for events
+ * recorded before this marker existed.
+ */
+inbox_worker: boolean, } | { "kind": "peer", session_id: string, operation_id: string, } | { "kind": "plugin_context", request_id: string, } | { "kind": "parent", session_id: string, operation_id: string, } | { "kind": "child_report", child_id: string, source_event_id: string, delivery_id: string, };
 
 export type SourceRef = { session_id: string, turn_id: string | null, event_id: number, };
 

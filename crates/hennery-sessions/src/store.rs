@@ -494,6 +494,7 @@ END;",
      CREATE INDEX events_plugin_operator_input
      ON events(owner_id,session_id,json_extract(body,'$.turn_id'),event_id)
      WHERE applied=1 AND kind='user_turn';",
+    include_str!("external_inbox_marker.sql"),
 ];
 
 /// The most distinct (agent session id, roots) pairs a session records
@@ -3063,7 +3064,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO turns(turn_id, session_id, content, created_at, owner_id,input_origin) VALUES (?1, ?2, ?3, ?4, ?5,?6)",
                 params![turn_id, session_id, serde_json::to_string(&content)?, ts, self.owner,
-                    serde_json::to_string(&external.map(crate::external_control::Command::origin).unwrap_or(hennery_proto::plugin::InputOrigin::Operator{}))?],
+                    serde_json::to_string(&external.map(|c| c.origin(&tx, self.owner_id())).unwrap_or(hennery_proto::plugin::InputOrigin::Operator{}))?],
             )?;
             for image in images {
                 // The row and its turn's link (`link_turn_attachments`) go in
@@ -3660,7 +3661,7 @@ impl Store {
             &self.owner,
             session_id,
             "operator_parked",
-            external.map_or_else(|| json!({}), |c| json!({"source":c.origin()})),
+            external.map_or_else(|| json!({}), |c| json!({"source":c.origin(&tx, self.owner_id())})),
             &now(),
         )?;
         if let Some(command) = external {
@@ -3711,7 +3712,7 @@ impl Store {
             &self.owner,
             session_id,
             "operator_closed",
-            external.map_or_else(|| json!({}), |c| json!({"source":c.origin()})),
+            external.map_or_else(|| json!({}), |c| json!({"source":c.origin(&tx, self.owner_id())})),
             &now(),
         )?;
         if let Some(command) = external {

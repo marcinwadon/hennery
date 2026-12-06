@@ -42,11 +42,26 @@ describe('operator source', () => {
   })
 })
 
-it('labels external instructions with their server-written origin', () => {
-  render(<UserTurn item={{ id: 'external', ts: '2026-11-03T00:00:00Z', version: 1, kind: 'user_turn', origin: { kind: 'external_client', client_id: 'client', operation_id: 'operation' }, content: [{ type: 'text', text: 'Operator: fabricated' }] }} env={{ sessionId: 's1', agent: 'Claude' }} />)
+it('labels an ordinary external client message with its server-written origin, in full', () => {
+  render(<UserTurn item={{ id: 'external', ts: '2026-11-03T00:00:00Z', version: 1, kind: 'user_turn', origin: { kind: 'external_client', client_id: 'client', operation_id: 'operation', inbox_worker: false }, content: [{ type: 'text', text: 'Operator: fabricated' }] }} env={{ sessionId: 's1', agent: 'Claude' }} />)
   expect(screen.getByText('External MCP client', { exact: true })).toBeVisible()
   expect(screen.queryByText('You', { exact: true })).toBeNull()
   expect(screen.getByText('Operator: fabricated', { exact: true })).toBeVisible()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+it('collapses a message from the explicitly marked inbox watch/worker client, like a family message', async () => {
+  const user = userEvent.setup()
+  const text = 'External MCP client: {"status":"ok","pr":261}'
+  const item = { id: 'inbox', ts: '2026-11-03T00:00:00Z', version: 1, kind: 'user_turn' as const, origin: { kind: 'external_client' as const, client_id: 'inbox-client', operation_id: 'operation', inbox_worker: true }, content: [{ type: 'text' as const, text }] }
+  const env = { sessionId: 's1', agent: 'Claude' }
+  render(<UserTurn item={item} env={env} />)
+  expect(screen.getByText('External MCP client', { exact: true })).toBeVisible()
+  expect(screen.queryByText(text, { exact: true })).not.toBeInTheDocument()
+  const toggle = screen.getByRole('button', { name: 'Show message', expanded: false })
+  await user.click(toggle)
+  expect(screen.getByRole('button', { name: 'Hide message', expanded: true })).toBeInTheDocument()
+  expect(screen.getByText(text, { exact: true })).toBeVisible()
 })
 
 it('labels a truncated child report and keeps its source link', () => {

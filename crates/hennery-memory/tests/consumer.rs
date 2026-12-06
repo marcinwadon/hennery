@@ -261,7 +261,11 @@ async fn external_client_evidence_stays_distinct_from_operator_authorship() {
     w.poll().await.unwrap();
     let page = w.s.recent(&w.c.tool, &Query::default()).unwrap();
     let encoded = serde_json::to_value(&page.entries[0].provenance).unwrap();
-    assert_eq!(encoded[0]["origin"], origin);
+    // The stored event predates the inbox-worker marker; it round-trips through
+    // its serde default (false), which the re-encoded form makes explicit.
+    let mut expected_origin = origin.clone();
+    expected_origin["inbox_worker"] = json!(false);
+    assert_eq!(encoded[0]["origin"], expected_origin);
     let mut invalid = turn("other", "invalid", "Invalid evidence", origin);
     invalid["provenance"][0]["origin"]["operation_id"] = json!("");
     w.set(vec![invalid], "invalid");
