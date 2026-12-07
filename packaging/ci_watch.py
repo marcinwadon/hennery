@@ -64,6 +64,40 @@ def snapshot(repo, sha, run_ids, request=api):
             'outcome': 'failed' if failed else 'success' if complete else 'pending'}
 
 
+def check_pr_ci(repo, number, sha, request=api):
+    """Verify Hennery's aggregate core CI for the current PR head and base."""
+    (pr,) = request(repo, f'pulls/{number}')
+    if pr['state'] != 'open' or pr['head']['sha'] != sha:
+        raise WatchError('Open PR does not match the requested head')
+    base = pr['base']
+    pages = request(repo, f'actions/workflows/ci.yml/runs?event=pull_request&head_sha={sha}&per_page=100')
+    runs = [run for page in pages for run in page['workflow_runs']
+            if run['event'] == 'pull_request' and run['head_sha'] == sha
+            and (not run['pull_requests'] or any(ref['id'] == pr['id'] for ref in run['pull_requests']))]
+    if not runs:
+        raise WatchError('No core CI run identifies this PR and head')
+    newest = max(runs, key=lambda run: run['id'])
+    refs = [ref for ref in newest['pull_requests'] if ref['id'] == pr['id'] and ref['head']['sha'] == sha]
+    if not refs:
+        raise WatchError('Latest core CI run does not identify this PR and head')
+    if not any(ref['base']['ref'] == base['ref'] and ref['base']['sha'] == base['sha'] for ref in refs):
+        raise WatchError('Core CI run was recorded against a different base')
+    current = snapshot(repo, sha, [newest['id']], request)
+    result = [job for job in current['runs'][0]['jobs'] if job['name'] == 'result']
+    if current['outcome'] == 'success' and (len(result) != 1
+            or result[0]['status'] != 'completed' or result[0]['conclusion'] != 'success'):
+        raise WatchError('Core CI has no successful aggregate result job')
+    # A branch may move while the run and its jobs are being read. Check the
+    # target branch directly as well as rereading the PR before issuing evidence.
+    (latest,) = request(repo, f'pulls/{number}')
+    (branch,) = request(repo, 'git/ref/heads/' + base['ref'])
+    if (latest['state'] != 'open' or latest['head']['sha'] != sha
+            or latest['base']['ref'] != base['ref'] or latest['base']['sha'] != base['sha']
+            or branch['object']['sha'] != base['sha']):
+        raise WatchError('PR head or base changed while checking core CI')
+    return current | {'pr': number, 'base_ref': base['ref'], 'base_sha': base['sha']}
+
+
 def write_state(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -122,8 +156,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', required=True)
     parser.add_argument('--sha', required=True)
-    parser.add_argument('--run', type=int, action='append', required=True)
-    parser.add_argument('--state', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--run', type=int, action='append')
+    mode.add_argument('--pr', type=int, help='verify the current Hennery PR core CI once')
+    parser.add_argument('--state', type=Path)
     parser.add_argument('--interval', type=positive, default=30)
     parser.add_argument('--timeout', type=positive, default=7200)
     parser.add_argument('--stall-after', type=positive, default=1800)
@@ -132,8 +168,20 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.repo):
         parser.error('repo must be owner/name')
-    if not re.fullmatch(r'[0-9a-f]{40}', args.sha) or any(run < 1 for run in args.run):
-        parser.error('supply a full source SHA and positive run IDs')
+    if not re.fullmatch(r'[0-9a-f]{40}', args.sha):
+        parser.error('supply a full source SHA')
+    if args.pr is not None:
+        if args.pr < 1 or args.state or args.notify:
+            parser.error('--pr needs a positive PR number and does not use --state or --notify')
+        try:
+            result = check_pr_ci(args.repo, args.pr, args.sha)
+        except (WatchError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
+            print(str(error) if isinstance(error, WatchError) else 'Could not verify core CI', file=sys.stderr)
+            return 2
+        print(json.dumps(result, sort_keys=True))
+        return {'success': 0, 'failed': 1, 'pending': 3}[result['outcome']]
+    if not args.state or any(run < 1 for run in args.run):
+        parser.error('watching runs requires --state and positive run IDs')
     code = watch(args.repo, args.sha, sorted(set(args.run)), args.state,
                  args.interval, args.timeout, args.stall_after)
     if args.notify:

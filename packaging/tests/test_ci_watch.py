@@ -14,6 +14,77 @@ spec = importlib.util.spec_from_file_location('ci_watch', Path(__file__).resolve
 watcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watcher)
 SHA = 'a' * 40
+BASE = 'b' * 40
+
+
+class PullRequestCheck(unittest.TestCase):
+    def setUp(self):
+        self.pr = {'id': 42, 'state': 'open', 'head': {'sha': SHA},
+                   'base': {'sha': BASE, 'ref': 'main'}}
+        self.latest = self.pr
+        self.branch = {'object': {'sha': BASE}}
+        self.run = {'id': 12, 'head_sha': SHA, 'event': 'pull_request', 'run_attempt': 2,
+                    'status': 'completed', 'conclusion': 'success', 'pull_requests': [self.pr]}
+        self.runs = [self.run]
+        self.jobs = [{'id': 1, 'name': 'result', 'status': 'completed', 'conclusion': 'success'}]
+        self.pr_reads = 0
+
+    def request(self, repo, route):
+        if route == 'pulls/7':
+            self.pr_reads += 1
+            return [self.pr if self.pr_reads == 1 else self.latest]
+        if route == f'actions/workflows/ci.yml/runs?event=pull_request&head_sha={SHA}&per_page=100':
+            return [{'workflow_runs': self.runs}]
+        if route == 'actions/runs/12':
+            return [self.run]
+        if route == 'actions/runs/12/attempts/2/jobs?per_page=100':
+            return [{'jobs': self.jobs}]
+        self.assertEqual(route, 'git/ref/heads/main')
+        return [self.branch]
+
+    def check(self):
+        self.pr_reads = 0
+        return watcher.check_pr_ci('owner/repo', 7, SHA, self.request)
+
+    def test_requires_the_current_aggregate_and_preserves_job_coverage(self):
+        self.jobs.append({'id': 2, 'name': 'web', 'status': 'completed', 'conclusion': 'skipped'})
+        report = self.check()
+        self.assertEqual((report['outcome'], report['sha'], report['base_sha']), ('success', SHA, BASE))
+        self.assertEqual(report['runs'][0]['jobs'][1]['conclusion'], 'skipped')
+        self.jobs.pop(0)
+        with self.assertRaisesRegex(watcher.WatchError, 'aggregate'):
+            self.check()
+
+    def test_new_attempt_pending_or_failed_does_not_inherit_older_success(self):
+        self.runs.insert(0, self.run | {'id': 11})
+        self.run.update(status='in_progress', conclusion=None)
+        self.jobs.clear()
+        self.assertEqual(self.check()['outcome'], 'pending')
+        self.run.update(status='completed', conclusion='failure')
+        self.assertEqual(self.check()['outcome'], 'failed')
+
+    def test_does_not_borrow_evidence_from_push_or_another_pr(self):
+        self.runs = [self.run | {'event': 'push'},
+                     self.run | {'pull_requests': [self.pr | {'id': 43}]}]
+        with self.assertRaisesRegex(watcher.WatchError, 'No core CI run'):
+            self.check()
+        self.runs = [self.run, self.run | {'id': 13, 'pull_requests': []}]
+        with self.assertRaisesRegex(watcher.WatchError, 'does not identify this PR'):
+            self.check()
+
+    def test_refuses_a_run_for_an_earlier_base(self):
+        self.run['pull_requests'] = [self.pr | {'base': {'ref': 'main', 'sha': 'c' * 40}}]
+        with self.assertRaisesRegex(watcher.WatchError, 'different base'):
+            self.check()
+
+    def test_refuses_when_the_pr_head_or_target_branch_moves(self):
+        self.latest = self.pr | {'head': {'sha': 'c' * 40}}
+        with self.assertRaisesRegex(watcher.WatchError, 'changed while checking'):
+            self.check()
+        self.latest = self.pr
+        self.branch = {'object': {'sha': 'c' * 40}}
+        with self.assertRaisesRegex(watcher.WatchError, 'changed while checking'):
+            self.check()
 
 
 class Watch(unittest.TestCase):

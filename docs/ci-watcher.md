@@ -1,5 +1,30 @@
 # Watching CI without repeated model turns
 
+Before merging a Hennery PR, verify core CI against the current PR head and
+target branch. Pass the full SHA you intend to merge, then use that same SHA
+with `gh pr merge --match-head-commit` after checking review and any additional
+workflows required by the change.
+
+```sh
+nix develop .#release -c python3 packaging/ci_watch.py \
+  --repo marcinwadon/hennery --pr <number> --sha <full-pr-head-SHA>
+```
+
+This read requires the latest matching `ci.yml` PR run and its `result` job to
+succeed. The aggregate job checks that every selected core job ran successfully.
+The output includes the run attempt, base SHA and job conclusions, including
+which jobs were skipped. Exit 1 means core CI failed, 2 means the evidence could
+not be verified, and 3 means the run is pending. GitHub can omit the PR link for
+a run, in which case this command cannot verify it. If the branch moved, read
+the new head and base and verify them before merging.
+
+This covers core PR CI. Check packaging or other required workflows separately.
+For a failing check that may predate the change, reproduce the same check with
+the same inputs on the recorded base in a clean checkout and keep both results.
+For UI changes, use controlled fixtures and exercise the affected path in the
+browser. Core PR CI uses a fake agent for browser tests. Real-runtime acceptance
+is described in [the operator acceptance workflow](runtime-acceptance.md).
+
 `packaging/ci_watch.py` watches explicit GitHub Actions run IDs for one full
 source SHA. It is read-only: it never reruns jobs, changes branches, merges,
 publishes or contacts another session. GitHub authentication comes from `gh`.
