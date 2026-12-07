@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { startCollector } from './collector'
 import { fakeAgent, testHost } from './host'
 
-for (const width of [1280, 390]) test(`session files upload, explicit versions and offline downloads at ${width}px`, async ({ browser }) => {
+for (const width of [1280, 390]) test(`session files upload, explicit versions and offline downloads at ${width}px`, async ({ browser, request }) => {
   test.setTimeout(120_000)
   const scratch = mkdtempSync(join(tmpdir(), 'hennery-files-ui-'))
   const receipt = join(scratch, 'adapter.jsonl')
@@ -48,19 +48,44 @@ for (const width of [1280, 390]) test(`session files upload, explicit versions a
     const descriptor = records().find(row => row.method === 'session/new').params.mcpServers.find((s: { name: string }) => s.name === 'hennery_files')
     expect(descriptor).toBeTruthy()
     const token = descriptor.headers.find((h: { name: string }) => h.name.toLowerCase() === 'authorization').value
+    const callFiles = async (method: string, params: object) => {
+      const response = await page.request.post(descriptor.url, {
+        headers: { Authorization: token, Accept: 'application/json' },
+        data: { jsonrpc: '2.0', id: 1, method, params },
+      })
+      expect(response.status()).toBe(200)
+      return (await response.json()).result
+    }
+    const initialized = await callFiles('initialize', {
+      protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'files-test', version: '1' },
+    })
+    expect(initialized.instructions).toMatch(/artifact_publish.*download_url and revision/)
+    const callFileTool = async (name: string, args: object) => {
+      const result = await callFiles('tools/call', { name, arguments: args })
+      expect(result.isError).toBe(false)
+      return result.structuredContent
+    }
+    const { artifacts: [first] } = await callFileTool('artifact_list', {})
     writeFileSync(join(project, 'report.md'), '# Second report\n')
-    const updated = await page.request.post(`${collector.origin}/mcp/builtin/files`, { headers: { Authorization: token, Accept: 'application/json' }, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'artifact_publish', arguments: { path: 'report.md', request_key: 'version-two', artifact_id: artifact.artifact_id, expected_revision: 1 } } } })
-    expect(updated.status()).toBe(200)
-    const result = await updated.json()
-    expect(result.result.isError).toBe(false)
-    expect(result.result.structuredContent.revision).toBe(2)
+    const update = { path: 'report.md', request_key: 'version-two', artifact_id: artifact.artifact_id, expected_revision: 1 }
+    const second = await callFileTool('artifact_publish', update)
+    expect(second.revision).toBe(2)
+    const latest = await callFileTool('artifact_list', {})
+    expect(latest).toEqual({ artifacts: [second], next_cursor: null })
+    writeFileSync(join(project, 'report.md'), 'Changed after publication')
+    expect(await callFileTool('artifact_publish', update)).toEqual(second)
     await expect(files.getByRole('link', { name: 'Download version 2', exact: true })).toBeVisible()
     await files.getByRole('button', { name: 'Preview', exact: true }).click()
     await expect(files.getByRole('heading', { name: 'Second report', exact: true })).toBeVisible()
     await host.crash()
-    writeFileSync(join(project, 'report.md'), 'Changed after publication')
     await files.getByRole('button', { name: 'Version history', exact: true }).click()
-    for (const [version, text] of [[1, '# First report\n'], [2, '# Second report\n']] as const) {
+    for (const [version, toolResult, text] of [[1, first, '# First report\n'], [2, second, '# Second report\n']] as const) {
+      expect(toolResult.download_url).toBe(`${collector.origin}/api/sessions/${session}/artifacts/${artifact.artifact_id}/${version}`)
+      const unauthorized = await request.get(toolResult.download_url, { headers: { Authorization: token }, maxRedirects: 0 })
+      expect(unauthorized.status()).toBe(401)
+      const fromLink = await page.request.get(toolResult.download_url)
+      expect(fromLink.status()).toBe(200)
+      expect(await fromLink.text()).toBe(text)
       const download = page.waitForEvent('download')
       await files.getByRole('link', { name: `Version ${version}`, exact: true }).click()
       const saved = await download

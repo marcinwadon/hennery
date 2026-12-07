@@ -14,14 +14,14 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hennery_gateway::identity::SessionIdentity;
-use hennery_kernel::json::ApiJson;
+use hennery_kernel::{egress::Url, json::ApiJson};
 use hennery_proto::{
     files::{ArtifactRevision, MAX_ARTIFACT_BYTES, PublishArtifact},
     frames::{CollectorFrame, HostFrame},
     rest::{EventDto, StoredBlock},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -272,8 +272,8 @@ fn mime_for(name: &str) -> &'static str {
 }
 pub fn tools() -> Value {
     json!({"tools":[
-        {"name":"artifact_publish","description":"Publish a completed output file to this session so the operator can download it after the host disconnects. Paths are relative to this session working directory (absolute paths beneath it also work); regular files only, no symlinks, up to 16 MiB. Returns artifact_id and revision. To update the SAME artifact, supply its artifact_id and expected_revision from the last result. Each update creates an immutable revision; old links keep their original bytes. Reuse request_key for retries of exactly the same request. Do not publish intermediate or private files unless requested.","inputSchema":hennery_proto::files::publish_schema()},
-        {"name":"artifact_list","description":"List the latest revision of this session's published artifacts, 50 per page. Follow next_cursor as cursor. Use returned artifact_id and revision when publishing an update.","inputSchema":hennery_proto::files::list_schema()}
+        {"name":"artifact_publish","description":"Publish a completed output file to this session so the operator can download it after the host disconnects. Share the returned download_url with the operator and label it with the returned revision. It works in their signed-in Hennery browser. Paths are relative to this session working directory (absolute paths beneath it also work); regular files only, no symlinks, up to 16 MiB. To update the same artifact, supply its artifact_id and expected_revision from the last result. Each update creates an immutable revision; old links keep their original bytes. Reuse request_key to retry exactly the same request. Do not publish intermediate or private files unless requested.","inputSchema":hennery_proto::files::publish_schema()},
+        {"name":"artifact_list","description":"List the latest revision of this session's published artifacts, including each revision's operator download_url, 50 per page. Follow next_cursor as cursor. Use returned artifact_id and revision when publishing an update.","inputSchema":hennery_proto::files::list_schema()}
     ]})
 }
 pub fn error_message(error: &anyhow::Error) -> &'static str {
@@ -297,6 +297,31 @@ pub fn error_message(error: &anyhow::Error) -> &'static str {
         _ => "File publication is unavailable for this session.",
     }
 }
+#[derive(Serialize)]
+struct ArtifactDownload {
+    #[serde(flatten)]
+    artifact: ArtifactRevision,
+    download_url: Url,
+}
+
+impl ArtifactDownload {
+    fn new(origin: &Url, artifact: ArtifactRevision) -> Self {
+        let mut download_url = origin.clone();
+        download_url
+            .path_segments_mut()
+            .expect("validated HTTP(S) origin")
+            .extend([
+                "api",
+                "sessions",
+                &artifact.session_id,
+                "artifacts",
+                &artifact.artifact_id,
+            ])
+            .push(&artifact.revision.to_string());
+        Self { artifact, download_url }
+    }
+}
+
 pub async fn execute(state: &AppState, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
     let context = state.store.file_tool_context(identity, true)?.context("not_found")?;
     ensure!(
@@ -305,19 +330,24 @@ pub async fn execute(state: &AppState, identity: &SessionIdentity, name: &str, a
             .has_capability(context.host_id(), hennery_proto::frames::Capability::Files),
         "files_unsupported"
     );
+    let public = state.operator.public_url().context("not_found")?;
+    let origin = Url::parse(public.origin())?;
     match name {
         "artifact_publish" => {
             let q: PublishArtifact = serde_json::from_value(args).context("invalid_arguments")?;
-            Ok(serde_json::to_value(
-                publish(state, context.session_id(), q, Some(identity)).await?,
-            )?)
+            let artifact = publish(state, context.session_id(), q, Some(identity)).await?;
+            Ok(serde_json::to_value(ArtifactDownload::new(&origin, artifact))?)
         }
         "artifact_list" => {
             let q: hennery_proto::files::ArtifactListArgs =
                 serde_json::from_value(args).context("invalid_arguments")?;
-            Ok(serde_json::to_value(
-                state.store.artifact_page(context.session_id(), q.cursor.as_deref())?,
-            )?)
+            let page = state.store.artifact_page(context.session_id(), q.cursor.as_deref())?;
+            let artifacts: Vec<_> = page
+                .artifacts
+                .into_iter()
+                .map(|artifact| ArtifactDownload::new(&origin, artifact))
+                .collect();
+            Ok(json!({"artifacts": artifacts, "next_cursor": page.next_cursor}))
         }
         _ => anyhow::bail!("invalid_arguments"),
     }

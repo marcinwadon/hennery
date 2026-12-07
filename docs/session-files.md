@@ -27,10 +27,12 @@ For example, the logical tool call is:
 }
 ```
 
-The tool returns an `artifact_id` and `revision`. To publish a new version of
-that output, pass its `artifact_id`, the last observed `expected_revision`, a
-new `request_key`, and the updated file's path. `artifact_list` returns latest
-revisions in pages; pass `next_cursor` as `cursor` to continue.
+The tool returns an `artifact_id`, `revision` and `download_url`. The agent can
+share the link and version in its reply. The link opens that exact revision in
+a browser signed in to Hennery. To publish a new version of that output, pass
+its `artifact_id`, the last observed `expected_revision`, a new `request_key`,
+and the updated file's path. `artifact_list` returns the latest revisions and
+their download links in pages. Pass `next_cursor` as `cursor` to continue.
 
 You can also publish an existing file yourself: open Files, enter a path under
 the session's working directory and choose **Publish file**. Select an existing

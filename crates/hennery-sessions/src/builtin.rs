@@ -420,7 +420,11 @@ async fn handle(
                     "including sessions on other paired hosts. Sending requires peer write access. ",
                     "For native session creation and direct-child controls, use the built-in hennery server when enabled."
                 ),
-                BuiltinKind::Files => "Native Hennery file tools use the attached session's file access.",
+                BuiltinKind::Files => concat!(
+                    "Native Hennery file tools use the attached session's file access. ",
+                    "When the operator asks to receive a file, use artifact_publish to deliver the finished file as a session artifact. ",
+                    "Include the returned download_url and revision in your reply."
+                ),
             };
             json!({"protocolVersion":version, "capabilities":{"tools":{}}, "serverInfo":{"name":"hennery","version":env!("CARGO_PKG_VERSION")}, "instructions":instructions})
         }
