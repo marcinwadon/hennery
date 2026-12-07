@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); clearSessionHistory(); vi.restoreAllMocks(); vi.use
 function setup(fetchImpl: typeof fetch, loaded = new Map<string, SessionSummary>(), selectedId: string | null = null) {
   const client = browserClient(async () => {}, fetchImpl)
   const initialProps: { loaded: ReadonlyMap<string, SessionSummary>; selectedId: string | null; hat: string; refreshKey?: string; baselineKey?: string } = { loaded, selectedId, hat: '' }
-  return renderHook(({ loaded, selectedId, hat, refreshKey, baselineKey }) => useSessionHistory(loaded, selectedId, hat, true, refreshKey, baselineKey), { initialProps, wrapper: ({ children }) => <ClientContext.Provider value={client}>{children}</ClientContext.Provider> })
+  return renderHook(({ loaded, selectedId, hat, refreshKey, baselineKey }) => useSessionHistory(loaded, selectedId, hat, 'ready', refreshKey, baselineKey), { initialProps, wrapper: ({ children }) => <ClientContext.Provider value={client}>{children}</ClientContext.Provider> })
 }
 it('revalidates only missing cached entries newly included by the scope after a missed outside-hat deletion', async () => {
   const id = '019a0180-1234-7000-8000-000000000004', home = row(id, 'home')

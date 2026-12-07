@@ -17,7 +17,7 @@ function retryDelay(ms: number, signal: AbortSignal): Promise<void> {
 
 /** Keep ids only on disk. Rehydrate authorized summaries beyond the current
  * list's filters/pages without adding a second list stream. */
-export function useSessionHistory(loaded: ReadonlyMap<string, SessionSummary>, selectedId: string | null, hat: string, ready = true, refreshKey = '', baselineKey = '') {
+export function useSessionHistory(loaded: ReadonlyMap<string, SessionSummary>, selectedId: string | null, hat: string, baselineStatus: 'loading' | 'ready' | 'failed' = 'ready', refreshKey = '', baselineKey = '') {
   const client = useClient(), ids = useVisitedSessionIds()
   const [resolved, setResolved] = useState<ReadonlyMap<string, SessionSummary>>(new Map())
   const latestLoaded = useRef(loaded)
@@ -29,10 +29,11 @@ export function useSessionHistory(loaded: ReadonlyMap<string, SessionSummary>, s
   const previousBaseline = useRef({ key: baselineKey, hat })
   const [scopeVersion, invalidateScope] = useState(0)
   const previousIds = useRef(ids)
-  // A new filtered baseline may briefly become loading again. It must not
-  // cancel hydration or turn a search into a history refresh.
-  const [hydrationReady, setHydrationReady] = useState(ready)
-  useEffect(() => { if (ready) setHydrationReady(true) }, [ready])
+  // Give the first baseline a chance to supply summaries before issuing exact
+  // lookups. A failed overview can still leave exact lookups available.
+  // Later loads must neither cancel hydration nor refresh it on every search.
+  const [hydrationReady, setHydrationReady] = useState(baselineStatus !== 'loading')
+  useEffect(() => { if (baselineStatus !== 'loading') setHydrationReady(true) }, [baselineStatus])
   const cached = useRef(resolved)
   cached.current = resolved
   const wanted = [...new Set([...ids, ...(selectedId ? [selectedId] : [])])].sort()
@@ -58,7 +59,7 @@ export function useSessionHistory(loaded: ReadonlyMap<string, SessionSummary>, s
     })
   }, [ids, loaded])
   useEffect(() => {
-    if (!ready) return
+    if (baselineStatus !== 'ready') return
     const before = previousBaseline.current
     previousBaseline.current = { key: baselineKey, hat }
     if (before.key === baselineKey || !before.hat) return
@@ -70,7 +71,7 @@ export function useSessionHistory(loaded: ReadonlyMap<string, SessionSummary>, s
     for (const id of expired) { verified.current.delete(id); failures.current.delete(id) }
     setResolved(rows => { const next = new Map(rows); for (const id of expired) next.delete(id); return next })
     invalidateScope(version => version + 1)
-  }, [ready, baselineKey, hat, loaded])
+  }, [baselineStatus, baselineKey, hat, loaded])
   useEffect(() => {
     if (!hydrationReady) return
     const abort = new AbortController()

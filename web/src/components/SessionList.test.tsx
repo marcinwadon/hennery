@@ -1129,6 +1129,38 @@ it('keeps Recent slots and numbered shortcuts stable across clicks, switching ba
   expect(links().map(link => link.querySelector('kbd')?.textContent)).toEqual(hints)
 })
 
+it.each([400, 503])('restores Recent after reload when the overview returns %s but exact lookups work', async status => {
+  width(true); at('/sessions')
+  const rows = ['First visit', 'Second visit', 'Closed visit'].map((title, index) =>
+    summary(`019a0180-1234-7000-8000-00000000000${index}`, { title }),
+  )
+  const [first, second, closed] = rows
+  const history = JSON.stringify(rows.map(row => row.session_id))
+  localStorage.setItem('hennery.visitedSessions', history)
+  let reloading = false
+  const s = server({ list: params => {
+    if (!reloading) return page(rows)
+    const id = params.get('q')
+    if (id === null) return json({ code: 'unavailable', message: 'Session overview unavailable.' }, status)
+    if (id === closed.session_id) return page([{ ...closed, lifecycle: 'closed' }])
+    return page(rows.filter(row => row.session_id === id))
+  } })
+  const recent = () => within(screen.getByRole('region', { name: 'Recent sessions' }))
+  const app = render(<App fetchImpl={s.fetch} />)
+  const secondLink = await screen.findByRole('link', { name: /^Second visit ·/ })
+  await userEvent.click(secondLink)
+  expect(location.pathname).toBe(`/sessions/${second.session_id}`)
+
+  app.unmount()
+  reloading = true
+  render(<App fetchImpl={s.fetch} />)
+
+  await waitFor(() => expect(recent().queryAllByRole('link').map(link => link.getAttribute('href')))
+    .toEqual([`/sessions/${first.session_id}`, `/sessions/${second.session_id}`]))
+  expect(recent().getByRole('link', { name: /^Second visit ·/ })).toHaveAttribute('aria-current', 'page')
+  expect(localStorage.getItem('hennery.visitedSessions')).toBe(history)
+})
+
 it('removes closed visits live, fills Recent slots and updates numbered shortcuts, Back and palette Recent', async () => {
   width(true); at('/sessions')
   const rows = Array.from({ length: 8 }, (_, n) => summary(`019a0180-1234-7000-8000-${String(n).padStart(12, '0')}`, { title: `Visit ${n}` }))

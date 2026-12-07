@@ -145,7 +145,8 @@ export default function SessionScope({ route, children, onReconnect }: { route: 
   const isAttentionDismissed = useCallback((id: string) => Object.hasOwn(dismissed, id) && (!attentionKeys.has(id) || dismissed[id] === attentionKeys.get(id)), [dismissed, attentionKeys])
   const visibleWaiting = attentionRows.filter(row => !isAttentionDismissed(row.session_id)).length
   const selectedId = route.name === 'session' && route.id !== undefined ? route.id : null
-  const recentSessions = useSessionHistory(list.all, selectedId, hat, !list.loading && !list.error, String(historyEpoch), list.queryKey)
+  const baselineStatus = list.error ? 'failed' : list.loading ? 'loading' : 'ready'
+  const recentSessions = useSessionHistory(list.all, selectedId, hat, baselineStatus, String(historyEpoch), list.queryKey)
   const windowIds = useWindowSessionIds()
   const previousSessionId = windowIds.find(id => id !== selectedId && recentSessions.some(row => row.session_id === id))
   useRegisterContext({ loadedSessions: list.all, scopeHatId: hat, recentSessions, previousSessionId, hats: hats ?? undefined, hosts: hosts ?? undefined })
