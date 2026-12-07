@@ -347,6 +347,10 @@ async fn starting_discovery_stateless_protocol_and_native_control_tools() {
         let response = h.rpc(json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":version,"capabilities":{},"clientInfo":{"name":"fixture", "version":"1"}}})).await;
         assert_eq!(response["result"]["protocolVersion"], version);
         assert_eq!(response["result"]["capabilities"], json!({"tools":{}}));
+        let instructions = response["result"]["instructions"].as_str().unwrap();
+        for route in ["session_spawn", "session_create", "hennery_peers"] {
+            assert!(instructions.contains(route), "{route}");
+        }
     }
     let initialized = h
         .post(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_vec())

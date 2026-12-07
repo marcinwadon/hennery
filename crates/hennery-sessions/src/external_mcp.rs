@@ -102,7 +102,7 @@ fn tools(identity: &ExternalIdentity) -> Vec<Value> {
         json!({"name":"workspace_list","description":"List explicitly granted canonical roots, not arbitrary files or other projects.","inputSchema":{"type":"object","properties":{"host_id":{"type":"string"}},"required":["host_id"],"additionalProperties":false}}),
     ];
     if identity.client.read_metadata {
-        tools.push(json!({"name":"session_list","description":"Read bounded session metadata and shared work observations in this client's hat/host/root and session grant. Response excerpts and plans require transcript consent. Background not_reported is not an empty task inventory; queue.external covers only this client's prompts. Follow next_cursor; a page is not an all-sessions completion verdict. Never acknowledges unseen activity.","inputSchema":{"type":"object","properties":{"after":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":50},"filters":{"type":"object","properties":{"hat_id":{"type":"string"},"host_id":{"type":"string"},"agent":{"type":"string"},"cwd":{"type":"string"},"lifecycle":{"type":"string"},"activity":{"type":"string"},"query":{"type":"string"},"agent_session_id":{"type":"string"},"sidebar_pinned":{"type":"boolean"}},"additionalProperties":false}},"additionalProperties":false}}));
+        tools.push(json!({"name":"session_list","description":"Read bounded session metadata and shared work observations within this external client's explicit hat/host/root and session grant. Response excerpts and plans require transcript consent. Background not_reported is not an empty task inventory; queue.external covers only this client's prompts. Follow next_cursor; a page is not an all-sessions completion verdict. Never acknowledges unseen activity.","inputSchema":{"type":"object","properties":{"after":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":50},"filters":{"type":"object","properties":{"hat_id":{"type":"string"},"host_id":{"type":"string"},"agent":{"type":"string"},"cwd":{"type":"string"},"lifecycle":{"type":"string"},"activity":{"type":"string"},"query":{"type":"string"},"agent_session_id":{"type":"string"},"sidebar_pinned":{"type":"boolean"}},"additionalProperties":false}},"additionalProperties":false}}));
         tools.push(json!({"name":"session_get","description":"Read one authorized session's metadata and shared work observations. Response excerpts and plans require transcript consent. Missing background telemetry does not establish completion. Reading never acknowledges activity or answers permissions.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string","minLength":1,"maxLength":128}},"required":["session_id"],"additionalProperties":false}}));
     }
     for tool in &mut tools {
@@ -312,9 +312,15 @@ async fn endpoint(
             } else {
                 VERSION
             };
+            let instructions = concat!(
+                "Scoped external session management. Authentication and scope errors apply to this external client. ",
+                "Inside an attached Hennery session, use its built-in hennery and hennery_peers servers when available. ",
+                "Use request_key for retry-safe mutations and operation_get/session_wait for outcomes. ",
+                "Conversation access and session control require separate consent; permission requests stay in Hennery's operator UI."
+            );
             result(
                 id,
-                json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"hennery-external","version":env!("CARGO_PKG_VERSION")},"instructions":"Scoped external session management. Use request_key for retry-safe mutations and operation_get/session_wait for outcomes. Conversation access and session control require separate consent; permission requests stay in Hennery's operator UI."}),
+                json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"hennery-external","version":env!("CARGO_PKG_VERSION")},"instructions":instructions}),
             )
         }
         Some("ping") => result(id, json!({})),

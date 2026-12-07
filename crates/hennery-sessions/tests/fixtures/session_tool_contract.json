@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "session_capabilities",
-      "description": "Discover the caller host's runtimes and configuration catalogs for a same-hat cwd. With Delegation on, every listed model, mode and option is allowed. Unknown or stale catalogs are reported honestly.",
+      "description": "Native Hennery capability check for the attached session. Discover the caller host's runtimes and configuration catalogs for a same-hat cwd. With Delegation on, every listed model, mode and option is allowed. Unknown or stale catalogs are reported honestly.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "CapabilitiesArgs",
@@ -27,7 +27,7 @@
     },
     {
       "name": "session_spawn",
-      "description": "Spawn one direct child in a selected runtime. Shares cwd by default; worktree_base explicitly creates an isolated worktree from that committed revision without local changes. With Delegation on, you may pick any model, mode and option in the child runtime's catalog (session_capabilities), including modes that don't ask for permission (Claude bypassPermissions, Codex agent-full-access). If mode is omitted, inherit the parent's mode for the same runtime, or map installed Claude bypassPermissions to Codex agent-full-access (and vice versa) across runtimes when offered; otherwise use the runtime default. No provider or model substitute is used. The brief waits for confirmed configuration. Permission requests raised by a child go to the operator; the parent cannot answer them. Children cannot spawn grandchildren. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
+      "description": "Start a native Hennery direct child in a selected runtime. Shares cwd by default; worktree_base explicitly creates an isolated worktree from that committed revision without local changes. With Delegation on, you may pick any model, mode and option in the child runtime's catalog (session_capabilities), including modes that don't ask for permission (Claude bypassPermissions, Codex agent-full-access). If mode is omitted, inherit the parent's mode for the same runtime, or map installed Claude bypassPermissions to Codex agent-full-access (and vice versa) across runtimes when offered; otherwise use the runtime default. No provider or model substitute is used. The brief waits for confirmed configuration. Permission requests raised by a child go to the operator; the parent cannot answer them. Children cannot spawn grandchildren. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "SpawnArgs",
@@ -115,7 +115,7 @@
     },
     {
       "name": "session_send",
-      "description": "Queue bounded follow-up text for a direct child. A genuinely parked child may resume after fresh configuration evidence; a closed child never reopens. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
+      "description": "Queue bounded follow-up text for a direct child. For an independent session in the same hat, use hennery_peers.session_send when enabled. A genuinely parked child may resume after fresh configuration evidence; a closed child never reopens. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "SendArgs",
@@ -213,7 +213,7 @@
     },
     {
       "name": "session_list",
-      "description": "Page only the caller's direct children with shared work observations, bounded last-response excerpts, waiting and queue counts, and advisory plans. Missing background telemetry does not establish completion. Follow next_cursor; no owner-wide or recursive enumeration.",
+      "description": "Page only the caller's direct children with shared work observations, bounded last-response excerpts, waiting and queue counts, and advisory plans. To find an independent session in the same hat, use hennery_peers.session_list when enabled. Missing background telemetry does not establish completion. Follow next_cursor; no owner-wide or recursive enumeration.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "ListArgs",
@@ -264,7 +264,7 @@
     },
     {
       "name": "session_create",
-      "description": "Start a standalone session on this host in the same hat with an initial brief. It is an ordinary operator session, never a child: closing the caller does not close it. Choose runtime/model/mode from session_capabilities; omitted settings use hat/runtime defaults. The initial brief waits for confirmed configuration and is attributed to the creating peer. worktree_base optionally creates an isolated checkout. Requires the existing session-tools execution grant and shares its start limits. Read session_create_status with the operation_key after uncertain delivery; use peer tools for subsequent collaboration when enabled. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
+      "description": "Start a native Hennery standalone session on this host in the same hat with an initial brief. It is an ordinary operator session, never a child: closing the caller does not close it. Choose runtime/model/mode from session_capabilities; omitted settings use hat/runtime defaults. The initial brief waits for confirmed configuration and is attributed to the creating peer. worktree_base optionally creates an isolated checkout. Requires the existing session-tools execution grant and shares its start limits. Read session_create_status with the operation_key after uncertain delivery; use hennery_peers for subsequent collaboration when enabled. Mutations use a durable operation_key scoped to this caller session across tool names, including token rotation. Retry the same canonical typed request with the same key to retrieve its receipt; changed requests return operation_conflict. Delivery is not completion.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "SpawnArgs",

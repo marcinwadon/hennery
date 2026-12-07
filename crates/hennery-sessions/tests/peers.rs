@@ -281,6 +281,11 @@ async fn policy_off_on_does_not_revive_old_peer_authority() {
 #[tokio::test]
 async fn peer_server_can_initialize_while_session_is_starting() {
     let w = World::new();
+    w.gateway
+        .runtime
+        .store
+        .set_peer_policy(&w.hat, PeerAccess::ReadWrite)
+        .unwrap();
     let token = w.start("reader", "host", &w.hat, false);
     let (status, body) = w
         .rpc(
@@ -291,6 +296,20 @@ async fn peer_server_can_initialize_while_session_is_starting() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["protocolVersion"], "2025-11-25");
+    let instructions = body["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("Native Hennery peer"));
+    assert!(instructions.contains("same hat"));
+    let (status, body) = w.rpc(&token, "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for name in ["session_list", "session_read", "session_send"] {
+        let tool = body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap();
+        assert!(tool["description"].as_str().unwrap().contains("native Hennery"));
+    }
     assert_eq!(
         w.tool(&token, "session_list", json!({})).await["structuredContent"]["code"],
         "session_starting"

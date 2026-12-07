@@ -82,6 +82,26 @@ See the [delegation design](docs/specs/2026-10-14-delegation-design.md) and
 [family UI and live acceptance record](docs/plans/2026-11-02-delegation-families.md)
 for the contract and tested scenarios.
 
+### Session MCP connections
+
+Use the built-in servers when working inside an attached Hennery session.
+Choose the server by the scope of the operation.
+
+| What you need | Connection and tools |
+| --- | --- |
+| Check which runtimes are available or start a session on the caller's host and hat | Native `hennery`. Check `session_capabilities`, then use `session_spawn` for a direct child or `session_create` for an independent session. |
+| Inspect direct children | Native `hennery` → `session_list` or `session_status`. An empty list means no visible direct children. |
+| Find, read, or message an existing independent session in the same hat | Native `hennery_peers` → `session_list`, `session_read`, or `session_send`. Availability depends on the hat's peer access policy. |
+| Manage sessions from a separate MCP client | External `hennery-external`. Scope comes from the external client's explicit grant. |
+
+If a built-in server is unavailable, check the session's attach and MCP source
+policy and the relevant per-hat grant. An OAuth or grant error from the external
+connection describes that external client. Check the native connection
+separately before reporting a problem with the session's own tools.
+See [native session creation](docs/specs/2026-12-01-native-session-create.md),
+[same-hat peers](docs/specs/2026-11-27-peer-sessions.md), and
+[external session MCP](docs/specs/2026-10-29-external-session-mcp.md).
+
 ## Optional memory plug-in
 
 `hennery-memory` is a separate, opt-in binary with its own storage and

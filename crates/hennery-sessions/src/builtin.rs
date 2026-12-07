@@ -407,7 +407,22 @@ async fn handle(
             } else {
                 VERSIONS[VERSIONS.len() - 1]
             };
-            json!({"protocolVersion":version, "capabilities":{"tools":{}}, "serverInfo":{"name":"hennery","version":env!("CARGO_PKG_VERSION")}})
+            let instructions = match kind {
+                BuiltinKind::Delegation => concat!(
+                    "Native Hennery session tools use the attached session's authority. ",
+                    "Check session_capabilities, then use session_spawn for a direct child or ",
+                    "session_create for an independent session on this host and hat. ",
+                    "session_list and session_send cover direct children. ",
+                    "For existing independent sessions in the same hat, use hennery_peers when enabled."
+                ),
+                BuiltinKind::Peers => concat!(
+                    "Native Hennery peer tools discover and read existing sessions in the same hat, ",
+                    "including sessions on other paired hosts. Sending requires peer write access. ",
+                    "For native session creation and direct-child controls, use the built-in hennery server when enabled."
+                ),
+                BuiltinKind::Files => "Native Hennery file tools use the attached session's file access.",
+            };
+            json!({"protocolVersion":version, "capabilities":{"tools":{}}, "serverInfo":{"name":"hennery","version":env!("CARGO_PKG_VERSION")}, "instructions":instructions})
         }
         "ping" if no_params => json!({}),
         "tools/list" if no_params => {

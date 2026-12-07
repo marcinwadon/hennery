@@ -169,9 +169,14 @@ async fn protocol_discovery_and_session_reads_keep_explicit_scope_and_no_mutatio
     let token = issued["token"].as_str().unwrap();
     let init:Value=c.rpc(token,"initialize",json!({"protocolVersion":"2025-11-25","clientInfo":{"name":"not-an-identity","version":"1"},"capabilities":{}})).await.json().await.unwrap();
     assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("Authentication and scope errors apply to this external client"));
+    assert!(instructions.contains("hennery_peers"));
     let listed: Value = c.rpc(token, "tools/list", json!({})).await.json().await.unwrap();
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 7);
+    let list_tool = tools.iter().find(|t| t["name"] == "session_list").unwrap();
+    assert!(list_tool["description"].as_str().unwrap().contains("external client"));
     assert!(tools.iter().any(|t| t["name"] == "runtime_catalog"));
     assert!(tools.iter().any(|t| t["name"] == "session_usage"));
     assert!(tools.iter().all(|t| t["annotations"]["readOnlyHint"] == true));

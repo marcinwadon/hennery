@@ -43,6 +43,30 @@ fn discovery_allows_non_asking_modes_and_explains_child_permission_requests() {
 }
 
 #[test]
+fn discovery_guides_callers_to_the_native_connection_with_the_right_scope() {
+    let listed = discovery();
+    let description = |name| {
+        listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap()["description"]
+            .as_str()
+            .unwrap()
+    };
+    for name in ["session_capabilities", "session_create", "session_spawn"] {
+        assert!(
+            description(name).to_ascii_lowercase().contains("native hennery"),
+            "{name}"
+        );
+    }
+    for name in ["session_list", "session_send"] {
+        assert!(description(name).contains("hennery_peers"), "{name}");
+    }
+}
+
+#[test]
 fn all_native_tools_decode_and_discover_strict_schemas() {
     let cases = [
         ("session_capabilities", json!({})),
