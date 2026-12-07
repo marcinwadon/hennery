@@ -2,6 +2,13 @@
 
 static CLEANUP_OPERATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+const BLOCKED_CLEANUP_RETRY_SECS: i64 = 300;
+const CLEANUP_JOBS_SQL: &str = "SELECT id,host_id,repository,root FROM session_workspaces w WHERE owner_id = ?1
+    AND state IN ('cleanup_pending','blocked','failed','cleanup_running')
+    AND (state <> 'blocked' OR last_attempt <= unixepoch() - ?2)
+    AND NOT EXISTS(SELECT 1 FROM session_workspace_members m WHERE m.owner_id=w.owner_id AND m.workspace_id=w.id)
+    ORDER BY last_attempt,id LIMIT 16";
+
 use crate::store::Store;
 use anyhow::{Result, ensure};
 use hennery_kernel::json::ApiJson;
@@ -219,9 +226,10 @@ pub async fn cleanup_page(state: &crate::AppState) -> Result<()> {
     use hennery_proto::frames::{CollectorFrame, HostFrame};
     let jobs: Vec<(String, String, String, String)> = {
         let conn = state.store.conn();
-        let mut stmt=conn.prepare("SELECT id,host_id,repository,root FROM session_workspaces w WHERE owner_id = ?1
-            AND state IN ('cleanup_pending','blocked','failed','cleanup_running') AND NOT EXISTS(SELECT 1 FROM session_workspace_members m WHERE m.owner_id=w.owner_id AND m.workspace_id=w.id) ORDER BY last_attempt,id LIMIT 16")?;
-        stmt.query_map([state.store.owner_id()], |r| {
+        // A host-confirmed refusal usually requires local files to change.
+        // A lost reply still needs prompt reconciliation of the cleanup fence.
+        let mut stmt = conn.prepare(CLEANUP_JOBS_SQL)?;
+        stmt.query_map(params![state.store.owner_id(), BLOCKED_CLEANUP_RETRY_SECS], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?
@@ -254,7 +262,7 @@ pub async fn cleanup_page(state: &crate::AppState) -> Result<()> {
             continue;
         }
         state.store.conn().execute(
-            "UPDATE session_workspaces SET state = ?3 WHERE owner_id = ?1 AND id = ?2 AND state='cleanup_running'",
+            "UPDATE session_workspaces SET state = ?3, last_attempt=unixepoch() WHERE owner_id = ?1 AND id = ?2 AND state='cleanup_running'",
             params![state.store.owner_id(), id, if removed { "removed" } else { "blocked" }],
         )?;
     }
@@ -534,7 +542,38 @@ pub(crate) async fn discard(
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
+    use super::{BLOCKED_CLEANUP_RETRY_SECS, CLEANUP_JOBS_SQL};
+    use rusqlite::{Connection, params};
+
+    #[test]
+    fn cleanup_defers_recent_refusals_but_reconciles_uncertain_jobs() {
+        let db = database();
+        db.execute_batch(
+            "DELETE FROM session_workspace_members;
+            UPDATE session_workspaces SET state='blocked',last_attempt=unixepoch() WHERE id='workspace';
+            INSERT INTO session_workspaces
+                (owner_id,host_id,id,root,repository,branch,base_commit,state,last_attempt)
+            VALUES
+                ('owner','host','new','/repo/new','/repo','new','abc','cleanup_pending',0),
+                ('owner','host','uncertain','/repo/uncertain','/repo','uncertain','abc','cleanup_running',unixepoch());",
+        )
+        .unwrap();
+        let jobs = || {
+            db.prepare(CLEANUP_JOBS_SQL)
+                .unwrap()
+                .query_map(params!["owner", BLOCKED_CLEANUP_RETRY_SECS], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(jobs(), ["new", "uncertain"]);
+        db.execute(
+            "UPDATE session_workspaces SET last_attempt=unixepoch()-?1 WHERE id='workspace'",
+            [BLOCKED_CLEANUP_RETRY_SECS],
+        )
+        .unwrap();
+        assert_eq!(jobs(), ["new", "workspace", "uncertain"]);
+    }
 
     #[test]
     fn archived_members_release_but_cannot_resume_and_request_cleanup() {

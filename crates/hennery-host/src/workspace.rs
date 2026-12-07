@@ -109,6 +109,8 @@ mod tests {
                 "user.name=Test",
                 "-c",
                 "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "-qm",
                 "base",
@@ -117,7 +119,7 @@ mod tests {
         .await
         .unwrap();
         let request = serde_json::json!({"kind":"create","id":"retry","source":source,"base":"HEAD","files":[]});
-        let roots = vec![temp.path().to_owned()];
+        let roots = vec![tokio::fs::canonicalize(temp.path()).await.unwrap()];
         let first = operate(request.clone(), &roots).await.unwrap();
         assert_eq!(operate(request.clone(), &roots).await.unwrap(), first);
         let original = PathBuf::from(first["root"].as_str().unwrap());
@@ -169,8 +171,9 @@ mod tests {
         );
         let mut narrow = request;
         narrow["id"] = "outside".into();
-        narrow["source"] = serde_json::json!(source.join("src"));
-        assert!(operate(narrow, &[source.join("src")]).await.is_err());
+        let narrow_root = tokio::fs::canonicalize(source.join("src")).await.unwrap();
+        narrow["source"] = serde_json::json!(narrow_root);
+        assert!(operate(narrow, &[narrow_root]).await.is_err());
         assert!(!source.join(".git/hennery-workspaces/outside").exists());
     }
 
@@ -181,7 +184,8 @@ mod tests {
         tokio::fs::create_dir(&source).await.unwrap();
         git(&source, &["init", "-q"]).await.unwrap();
         tokio::fs::write(source.join("tracked"), "base").await.unwrap();
-        git(&source, &["add", "tracked"]).await.unwrap();
+        tokio::fs::write(source.join(".gitignore"), "/target/\n").await.unwrap();
+        git(&source, &["add", "tracked", ".gitignore"]).await.unwrap();
         git(
             &source,
             &[
@@ -189,6 +193,8 @@ mod tests {
                 "user.name=Test",
                 "-c",
                 "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "-qm",
                 "base",
@@ -199,7 +205,7 @@ mod tests {
         tokio::fs::write(source.join("AGENTS.md"), "local instructions")
             .await
             .unwrap();
-        let roots = vec![temp.path().to_path_buf()];
+        let roots = vec![tokio::fs::canonicalize(temp.path()).await.unwrap()];
         let result = operate(
             serde_json::json!({"kind":"create","id":"prepared","source":source,"base":"HEAD","files":["AGENTS.md"]}),
             &roots,
@@ -214,6 +220,18 @@ mod tests {
         let cleanup = serde_json::json!({"kind":"cleanup","id":"prepared","repository":source});
         assert!(operate(cleanup.clone(), &roots).await.is_err());
         tokio::fs::remove_file(root.join("AGENTS.md")).await.unwrap();
+        tokio::fs::create_dir_all(root.join("target/debug")).await.unwrap();
+        tokio::fs::write(root.join("target/debug/local"), "local files")
+            .await
+            .unwrap();
+        assert!(operate(cleanup.clone(), &roots).await.is_err());
+        assert_eq!(
+            tokio::fs::read_to_string(root.join("target/debug/local"))
+                .await
+                .unwrap(),
+            "local files"
+        );
+        tokio::fs::remove_dir_all(root.join("target")).await.unwrap();
         assert_eq!(operate(cleanup.clone(), &roots).await.unwrap()["removed"], true);
         assert_eq!(operate(cleanup, &roots).await.unwrap()["removed"], true);
         assert!(
@@ -239,6 +257,8 @@ mod tests {
                 "user.name=Test",
                 "-c",
                 "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "-qm",
                 "initial",
@@ -510,11 +530,15 @@ pub async fn operate(value: serde_json::Value, roots: &[PathBuf]) -> Result<serd
                 );
                 // Ignored files also block cleanup; Git's default remove would
                 // otherwise silently discard ignored environment files.
+                // A directory entry suffices, even when it contains a large build cache.
                 ensure!(
                     discard
-                        || git(&root, &["status", "--porcelain", "--untracked-files=all", "--ignored"])
-                            .await?
-                            .is_empty(),
+                        || git(
+                            &root,
+                            &["status", "--porcelain", "--untracked-files=normal", "--ignored"]
+                        )
+                        .await?
+                        .is_empty(),
                     "workspace has local files or changes"
                 );
                 let path = root.to_str().context("invalid root")?;

@@ -66,8 +66,10 @@ That action confirms loss of all local files and requires fresh step-up. It
 still requires the atomic no-members fence and host ownership checks.
 
 A timeout keeps the deletion fence: it does not prove host deletion stopped.
-Retries are serialized and idempotent. Unused successful provisioning that
-never reached session admission becomes eligible for cleanup after ten minutes.
+Retries are serialized and idempotent. A host-confirmed refusal is eligible
+again after five minutes, while uncertain deletions stay eligible on each pass.
+Unused successful provisioning that never reached session admission becomes
+eligible for cleanup after ten minutes.
 Uncertain provisioning is inspected after three minutes without rerunning setup.
 
 ## API additions
