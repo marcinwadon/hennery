@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.11.0
+
+- Add optional ACP v2 negotiation, background-task activity and native Claude
+  prompt steering. Existing sessions retain ACP v1 defaults; unsupported v2
+  configurations fail visibly. Background telemetry can remain uncertain when
+  adapters do not report completion.
+- Update the Claude ACP adapter to 0.115.0 and its pinned SDK dependencies.
+  Supported archive targets remain Linux musl x86_64/arm64 and macOS arm64.
+- Preserve the initial identity and state of ACP v2 tool calls and confirm
+  loaded model-dependent settings when resuming queued operator prompts.
+- Back up collector data/configuration/keys before upgrading: database migrations
+  are forward-only; downgrade requires a compatible backup. Restart collector
+  and agent hosts together when rolling out this version.
+
 ## 0.10.0
 
 - Show messages from an explicitly marked inbox watch/worker external client as
