@@ -32,7 +32,11 @@ async fn fixture(names: Vec<String>, nonce: &'static str) -> Fixture {
         .unwrap()
         .signed_by(&leaf_key, &signer)
         .unwrap();
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // rustls 0.23.48 deprecates the ring provider only for lacking post-quantum groups; it names no
+    // successor, and the PQ-capable aws-lc-rs backend cannot build for the static musl targets.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

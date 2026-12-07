@@ -76,8 +76,12 @@ impl TestCa {
         } else {
             vec![params.signed_by(&key, &issuer).unwrap().der().clone()]
         };
+        // rustls 0.23.48 deprecates the ring provider only for lacking post-quantum groups; it names no
+        // successor, and the PQ-capable aws-lc-rs backend cannot build for the static musl targets.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
         Arc::new(
-            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            rustls::ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_no_client_auth()

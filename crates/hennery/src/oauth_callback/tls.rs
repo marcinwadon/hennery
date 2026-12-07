@@ -11,7 +11,11 @@ use tokio_rustls::{TlsAcceptor, server::TlsStream};
 pub fn configuration(host: &str) -> Result<Arc<ServerConfig>> {
     let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(vec![host.to_string()])
         .context("cannot generate local callback certificate")?;
-    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // rustls 0.23.48 deprecates the ring provider only for lacking post-quantum groups; it names no
+    // successor, and the PQ-capable aws-lc-rs backend cannot build for the static musl targets.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(

@@ -378,12 +378,15 @@ impl RecipeProxy {
         roots
             .add(rustls::pki_types::CertificateDer::from_pem_slice(ca.pem.as_bytes()).unwrap())
             .unwrap();
-        let config =
-            rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        // rustls 0.23.48 deprecates the ring provider only for lacking post-quantum groups; it names no
+        // successor, and the PQ-capable aws-lc-rs backend cannot build for the static musl targets.
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         let tcp = tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         let tls = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
             .connect("localhost".try_into().unwrap(), tcp)

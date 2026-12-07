@@ -371,7 +371,11 @@ impl CollectorTransport {
                 }
             }
         };
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        // rustls 0.23.48 deprecates the ring provider only for lacking post-quantum groups; it names no
+        // successor, and the PQ-capable aws-lc-rs backend cannot build for the static musl targets.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?
             .with_root_certificates(roots)
             .with_no_client_auth();
