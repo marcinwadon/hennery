@@ -1,5 +1,5 @@
-// Prompts and family messages retain their plain text and attachments.
-// Parent instructions and child reports start collapsed, like tool calls.
+// Prompts retain their plain text and attachments.
+// Messages from other sessions and marked automation start collapsed.
 import { useState } from 'react'
 import { Link } from '../../router'
 import { sessionPath } from '../SessionRow'
@@ -36,19 +36,19 @@ export default function UserTurn({ item, env }: { item: ItemOf<'user_turn'>; env
   // message text) identifying an explicitly registered automation, such as
   // the assistant inbox watch/worker; an ordinary external_client message
   // still renders in full.
-  const familyMessage = origin?.kind === 'parent' || origin?.kind === 'child_report' || (origin?.kind === 'external_client' && origin.inbox_worker)
   const source = origin?.kind === 'parent' || origin?.kind === 'peer' ? origin.session_id : origin?.kind === 'child_report' ? origin.child_id : undefined
+  const collapsible = source !== undefined || (origin?.kind === 'external_client' && origin.inbox_worker)
   const label = origin?.kind === 'external_client' ? 'External MCP client' : origin?.kind === 'peer' ? 'Peer session message' : origin?.kind === 'parent' ? 'Parent instruction' : origin?.kind === 'child_report' ? 'Child report' : origin?.kind === 'plugin_context' ? 'Plug-in context' : USER_LABEL
   return (
     <Speaker who={source ? 'agent' : 'user'} label={label} ts={item.ts}>
       {source && <Link className="item-note" to={sessionPath(source)}>Source session</Link>}
-      {familyMessage && (
+      {collapsible && (
         <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <Icon.Branch size={16} />
           <span className="tool-name">{open ? 'Hide message' : 'Show message'}</span>
         </button>
       )}
-      {(!familyMessage || open) && <div className="bubble user">
+      {(!collapsible || open) && <div className="bubble user">
         {item.content.map((block, i) =>
           block.type === 'text' ? (
             <p key={i} className="user-text">

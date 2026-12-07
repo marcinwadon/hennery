@@ -40,7 +40,8 @@ The original delegation server and its direct-child restrictions remain intact.
 Messages use the existing durable prompt queue and steering transport. Automatic
 delivery targets the current turn when supported, otherwise a new turn. Closed
 or archived sessions are never reopened by a peer. The UI and receiving agent
-identify the originating session. Transport never generates automatic replies.
+identify the originating session. The transcript shows the source link and
+collapses the message body by default. Transport never generates automatic replies.
 The operator explicitly chose automatic delivery. New messages are limited to
 32 per sender between operator turns; retries do not consume that budget.
 Policy revision changes, hat moves, deletion and host revocation invalidate
