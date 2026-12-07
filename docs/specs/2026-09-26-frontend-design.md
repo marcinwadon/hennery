@@ -263,6 +263,9 @@ needed and sends "You asked: …. My answer: …" as a new turn, labelled as suc
   (kernel spec §7.2) blocks inline script regardless.
 - Links open in a new tab with `rel="noopener noreferrer"`; list markers are
   styled explicitly and a Playwright check asserts they are visible.
+- **Copy plain text** on an agent reply copies that message's rendered text
+  with full link destinations. The clipboard payload contains only plain text
+  so it can be pasted into a message composer without importing code styling.
 - Unknown code fence languages never throw (`ignoreMissing`).
 - **Every transcript item and card sits inside its own error boundary**; one
   bad item renders "could not render this item" and the rest of the transcript

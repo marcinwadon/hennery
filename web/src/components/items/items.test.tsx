@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Item, MarkerKind, ToolContent } from '../../generated/view'
 import { ItemView } from '../Transcript'
@@ -80,6 +81,45 @@ describe('message', () => {
   it('says when it was cut', () => {
     show(item('message', { text: 'x', truncated: true }))
     expect(screen.getByText(/This message was cut/)).toBeInTheDocument()
+  })
+
+  it('copies just the current reply as plain text, including link targets', async () => {
+    userEvent.setup()
+    const write = vi.spyOn(navigator.clipboard, 'writeText')
+    try {
+      const fixture = [
+        '**Updates**', '',
+        '- [Repo #42](https://example.com/pulls/42)',
+        '  - [APP-17][ticket]',
+        '- https://example.com/status', '',
+        '```ts', '  log("done")', '```', '',
+        '[ticket]: https://example.com/browse/APP-17',
+      ].join('\n')
+      show(item('message', { text: fixture, truncated: true }))
+      fireEvent.click(screen.getByRole('button', { name: 'Copy plain text' }))
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Message copied as plain text.'))
+      expect(write).toHaveBeenCalledExactlyOnceWith([
+        'Updates', '',
+        '• Repo #42 (https://example.com/pulls/42)',
+        '  • APP-17 (https://example.com/browse/APP-17)',
+        '• https://example.com/status', '',
+        '  log("done")',
+      ].join('\n'))
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('reports a rejected clipboard write', async () => {
+    userEvent.setup()
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+    try {
+      show(item('message', { text: 'Ready to paste' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Copy plain text' }))
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Clipboard unavailable.'))
+    } finally {
+      write.mockRestore()
+    }
   })
 })
 

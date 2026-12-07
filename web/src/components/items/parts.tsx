@@ -10,10 +10,11 @@ interface SpeakerProps {
   who: 'user' | 'agent'
   label: string
   ts?: string
+  action?: ReactNode
   children: ReactNode
 }
 
-export function Speaker({ who, label, ts, children }: SpeakerProps) {
+export function Speaker({ who, label, ts, action, children }: SpeakerProps) {
   const when = ts ? clockTime(ts) : ''
   return (
     <div className={'msg fade-in msg-' + who}>
@@ -24,6 +25,7 @@ export function Speaker({ who, label, ts, children }: SpeakerProps) {
         <div className="msg-head">
           <span className="msg-who">{label}</span>
           {when && <span className="msg-when">{when}</span>}
+          {action}
         </div>
         {children}
       </div>
