@@ -191,14 +191,14 @@ archives, but all seven attempts must refuse without fetching or installing an
 archive. All native strategies (`crate-meta-data`, `quick-install`, `compile`)
 are disabled in the final CLI metadata. Native binstall cannot enforce the
 required signed-source and digest Sigstore policy. The `hennery-release` metadata namespace
-records the maintainer fingerprint and concrete version's exact tagged workflow
+records the maintainer fingerprints and concrete version's exact tagged workflow
 identity for an external verifier. A native bridge needs separate review;
 archive URL mappings remain dormant data for that future integration.
 
 Before running any release-contained installer or verifier, follow the
 [verify-then-run bootstrap](../README.md#verify-a-release-installer-before-running-it).
-Installed GnuPG authenticates the exact annotated tag from the pinned signing
-fingerprint. Installed `gh` authenticates `SHA256SUMS` and the installer against
+Installed GnuPG authenticates the exact annotated tag from one of the pinned signing
+fingerprints. Installed `gh` authenticates `SHA256SUMS` and the installer against
 `release.yml@refs/tags/<exact-tag>`, with source/signer digest binding. Verify hashes before executing downloaded
 code. A trusted
 checkout's [common verifier](release/verify.py) applies the same policy to all

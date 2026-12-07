@@ -73,7 +73,7 @@ class BinstallMetadata(unittest.TestCase):
     def test_metadata_cannot_advertise_an_unverified_or_branch_signed_path(self):
         good = {'binstall': {'disabled-strategies': ['crate-meta-data','quick-install','compile']},
                 'hennery-release': {'verification': 'external-signed-tag-sigstore',
-                 'maintainer-fingerprint': tag_signature.FINGERPRINT,
+                 'maintainer-fingerprints': list(tag_signature.FINGERPRINTS),
                  'signer-identity': 'https://github.com/marcinwadon/hennery/.github/workflows/release.yml@refs/tags/v0.1.0'}}
         verify.require_binstall_metadata(good, 'v0.1.0')
         for kind in ('native','branch','wrong-tag','wrong-maintainer','no-verifier'):
@@ -81,7 +81,7 @@ class BinstallMetadata(unittest.TestCase):
             if kind == 'native': bad['binstall']['disabled-strategies'].remove('crate-meta-data')
             elif kind == 'branch': bad['hennery-release']['signer-identity'] = bad['hennery-release']['signer-identity'].replace('@refs/tags/v0.1.0','@refs/heads/main')
             elif kind == 'wrong-tag': bad['hennery-release']['signer-identity'] += '-other'
-            elif kind == 'wrong-maintainer': bad['hennery-release']['maintainer-fingerprint'] = '0' * 40
+            elif kind == 'wrong-maintainer': bad['hennery-release']['maintainer-fingerprints'] = ['0' * 40]
             else: bad['hennery-release']['verification'] = 'checksum-only'
             with self.subTest(kind=kind), self.assertRaises(gate.Refused): verify.require_binstall_metadata(bad,'v0.1.0')
 

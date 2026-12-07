@@ -78,6 +78,7 @@ for argument in "\$@"; do
             case "\${HENNERY_TEST_TAG_SIGNATURE:-valid}" in
                 unsigned|malformed) exit 1 ;;
                 wrong-key) echo '[GNUPG:] VALIDSIG 0000000000000000000000000000000000000000' >&2; exit 0 ;;
+                second-key) echo '[GNUPG:] VALIDSIG AF4FB6FF51F0D0352890862760368CA460C6C8B8' >&2; exit 0 ;;
             esac
             echo '[GNUPG:] VALIDSIG F26C7F594DFE84D131703AFC23E5A318AE8D2861' >&2; exit 0 ;;
     esac
@@ -353,6 +354,8 @@ for kind in unsigned malformed wrong-key; do
     (export HENNERY_TEST_TAG_SIGNATURE="$kind"; refused "tag-$kind" "$dist" 'valid pinned signed release tag')
 done
 echo 'ok: unsigned tag, malformed signature and another signing key abort'
+(export HENNERY_TEST_TAG_SIGNATURE=second-key; run_installer "$dist" "$scratch/second-key" "$scratch/second-key.log") || fail 'a tag signed by the second pinned key was refused'
+echo 'ok: a tag signed by the second pinned key installs'
 (TEST_CHECKSUMS="$scratch/missing-sums"; export TEST_CHECKSUMS; refused missing-sums "$dist" 'release-tag provenance')
 echo 'ok: missing SHA256SUMS aborts'
 sed 's/[0-9a-f]/0/g' "$scratch/SHA256SUMS" > "$scratch/wrong-sums"

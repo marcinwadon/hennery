@@ -42,7 +42,7 @@ with open({str(self.log)!r},'a') as out:out.write(json.dumps({{'tool':name,'args
 if name=='gh': print('verified')
 elif 'rev-parse' in sys.argv: print({'b'*40!r})
 elif 'cat-file' in sys.argv: print({'object '+'a'*40+chr(10)+'type commit'+chr(10)+'tag v0.1.0'+chr(10)+'tagger Test'+chr(10)+chr(10)+'message'+chr(10)!r})
-elif 'verify-tag' in sys.argv: print({'[GNUPG:] VALIDSIG '+tag_signature.FINGERPRINT+' 2026 1 0'+chr(10)!r},file=sys.stderr)
+elif 'verify-tag' in sys.argv: print({'[GNUPG:] VALIDSIG '+tag_signature.FINGERPRINTS[0]+' 2026 1 0'+chr(10)!r},file=sys.stderr)
 '''
         for name in ['gh','git','gpg']:
             path=self.tools/name;path.write_text(script);path.chmod(0o755)
@@ -91,7 +91,7 @@ elif 'verify-tag' in sys.argv: print({'[GNUPG:] VALIDSIG '+tag_signature.FINGERP
     def test_git_and_gpg_children_have_no_job_tokens_or_operator_configuration(self):
         with patch.dict(os.environ,self.bad):
             proof=tag_signature.verify('v0.1.0','a'*40,'b'*40)
-            self.assertEqual(proof['fingerprint'],tag_signature.FINGERPRINT);self.assert_clean()
+            self.assertEqual(proof['fingerprint'],tag_signature.FINGERPRINTS[0]);self.assert_clean()
             self.assertFalse(any('origin' in row['args'] for row in self.children()),'tag fetch must use the fixed public repository')
             git=[row['args'] for row in self.children() if row['tool']=='git']
             self.assertEqual(sum('init' in args for args in git),1)

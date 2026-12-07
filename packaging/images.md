@@ -30,8 +30,8 @@ supply-chain record.
 
 Use an independently trusted checkout of the [shared verifier](release/verify.py)
 and the full release payload directory plus its separate Sigstore bundles. Supply
-an independently selected exact tag and source commit. The verifier freshly authenticates the annotated tag with the pinned
-YubiKey fingerprint, checks `SHA256SUMS` and every payload's provenance, then
+an independently selected exact tag and source commit. The verifier freshly authenticates the annotated tag with one of the pinned
+maintainer fingerprints, checks `SHA256SUMS` and every payload's provenance, then
 checks the index or platform digest against authenticated `ghcr-index.json`.
 A verifier or key downloaded from an unverified release is not a trust root.
 Follow the [trusted bootstrap and release process](../docs/release-process.md).

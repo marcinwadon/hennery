@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 
-FINGERPRINT = 'F26C7F594DFE84D131703AFC23E5A318AE8D2861'
+from tag_signature import FINGERPRINTS
+
+PIN = 'release_fingerprints="' + ' '.join(FINGERPRINTS) + '"'
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -38,7 +40,7 @@ class ConsumerFixtures:
                                GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
                                GIT_CONFIG_SYSTEM='/dev/null', LC_ALL='C.UTF-8')
         cls.keys, cls.primary = [], []
-        for name in ('approved', 'another'):
+        for name in ('approved', 'another', 'second'):
             cls.gpg('--quick-generate-key', 'Disposable consumer ' + name, 'ed25519', 'cert', '1d')
             listing = cls.gpg('--with-colons', '--list-keys', 'Disposable consumer ' + name).stdout
             primary = next(line.split(':')[9] for line in listing.splitlines() if line.startswith('fpr:'))
@@ -48,6 +50,7 @@ class ConsumerFixtures:
             cls.keys.append([line.split(':')[9] for line in listing.splitlines() if line.startswith('fpr:')][-1])
         cls.public = cls.gpg('--armor', '--export', cls.primary[0]).stdout
         cls.other_public = cls.gpg('--armor', '--export', cls.primary[1]).stdout
+        cls.second_public = cls.gpg('--armor', '--export', cls.primary[2]).stdout
 
     @classmethod
     def tearDownClass(cls):
@@ -75,7 +78,7 @@ class ConsumerFixtures:
             git('-C', str(source), '-c', 'tag.gpgsign=false', 'tag', '-a', tag, '-m', 'unsigned')
         else:
             actual_tag = 'v9.9.9' if case == 'wrong-release-tag' else tag
-            key = self.keys[1 if case == 'wrong-key-signature' else 0]
+            key = self.keys[{'wrong-key-signature': 1, 'second-key-signature': 2}.get(case, 0)]
             git('-C', str(source), '-c', 'gpg.program=gpg', 'tag', '-s', '-u', key+'!', actual_tag, '-m', 'signed fixture')
             if actual_tag != tag:
                 git('-C', str(source), 'update-ref', 'refs/tags/'+tag, git('-C', str(source), 'rev-parse', actual_tag).stdout.strip())
@@ -103,9 +106,12 @@ class ConsumerFixtures:
         if case == 'tampered-checksums': (release/'SHA256SUMS').write_text(checksums+' ')
         if case == 'missing-bundle': (release/'release.sigstore.jsonl').unlink()
         if case == 'missing-checksums': (release/'SHA256SUMS').unlink()
-        (release/'github.asc').write_text(self.other_public if case == 'wrong-github-key' else self.public+self.other_public)
-        (release/'keyserver.asc').write_text(self.other_public if case == 'wrong-keyserver-key' else self.public)
-        (release/'main-readme').write_text('Fingerprint: '+('0'*40 if case == 'wrong-main-pin' else self.keys[0])+'\n')
+        github = {'wrong-github-key': self.other_public, 'missing-second-github-key': self.public+self.other_public}.get(case, self.public+self.second_public+self.other_public)
+        (release/'github.asc').write_text(github)
+        (release/('keyserver-'+self.keys[0]+'.asc')).write_text(self.other_public if case == 'wrong-keyserver-key' else self.public)
+        (release/('keyserver-'+self.keys[2]+'.asc')).write_text(self.other_public if case == 'wrong-second-keyserver-key' else self.second_public)
+        pins = {'wrong-main-pin': '0'*40, 'wrong-second-main-pin': self.keys[0]}.get(case, self.keys[0]+' '+self.keys[2])
+        (release/'main-readme').write_text('Fingerprint: '+pins+'\n')
         tools = root/'tools'; tools.mkdir()
         real_git = shutil.which('git')
         (tools/'git').write_text('#!'+sys.executable+'\n'+f'''import os,sys,subprocess
@@ -136,7 +142,8 @@ url=next(arg for arg in args if arg.startswith('https://'))
 base='https://github.com/marcinwadon/hennery/releases/download/'+os.environ['FIXTURE_TAG']+'/'
 names={'https://raw.githubusercontent.com/marcinwadon/hennery/refs/heads/main/README.md':'main-readme',
        'https://github.com/marcinwadon.gpg':'github.asc',
-       'https://keys.openpgp.org/vks/v1/by-fingerprint/'+os.environ['FIXTURE_FINGERPRINT']:'keyserver.asc'}
+       'https://keys.openpgp.org/vks/v1/by-fingerprint/'+os.environ['FIXTURE_FINGERPRINT']:'keyserver-'+os.environ['FIXTURE_FINGERPRINT']+'.asc',
+       'https://keys.openpgp.org/vks/v1/by-fingerprint/'+os.environ['FIXTURE_FINGERPRINT2']:'keyserver-'+os.environ['FIXTURE_FINGERPRINT2']+'.asc'}
 names.update({base+name:name for name in ['SHA256SUMS','hennery-installer.sh']})
 if url.startswith('https://api.github.com/repos/marcinwadon/hennery/attestations/sha256:'):
     import json
@@ -175,19 +182,18 @@ if case=='failed-attestation-status': sys.exit(1)
             (tools/hash_tool).unlink()
             (tools/hash_tool).write_text('#!'+sys.executable+'\n'+f'import subprocess,sys\nsubprocess.run([{executable!r},*sys.argv[1:]],check=True)\nsys.exit(1)\n')
             (tools/hash_tool).chmod(0o755)
-        pin='release_fingerprint='+FINGERPRINT
-        self.assertEqual(script.count(pin),1)
-        script=script.replace(pin,'release_fingerprint='+self.keys[0])
+        self.assertEqual(script.count(PIN),1)
+        script=script.replace(PIN,'release_fingerprints="'+self.keys[0]+' '+self.keys[2]+'"')
         if installer:
             import importlib.util
             spec=importlib.util.spec_from_file_location('hardener_fixture',ROOT/'packaging/harden-installer.py')
             hardener=importlib.util.module_from_spec(spec);spec.loader.exec_module(hardener)
-            script=script.replace(hardener.MAINTAINER_KEY,self.public)
+            script=script.replace(hardener.MAINTAINER_KEY,self.public+self.second_public)
         if conditional: script='if '+script+'then exit 0; else exit 1; fi\n'
         path=root/'check.sh';path.write_text(script)
         home=root/'home';home.mkdir()
         marker=root/'executed'
-        env=dict(self.environment, PATH=str(tools),HOME=str(home),GNUPGHOME=str(home/'unused'),TMPDIR=str(self.root),INSTALL_MARKER=str(marker),FIXTURE_RELEASE=str(release),FIXTURE_FINGERPRINT=self.keys[0],FIXTURE_SOURCE=str(source),FIXTURE_SHA=sha,FIXTURE_ATTESTED=str(attested),FIXTURE_CASE=case,TEST_ROOT=str(root),HENNERY_RELEASE_CHECKSUMS=str(release/'SHA256SUMS'),HENNERY_ATTESTATION_BUNDLE=str(release/'release.sigstore.jsonl'))
+        env=dict(self.environment, PATH=str(tools),HOME=str(home),GNUPGHOME=str(home/'unused'),TMPDIR=str(self.root),INSTALL_MARKER=str(marker),FIXTURE_RELEASE=str(release),FIXTURE_FINGERPRINT=self.keys[0],FIXTURE_FINGERPRINT2=self.keys[2],FIXTURE_SOURCE=str(source),FIXTURE_SHA=sha,FIXTURE_ATTESTED=str(attested),FIXTURE_CASE=case,TEST_ROOT=str(root),HENNERY_RELEASE_CHECKSUMS=str(release/'SHA256SUMS'),HENNERY_ATTESTATION_BUNDLE=str(release/'release.sigstore.jsonl'))
         if not installer:
             env.pop('HENNERY_ATTESTATION_BUNDLE', None)
         env['FIXTURE_TAG']=tag

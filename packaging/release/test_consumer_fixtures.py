@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from installer_fixtures import ConsumerFixtures, FINGERPRINT
+from installer_fixtures import ConsumerFixtures, PIN
 
 
 class FixtureIsolation(ConsumerFixtures, unittest.TestCase):
@@ -27,7 +27,7 @@ class FixtureIsolation(ConsumerFixtures, unittest.TestCase):
     def test_signed_and_unsigned_fixture_tags_have_an_explicit_tagger(self):
         # This script tests fixture construction only. The real bootstrap suite
         # independently requires that an unsigned tag is refused.
-        script = 'release_fingerprint=' + FINGERPRINT + '\nexit 0\n'
+        script = PIN + '\nexit 0\n'
         for case in ('unsigned-tag', 'valid'):
             with self.subTest(case=case):
                 try:

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from installer_fixtures import ConsumerFixtures, FINGERPRINT, ROOT, REFUSALS
+from installer_fixtures import ConsumerFixtures, PIN, ROOT, REFUSALS
 
 SCRIPT=None
 
@@ -27,7 +27,7 @@ class Bootstrap(ConsumerFixtures,unittest.TestCase):
 
     def test_signed_source_bootstrap_contract(self):
         script=documented_script()
-        self.assertEqual(script.count('release_fingerprint='+FINGERPRINT),1)
+        self.assertEqual(script.count(PIN),1)
         for old in ('release-inventory','--signer-workflow','verify.py','maintainer.asc'):
             self.assertNotIn(old,script)
         for required in ('SHA256SUMS','verify-tag','release.yml@refs/tags/','--source-digest','--signer-digest'):
@@ -42,8 +42,13 @@ class Bootstrap(ConsumerFixtures,unittest.TestCase):
                     self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                     self.assertEqual(marker.read_text(),'executed')
 
+    def test_a_tag_signed_by_the_second_pinned_key_is_accepted(self):
+        result,marker=self.fixture('second-key-signature',documented_script())
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(marker.read_text(),'executed')
+
     def test_every_refusal_never_executes_installer(self):
-        for case in REFUSALS+('wrong-github-key','wrong-keyserver-key','wrong-main-pin'):
+        for case in REFUSALS+('wrong-github-key','wrong-keyserver-key','wrong-main-pin','missing-second-github-key','wrong-second-keyserver-key','wrong-second-main-pin'):
             with self.subTest(case=case):
                 result,marker=self.fixture(case,documented_script())
                 self.assertNotEqual(result.returncode,0,'accepted '+case)

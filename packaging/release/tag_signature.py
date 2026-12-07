@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the fetched annotated tag with the history-pinned maintainer key."""
+"""Verify the fetched annotated tag with the pinned maintainer keys."""
 import argparse
 from pathlib import Path
 import re
@@ -8,16 +8,22 @@ import subprocess
 import gate
 import verifier_process
 
-# Issuer fingerprint in signed commit 3b7b5f2d2af8821f4617afb08ba1dc766c5b9f14.
-# The committed public key also verifies that historical commit. This is not
-# GitHub's shared web-flow signing key B5690EEEBB952194.
-FINGERPRINT = 'F26C7F594DFE84D131703AFC23E5A318AE8D2861'
+# The first fingerprint is the issuer in signed commit
+# 3b7b5f2d2af8821f4617afb08ba1dc766c5b9f14; the committed public key also
+# verifies that historical commit. This is not GitHub's shared web-flow signing
+# key B5690EEEBB952194. The second is a standalone software signing key held on
+# the personal development host, so releases can be signed without the YubiKey.
+FINGERPRINTS = (
+    'F26C7F594DFE84D131703AFC23E5A318AE8D2861',
+    'AF4FB6FF51F0D0352890862760368CA460C6C8B8',
+)
 
 
 def check_status(returncode, status):
     records = [line.split()[1:] for line in status.splitlines() if line.startswith('[GNUPG:] ')]
     valid = [r for r in records if r[0] == 'VALIDSIG']
-    gate.require(returncode == 0 and len(valid) == 1 and valid[0][1] == FINGERPRINT and not any(r[0] in {'BADSIG', 'ERRSIG', 'REVKEYSIG', 'EXPKEYSIG', 'EXPSIG', 'KEYEXPIRED', 'SIGEXPIRED'} for r in records), 'release tag signature is missing, invalid, expired or not from the pinned maintainer key')
+    gate.require(returncode == 0 and len(valid) == 1 and valid[0][1] in FINGERPRINTS and not any(r[0] in {'BADSIG', 'ERRSIG', 'REVKEYSIG', 'EXPKEYSIG', 'EXPSIG', 'KEYEXPIRED', 'SIGEXPIRED'} for r in records), 'release tag signature is missing, invalid, expired or not from a pinned maintainer key')
+    return valid[0][1]
 
 
 def verify(tag, source_sha, object_sha=None):
@@ -36,8 +42,8 @@ def verify(tag, source_sha, object_sha=None):
         gate.require(header.get('object') == source_sha and header.get('type') == 'commit' and header.get('tag') == tag, 'signed tag must directly identify the exact candidate commit')
         subprocess.run(['gpg', '--batch', '--no-autostart', '--import', str(Path(__file__).with_name('maintainer.asc'))], check=True, **options)
         result = subprocess.run(git + ['-c', 'gpg.format=openpgp', '-c', 'gpg.program=gpg', 'verify-tag', '--raw', fetched], **options)
-        check_status(result.returncode, result.stderr)
-    return {'object_sha': fetched, 'commit_sha': source_sha, 'tag': tag, 'fingerprint': FINGERPRINT}
+        signer = check_status(result.returncode, result.stderr)
+    return {'object_sha': fetched, 'commit_sha': source_sha, 'tag': tag, 'fingerprint': signer}
 
 
 if __name__ == '__main__':

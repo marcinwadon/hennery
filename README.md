@@ -130,12 +130,18 @@ permission requests still require the operator's answer in hennery.
 This procedure targets the 0.9.0 stable release. You need trusted, already installed
 `curl`, Git, GnuPG, `jq`, `gh`, and either `sha256sum` or `shasum`.
 
-The release signing subkey's **full fingerprint** is
-**`F26C7F594DFE84D131703AFC23E5A318AE8D2861`**. Confirm it through channels
-independent of any release: this [README on main](https://github.com/marcinwadon/hennery/blob/main/README.md),
-the [maintainer's account keys](https://github.com/marcinwadon.gpg), and
-[keys.openpgp.org](https://keys.openpgp.org/vks/v1/by-fingerprint/F26C7F594DFE84D131703AFC23E5A318AE8D2861).
-The block below fetches all three and requires the full fingerprint to match.
+Release tags are signed by one of two keys. Their **full fingerprints** are:
+
+- **`F26C7F594DFE84D131703AFC23E5A318AE8D2861`**, the YubiKey signing subkey;
+- **`AF4FB6FF51F0D0352890862760368CA460C6C8B8`**, a standalone software signing
+  key held on the maintainer's personal development host.
+
+Confirm both through channels independent of any release: this [README on main](https://github.com/marcinwadon/hennery/blob/main/README.md),
+the [maintainer's account keys](https://github.com/marcinwadon.gpg),
+keys.openpgp.org for [the first](https://keys.openpgp.org/vks/v1/by-fingerprint/F26C7F594DFE84D131703AFC23E5A318AE8D2861)
+and [the second](https://keys.openpgp.org/vks/v1/by-fingerprint/AF4FB6FF51F0D0352890862760368CA460C6C8B8) fingerprint.
+The block below fetches all three and requires each full fingerprint to match
+on every one of them.
 Stop if a source is unavailable or disagrees; never use a key or verifier
 supplied alongside a release as the trust anchor. Review these commands from
 main and compare the fingerprint independently before running them.
@@ -149,7 +155,7 @@ The attestation command uses `--cert-identity` for the exact
 `--signer-workflow`. It also pins the source ref, source and signer digests,
 GitHub Actions issuer, SLSA provenance predicate and hosted runners. The tag
 must be annotated, point directly to that source commit and have a valid
-signature from the full pinned maintainer fingerprint above.
+signature from exactly one of the full pinned maintainer fingerprints above.
 The block fetches attestations by digest from GitHub without login and authenticates
 `SHA256SUMS` and the installer against
 the signed tag, exact tagged workflow and source digest, then runs the installer.
@@ -160,7 +166,7 @@ printed directory for inspection. Only the authenticated installer is executed.
 ```sh
 (
 set -eu
-release_fingerprint=F26C7F594DFE84D131703AFC23E5A318AE8D2861
+release_fingerprints="F26C7F594DFE84D131703AFC23E5A318AE8D2861 AF4FB6FF51F0D0352890862760368CA460C6C8B8"
 release_tag=v0.9.0
 release_dir=$(mktemp -d "${TMPDIR:-/tmp}/hennery-release.XXXXXXXX") || exit 1
 printf 'Release verification directory: %s\n' "$release_dir"
@@ -188,8 +194,9 @@ release_verify_tag() {
     release_git --git-dir="$release_dir/source.git" cat-file tag "$release_object" > "$release_dir/tag-object" || return 1
     release_git --git-dir="$release_dir/source.git" -c gpg.format=openpgp -c gpg.program=gpg \
         verify-tag --raw "$release_object" > "$release_dir/tag-output" 2> "$release_dir/tag-status" || return 1
-    awk -v fp="$release_fingerprint" '
-        $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if ($3 != fp) bad=1 }
+    awk -v fps="$release_fingerprints" '
+        BEGIN { n = split(fps, pinned, " "); for (i = 1; i <= n; i++) allowed[pinned[i]] = 1 }
+        $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if (!($3 in allowed)) bad=1 }
         $1 == "[GNUPG:]" && $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY|NODATA|FAILURE|ERROR)$/ { bad=1 }
         END { exit !(count == 1 && !bad) }
     ' "$release_dir/tag-status" || return 1
@@ -251,14 +258,20 @@ release_verify_payload() {
     release_attest "$1" || return 1
 }
 release_fetch https://raw.githubusercontent.com/marcinwadon/hennery/refs/heads/main/README.md "$release_dir/main-readme"
-grep -F -- "$release_fingerprint" "$release_dir/main-readme" >/dev/null || exit 1
 release_fetch https://github.com/marcinwadon.gpg "$release_dir/github.asc"
-release_fetch "https://keys.openpgp.org/vks/v1/by-fingerprint/$release_fingerprint" "$release_dir/keyserver.asc"
-for release_source in github keyserver; do
-    release_gpg --with-colons --with-subkey-fingerprint --show-keys "$release_dir/$release_source.asc" > "$release_dir/$release_source.fingerprints" || exit 1
-    awk -F: -v fp="$release_fingerprint" '$1 == "fpr" && $10 == fp { found=1 } END { exit !found }' "$release_dir/$release_source.fingerprints" || exit 1
+release_gpg --with-colons --with-subkey-fingerprint --show-keys "$release_dir/github.asc" > "$release_dir/github.fingerprints" || exit 1
+for release_fingerprint in $release_fingerprints; do
+    grep -F -- "$release_fingerprint" "$release_dir/main-readme" >/dev/null || exit 1
+    release_fetch "https://keys.openpgp.org/vks/v1/by-fingerprint/$release_fingerprint" "$release_dir/keyserver-$release_fingerprint.asc"
+    release_gpg --with-colons --with-subkey-fingerprint --show-keys "$release_dir/keyserver-$release_fingerprint.asc" > "$release_dir/keyserver-$release_fingerprint.fingerprints" || exit 1
+    for release_source in github "keyserver-$release_fingerprint"; do
+        awk -F: -v fp="$release_fingerprint" '$1 == "fpr" && $10 == fp { found=1 } END { exit !found }' "$release_dir/$release_source.fingerprints" || exit 1
+    done
 done
-release_gpg --import "$release_dir/github.asc" "$release_dir/keyserver.asc" || exit 1
+release_gpg --import "$release_dir/github.asc" || exit 1
+for release_fingerprint in $release_fingerprints; do
+    release_gpg --import "$release_dir/keyserver-$release_fingerprint.asc" || exit 1
+done
 release_verify_tag || exit 1
 release_url="https://github.com/marcinwadon/hennery/releases/download/$release_tag"
 for release_file in SHA256SUMS hennery-installer.sh; do

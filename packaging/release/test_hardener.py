@@ -41,6 +41,11 @@ APP_VERSION=0.1.0-alpha.1
                     self.assertNotEqual(result.returncode,0,'accepted '+case)
                     self.assertFalse(marker.exists(),'authenticated '+case)
 
+    def test_a_tag_signed_by_the_second_pinned_key_is_accepted(self):
+        result,marker=self.fixture('second-key-signature',self.script(),installer=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual(marker.read_text(),'executed')
+
     def test_all_anchors_are_required_once(self):
         pristine='\n'.join(old for old,_ in hardener.REPLACEMENTS)
         result=hardener.harden(pristine)

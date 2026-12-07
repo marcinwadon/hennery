@@ -33,8 +33,9 @@ release_verify_tag() {
     release_git --git-dir="$release_dir/source.git" cat-file tag "$release_object" > "$release_dir/tag-object" || return 1
     release_git --git-dir="$release_dir/source.git" -c gpg.format=openpgp -c gpg.program=gpg \
         verify-tag --raw "$release_object" > "$release_dir/tag-output" 2> "$release_dir/tag-status" || return 1
-    awk -v fp="$release_fingerprint" '
-        $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if ($3 != fp) bad=1 }
+    awk -v fps="$release_fingerprints" '
+        BEGIN { n = split(fps, pinned, " "); for (i = 1; i <= n; i++) allowed[pinned[i]] = 1 }
+        $1 == "[GNUPG:]" && $2 == "VALIDSIG" { count++; if (!($3 in allowed)) bad=1 }
         $1 == "[GNUPG:]" && $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY|NODATA|FAILURE|ERROR)$/ { bad=1 }
         END { exit !(count == 1 && !bad) }
     ' "$release_dir/tag-status" || return 1
@@ -106,7 +107,7 @@ MAINTAINER_VERIFICATION = r'''    # Verify signed source, the attested digest li
     check_cmd gh || err "GitHub CLI is required for release signature verification"
     release_dir=$(mktemp -d "${TMPDIR:-/tmp}/hennery-verify.XXXXXXXX") || err "cannot isolate release verification"
     release_tag="v$APP_VERSION"
-    release_fingerprint=F26C7F594DFE84D131703AFC23E5A318AE8D2861
+    release_fingerprints="F26C7F594DFE84D131703AFC23E5A318AE8D2861 AF4FB6FF51F0D0352890862760368CA460C6C8B8"
     mkdir -m 0700 "$release_dir/keyring" || err "cannot isolate release verification"
     printf 'no-autostart\nno-auto-key-retrieve\n' > "$release_dir/keyring/gpg.conf" || err "cannot isolate GPG options"
     cat > "$release_dir/keyring/key.asc" <<'HENNERY_MAINTAINER_KEY'

@@ -11,11 +11,30 @@ publisher in the final migration step.
 ## Trust and maintainer setup
 
 The maintainer reviews the source and `.github/workflows/release.yml`, then
-creates a YubiKey-signed annotated `v<version>` tag. The signing fingerprint is
-`F26C7F594DFE84D131703AFC23E5A318AE8D2861`. A physical touch is not a release
-requirement. `tag_signature.py` verifies a freshly fetched annotated object,
-its direct commit target and the pinned key in an isolated public-only keyring.
-The signing key's custody remains the maintainer's responsibility.
+creates a signed annotated `v<version>` tag. Two signing keys are pinned, and
+a tag must carry exactly one valid signature from one of them:
+
+- `F26C7F594DFE84D131703AFC23E5A318AE8D2861`, the YubiKey signing subkey. A
+  physical touch is not a release requirement;
+- `AF4FB6FF51F0D0352890862760368CA460C6C8B8`, a standalone ed25519 software
+  signing key held on the personal development host, so a release can be signed
+  without the YubiKey. It has no expiry and is not a subkey of the YubiKey's
+  primary key, so no certification by that key was needed.
+
+`tag_signature.py` verifies a freshly fetched annotated object, its direct
+commit target and the signer, which must be one of `FINGERPRINTS`, in an
+isolated public-only keyring holding `packaging/release/maintainer.asc`. The
+generated installer, the README bootstrap and the `hennery-release` crate
+metadata accept the same two fingerprints. The signing keys' custody remains
+the maintainer's responsibility.
+
+Before the first release signed by the second key, the maintainer must publish
+its public part on the account's GitHub GPG keys and on keys.openpgp.org (the
+latter after verifying the email). The README bootstrap requires every pinned
+fingerprint on all three channels, so merging this change earlier breaks it.
+This is an operator action; no release process step performs it. Revoking
+either key means removing its fingerprint from `FINGERPRINTS` and every site
+listed above in a reviewed change.
 
 The source signature authorizes source. GitHub/Sigstore provenance binds payload
 digests to the exact tag/workflow and source SHA, without binding a unique run or

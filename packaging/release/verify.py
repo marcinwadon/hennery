@@ -109,7 +109,7 @@ def require_binstall_metadata(metadata, tag):
     policy = metadata.get('hennery-release', {})
     command = attestation_command('unused', tag, '0' * 40)
     gate.require(policy.get('verification') == 'external-signed-tag-sigstore'
-                 and policy.get('maintainer-fingerprint') == tag_signature.FINGERPRINT
+                 and policy.get('maintainer-fingerprints') == list(tag_signature.FINGERPRINTS)
                  and policy.get('signer-identity') == command[command.index('--cert-identity') + 1],
                  'binstall external verification metadata must pin the exact release-tag identity')
 
