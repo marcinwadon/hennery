@@ -4,6 +4,11 @@
 
 ## 0.11.0
 
+- Collapse peer-session messages by default, with the original content available
+  on expansion.
+- Verify required merged PRs and exact-source CI/packaging before release tags;
+  preserve supervised CI waits across restarts.
+
 - Add optional ACP v2 negotiation, background-task activity and native Claude
   prompt steering. Existing sessions retain ACP v1 defaults; unsupported v2
   configurations fail visibly. Background telemetry can remain uncertain when
