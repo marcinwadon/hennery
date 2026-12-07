@@ -59,13 +59,12 @@ generated installer, the README bootstrap and the `hennery-release` crate
 metadata accept the same two fingerprints. The signing keys' custody remains
 the maintainer's responsibility.
 
-Before the first release signed by the second key, the maintainer must publish
-its public part on the account's GitHub GPG keys and on keys.openpgp.org (the
-latter after verifying the email). The README bootstrap requires every pinned
-fingerprint on all three channels, so merging this change earlier breaks it.
-This is an operator action; no release process step performs it. Revoking
-either key means removing its fingerprint from `FINGERPRINTS` and every site
-listed above in a reviewed change.
+The Personal key's public part was published to the account's GitHub GPG keys
+and keys.openpgp.org before [its trust change](https://github.com/marcinwadon/hennery/pull/407)
+landed. The [v0.10.0 release](https://github.com/marcinwadon/hennery/releases/tag/v0.10.0)
+uses that signer. The README bootstrap requires corroboration from all three
+locations. For a future key addition or revocation, the maintainer coordinates
+the public key records on both services with the pins in reviewed source.
 
 The source signature authorizes source. GitHub/Sigstore provenance binds payload
 digests to the exact tag/workflow and source SHA, without binding a unique run or
@@ -233,23 +232,38 @@ pushing the tag. A PR can be merged on GitHub and still be missing from an older
 candidate. An open, closed unmerged, or excluded required PR keeps the release
 pending until it is included or the operator explicitly changes the scope.
 
-Run this in a full checkout with `GH_TOKEN` set to a GitHub token with read
-access to PRs and Actions. Set `source_sha` to the chosen full SHA and
-`release_tag` to the authorized version, then replace the example PR numbers
-with the agreed set:
+For an authorized release from Personal, run this on the host holding the
+software signing key in a full checkout with `GH_TOKEN` set to a GitHub token
+with read access to PRs and Actions. Set `personal_gnupghome` to the configured
+signing GnuPG home, `source_sha` to the chosen full SHA and `release_tag` to
+the authorized version. Replace the example PR numbers with the agreed set:
 
 ```sh
-nix develop .#release -c python3 packaging/release/pre_tag.py \
-  --source "$source_sha" --require-pr 123 --require-pr 124 &&
-  git -c gpg.format=openpgp tag -s -m "Release $release_tag" "$release_tag" "$source_sha"
+GNUPGHOME="$personal_gnupghome" nix develop .#release -c python3 packaging/release/pre_tag.py \
+  --source "$source_sha" --require-pr 123 --require-pr 124 \
+  --sign-personal-tag "$release_tag"
 ```
 
-Use `--no-required-prs` only when the agreed set is empty. The preflight is
-read-only and returns the candidate SHA, included PR merge commits and exact
-main CI and packaging run IDs. Save this output with the release record. Sign
-and push only the checked candidate. If the SHA or scope changes, rerun the
-preflight. The tagged workflow independently verifies the signature and the
-exact-source qualification.
+Use `--no-required-prs` only when the agreed set is empty. Without the signing
+option the preflight is read-only. It returns the candidate SHA, included PR
+merge commits and exact main CI and packaging run IDs. With the signing option
+it also creates a local annotated tag and records the signing host and software
+fingerprint. Save the receipt with the release record. Push only the checked
+tag. If the SHA or scope changes, rerun the preflight. The tagged workflow
+independently verifies the signature and the exact-source qualification.
+
+The Personal command selects the pinned software fingerprint explicitly and
+disables PIN/passphrase prompts. If it reports an unavailable key, use the
+configured GnuPG home on Personal. If the software key is locked, its custodian
+unlocks it on Personal and retries. The GitHub `release` environment still
+requires the maintainer's approval before publication.
+
+For intentional YubiKey signing, run the read-only preflight first and select
+the pinned YubiKey subkey explicitly. The maintainer performs this step on the
+Mac with working graphical `pinentry-mac`. If its window fails to appear or
+GnuPG reports a bad PIN, stop the signing attempt and report the host, step and
+error. The maintainer checks graphical pinentry before a retry. Enter the PIN
+only in that graphical window.
 
 Tags run fresh dependency audits, then reuse that successful main run's immutable
 payload and all three Homebrew proof artifacts. The selector refuses another

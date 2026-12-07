@@ -13,10 +13,9 @@ import verifier_process
 # verifies that historical commit. This is not GitHub's shared web-flow signing
 # key B5690EEEBB952194. The second is a standalone software signing key held on
 # the personal development host, so releases can be signed without the YubiKey.
-FINGERPRINTS = (
-    'F26C7F594DFE84D131703AFC23E5A318AE8D2861',
-    'AF4FB6FF51F0D0352890862760368CA460C6C8B8',
-)
+PERSONAL_FINGERPRINT = 'AF4FB6FF51F0D0352890862760368CA460C6C8B8'
+FINGERPRINTS = ('F26C7F594DFE84D131703AFC23E5A318AE8D2861', PERSONAL_FINGERPRINT)
+TAG_PATTERN = r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?'
 
 
 def check_status(returncode, status):
@@ -27,7 +26,7 @@ def check_status(returncode, status):
 
 
 def verify(tag, source_sha, object_sha=None):
-    gate.require(re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', tag) and re.fullmatch('[0-9a-f]{40}', source_sha), 'invalid signed-tag binding')
+    gate.require(re.fullmatch(TAG_PATTERN, tag) and re.fullmatch('[0-9a-f]{40}', source_sha), 'invalid signed-tag binding')
     with verifier_process.environment() as environment:
         # Exclude checkout-local credential helpers, includes and remotes too.
         repository = Path(environment['HOME']) / 'source.git'

@@ -2,12 +2,18 @@
 """Verify the agreed PRs and qualification of one exact release candidate."""
 import argparse
 import os
+from pathlib import Path
 import re
+import socket
 import subprocess
 
 import core_ci
 import gate
 import qualified_main
+import tag_signature
+
+
+GPG = Path(__file__).resolve().with_name('gpg-no-pinentry.sh')
 
 
 def is_ancestor(ancestor, descendant):
@@ -46,6 +52,35 @@ def check(api, source, required_prs):
             'core_ci_run_id': ci['id'], 'packaging_run_id': packaging['run_id']}
 
 
+def sign_personal_tag(tag, source):
+    fingerprint = tag_signature.PERSONAL_FINGERPRINT
+    host = socket.gethostname()
+    listing = subprocess.run(
+        [GPG, '--with-colons', '--with-fingerprint', '--list-secret-keys', fingerprint],
+        capture_output=True, text=True,
+    )
+    records = [line.split(':') for line in listing.stdout.splitlines()]
+    # GnuPG field 15 is '+' for local secret material, '#' for a stub,
+    # and a serial number for a token. The next fpr record identifies the key.
+    local = any(
+        len(key) > 14 and key[0] == 'sec' and key[14] == '+'
+        and len(fpr) > 9 and fpr[0] == 'fpr' and fpr[9] == fingerprint
+        for key, fpr in zip(records, records[1:])
+    )
+    gate.require(listing.returncode == 0 and local,
+                 f'{host}: Personal software signing key {fingerprint} is unavailable locally. '
+                 'Run on the Personal host in the configured GnuPG home.')
+    result = subprocess.run(
+        ['git', '-c', 'gpg.format=openpgp', '-c', f'gpg.openpgp.program={GPG}',
+         'tag', '-u', fingerprint + '!', '-m', f'Release {tag}', tag, source],
+        stdin=subprocess.DEVNULL,
+    )
+    gate.require(result.returncode == 0,
+                 f'{host}: could not create {tag} with Personal signer {fingerprint}. '
+                 'Check the Git/GnuPG error above. If the software key is locked, '
+                 'the maintainer must unlock it on Personal before retrying.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True, help='full commit SHA to tag')
@@ -54,16 +89,25 @@ def main():
                        help='required same-repository PR; repeat for each agreed PR')
     scope.add_argument('--no-required-prs', action='store_true',
                        help='confirm that the agreed release scope has no required PRs')
+    parser.add_argument('--sign-personal-tag', metavar='TAG',
+                        help='after qualification, create a local tag with the Personal software key')
     args = parser.parse_args()
     required_prs = args.require_pr or []
     if any(number < 1 for number in required_prs):
         parser.error('--require-pr expects positive PR numbers')
+    if args.sign_personal_tag is not None and not re.fullmatch(tag_signature.TAG_PATTERN, args.sign_personal_tag):
+        parser.error('--sign-personal-tag expects a release tag, such as v1.2.3')
     token = os.environ.get('GH_TOKEN')
     if not token:
         parser.error('set GH_TOKEN to a token with read access to GitHub PRs and Actions')
     try:
         receipt = check(gate.GitHub(token), args.source, required_prs)
-    except (gate.Refused, KeyError, TypeError) as error:
+        if args.sign_personal_tag:
+            sign_personal_tag(args.sign_personal_tag, args.source)
+            receipt.update(tag=args.sign_personal_tag,
+                           signing_host=socket.gethostname(),
+                           signing_fingerprint=tag_signature.PERSONAL_FINGERPRINT)
+    except (gate.Refused, KeyError, TypeError, OSError) as error:
         parser.exit(1, f'FAIL: release preflight: {error}\n')
     print(gate.canonical(receipt).decode(), end='')
 
