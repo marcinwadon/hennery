@@ -16,6 +16,12 @@ function mount(items: QueuedPrompt[], status = 200, canSteer = false) {
   return { fetch, changed, rerender: (next: QueuedPrompt[]) => rendered.rerender(view(next)) }
 }
 describe('durable prompt queue', () => {
+  it('distinguishes unsent and uncertain messages from messages still queued', () => {
+    mount([item, { ...item, id: 'failed', state: 'failed', reason: 'Settings unavailable' }, { ...item, id: 'uncertain', state: 'uncertain' }])
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('Queued 1 · Failed 1 · Delivery uncertain 1')
+    expect(screen.getByText('Resume will not retry this message. Review the reason below.')).toBeVisible()
+    expect(screen.getByText('Settings unavailable')).toBeVisible()
+  })
   it.each(['metaKey', 'ctrlKey'])('saves the edited queue item once with %s+Enter', async modifier => {
     const m = mount([item])
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' }))

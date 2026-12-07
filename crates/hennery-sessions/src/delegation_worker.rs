@@ -252,18 +252,18 @@ async fn drain_target(state: &AppState, target: &str) -> anyhow::Result<()> {
                     catalog.freshness == hennery_proto::delegation_host::CatalogFreshness::Fresh
                         || candidate
                             .as_ref()
-                            .is_some_and(|head| head.operator
-                                && head.required == hennery_proto::frames::SessionConfig::default()),
+                            .is_some_and(|head| head.operator && session.lifecycle != "starting"),
                     "catalog_unavailable"
                 );
                 state.store.clear_delegation_catalog_failures(target)?;
                 anyhow::ensure!(
-                    candidate.as_ref().is_some_and(
-                        |head| head.operator && head.required == hennery_proto::frames::SessionConfig::default()
-                    ) || config_offered(
-                        &catalog,
-                        &candidate.as_ref().expect("nonactive attach candidate").required
-                    ),
+                    candidate
+                        .as_ref()
+                        .is_some_and(|head| head.operator && session.lifecycle != "starting")
+                        || config_offered(
+                            &catalog,
+                            &candidate.as_ref().expect("nonactive attach candidate").required
+                        ),
                     "configuration_unavailable"
                 );
                 Ok(catalog)

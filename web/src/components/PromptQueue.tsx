@@ -87,7 +87,10 @@ export default function PromptQueue({ sessionId, items, changed, canSteer = fals
   }
 
   return <section className="prompt-queue" aria-label="Queued messages">
-    <h3>Queued <span>{items.length}</span></h3>
+    <h3>Queued <span>{items.filter(item => item.state === 'queued' || item.state === 'delivering').length}</span>
+      {items.some(item => item.state === 'failed') && <> · Failed <span>{items.filter(item => item.state === 'failed').length}</span></>}
+      {items.some(item => item.state === 'uncertain') && <> · Delivery uncertain <span>{items.filter(item => item.state === 'uncertain').length}</span></>}
+    </h3>
     <ol>
       {[...items.map((item, index) => ({ id: item.id, item, number: index + 1 })),
         ...Object.entries(drafts).filter(([id]) => !items.some(item => item.id === id)).map(([id, draft]) => ({ id, item: undefined, number: draft.number })),
@@ -117,6 +120,7 @@ export default function PromptQueue({ sessionId, items, changed, canSteer = fals
                 const href = attachmentHref(block.sha256)
                 return href && <a key={`${block.sha256}-${index}`} href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open image ${index + 1} from queued message ${number}`}>Open image {index + 1}</a>
               })}</div>}
+              {item?.state === 'failed' && <small role="status">Resume will not retry this message. Review the reason below.</small>}
               {item?.state === 'uncertain' && <small role="status">Delivery uncertain</small>}
               {item?.state === 'delivering' && <small role="status">Delivering…</small>}
               {item?.reason && <p className="queue-reason"><bdi>{item.reason}</bdi></p>}

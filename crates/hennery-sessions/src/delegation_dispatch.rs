@@ -263,7 +263,9 @@ impl Store {
         };
         let config: SessionConfig = serde_json::from_str(&required)?;
         if catalog.agent != agent
-            || !(operator && !new_start && config == SessionConfig::default()
+            // Existing operator sessions can expose additional settings only
+            // after load/model switch. The loaded read-back gates delivery.
+            || !(operator && !new_start
                 || crate::delegation_runtime::config_offered(catalog, &config))
         {
             return Ok(false);

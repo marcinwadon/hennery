@@ -2074,3 +2074,192 @@ fn source_policy_review_ordinary_resume_after_real_operator_queue_attach() {
         Some(source)
     );
 }
+
+#[test]
+fn operator_resume_confirms_loaded_settings_without_requiring_them_in_the_startup_catalog() {
+    let w = World::new();
+    let (hub, mut rx) = host(vec![Capability::DelegationConfig, Capability::OperatorResume]);
+    let required = SessionConfig {
+        model: Some("session-model".into()),
+        mode: Some("agent-full-access".into()),
+        axes: serde_json::from_value(json!({"reasoning_effort":"medium","fast-mode":false})).unwrap(),
+        ..SessionConfig::default()
+    };
+    w.conn()
+        .execute(
+            "UPDATE sessions SET model=?1,mode=?2,config_axes=?3 WHERE id='session'",
+            params![
+                required.model,
+                required.mode,
+                serde_json::to_string(&required.axes).unwrap()
+            ],
+        )
+        .unwrap();
+    w.emit(SessionBody::SessionParked {
+        reason: ParkReason::Idle,
+    });
+    let id = w.queue("resume with the session settings");
+    // Codex exposes model-dependent axes only after loading/switching models.
+    let mut catalog = operator_catalog();
+    catalog.config_options = vec![];
+    assert!(
+        w.store
+            .attach_delegated("session", McpContext::NONE, None, &catalog, &hub)
+            .unwrap()
+    );
+    let CollectorFrame::DelegatedAttach {
+        attach_generation,
+        config,
+        ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("attach")
+    };
+    assert_eq!(config, required);
+    assert!(!w.dispatch(&hub));
+    let mut started = SessionBody::session_started("resumed", "agent-session");
+    if let SessionBody::SessionStarted { indexed, .. } = &mut started {
+        indexed.config_evidence = Some(Box::new(ConfigEvidence {
+            attach_generation,
+            config_revision: 1,
+            completeness: ConfigCompleteness::Complete,
+            actual: SessionConfig {
+                model: Some("startup-model".into()),
+                ..required.clone()
+            },
+        }));
+    }
+    w.emit(started);
+    assert!(
+        !w.store
+            .dispatch_operator_prompt("session", &hub, &mut None, Some(&catalog))
+            .unwrap()
+    );
+    for (revision, generation, completeness, actual, expected) in [
+        (
+            2,
+            attach_generation + 1,
+            ConfigCompleteness::Complete,
+            required.clone(),
+            false,
+        ),
+        (
+            3,
+            attach_generation,
+            ConfigCompleteness::Partial,
+            required.clone(),
+            false,
+        ),
+        (
+            4,
+            attach_generation,
+            ConfigCompleteness::Complete,
+            required.clone(),
+            true,
+        ),
+    ] {
+        let mut update = SessionBody::ConfigApplied {
+            request_id: "read-back".into(),
+            indexed: Indexed::default(),
+        };
+        if let SessionBody::ConfigApplied { indexed, .. } = &mut update {
+            indexed.config_evidence = Some(Box::new(ConfigEvidence {
+                attach_generation: generation,
+                config_revision: revision,
+                completeness,
+                actual,
+            }));
+        }
+        w.emit(update);
+        assert_eq!(
+            w.store
+                .dispatch_operator_prompt("session", &hub, &mut None, Some(&catalog))
+                .unwrap(),
+            expected
+        );
+        if !expected {
+            assert!(rx.try_recv().is_err());
+        }
+    }
+    assert_eq!(w.operation(&prompt(&mut rx).0), id);
+    assert!(
+        !w.store
+            .dispatch_operator_prompt("session", &hub, &mut None, Some(&catalog))
+            .unwrap()
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn worker_resumes_operator_input_when_startup_catalog_omits_saved_settings() {
+    let w = World::new();
+    w.conn().execute("UPDATE sessions SET model='saved-model',mode='agent-full-access',config_axes='{\"reasoning_effort\":\"medium\",\"fast-mode\":false}' WHERE id='session'", []).unwrap();
+    w.emit(SessionBody::SessionParked {
+        reason: ParkReason::Idle,
+    });
+    w.queue("resume and deliver after read-back");
+    let db = w.dir.path().join("hennery.db");
+    let state = hennery_sessions::AppState::new(
+        Store::open(&db).unwrap(),
+        Hosts::open(&db).unwrap(),
+        hennery_kernel::operator::Operator::open(&db).unwrap(),
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let reg = state
+        .hub
+        .register(
+            "host",
+            tx,
+            Capabilities(vec![
+                Capability::ResolvePath,
+                Capability::CatalogProbe,
+                Capability::DelegationConfig,
+                Capability::OperatorResume,
+            ]),
+            AgentIsolation([("fake".into(), hennery_proto::frames::McpIsolation::None)].into()),
+        )
+        .unwrap();
+    state.hub.mark_ready("host", reg.conn_id);
+    let work = hennery_sessions::delegation_worker::drain(&state);
+    tokio::pin!(work);
+    let mut attached = false;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                result = &mut work => { result.unwrap(); break; }
+                frame = rx.recv() => {
+                    let reply = match frame.unwrap() {
+                        CollectorFrame::ResolvePath { request_id, path } => Some(hennery_proto::frames::HostFrame::ResolvedPath { request_id, canonical: path, exists: true, is_dir: true }),
+                        CollectorFrame::ProbeCatalog { request_id, .. } => Some(hennery_proto::frames::HostFrame::Catalog { request_id, catalog: operator_catalog() }),
+                        CollectorFrame::DelegatedAttach { operator_initiated, config, .. } => {
+                            assert!(operator_initiated);
+                            assert_eq!(config.model.as_deref(), Some("saved-model"));
+                            attached = true;
+                            None
+                        }
+                        other => panic!("unexpected frame: {other:?}"),
+                    };
+                    if let Some(reply) = reply { state.hub.probe_reply("host", reg.conn_id, reply); }
+                }
+            }
+        }
+    }).await.unwrap();
+    if !attached {
+        assert_eq!(
+            w.store.find_session("session").unwrap().unwrap().lifecycle,
+            "starting",
+            "queue: {:?}",
+            w.store.operator_prompt_queue("session").unwrap()
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CollectorFrame::DelegatedAttach {
+                operator_initiated: true,
+                ..
+            }
+        ));
+    }
+    assert_eq!(w.store.find_session("session").unwrap().unwrap().lifecycle, "starting");
+    assert_eq!(w.store.operator_prompt_queue("session").unwrap()[0].state, "queued");
+    state.shutdown.cancel();
+}

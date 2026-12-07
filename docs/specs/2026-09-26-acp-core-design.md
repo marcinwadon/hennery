@@ -926,7 +926,13 @@ leaves the session `failed` like a failed start, and `failed` is resumable.
   generation-bound attach: canonical path and hat checks remain, while path
   authorization matches an ordinary operator resume rather than delegated
   workspace roots. With no requested settings, attachment evidence is enough;
-  explicit requested settings still require confirmation.
+  explicit requested settings still require confirmation. For an existing
+  session resumed by operator input, confirm those settings from complete,
+  generation-bound adapter read-back after loading the session. Do not require
+  them in the startup catalog: model-dependent options may appear only after
+  load or a model switch. Delegated launches retain catalog validation.
+  Failed messages remain available for copying and are labelled as failed;
+  Resume does not silently retry a failed or uncertain delivery.
   Resumed operator delivery requires both host `operator_resume` and
   `delegation_config` capabilities; older hosts leave a readable failure
   asking for hennery 0.3.0. An explicit operator Park holds the whole prompt

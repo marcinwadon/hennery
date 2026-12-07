@@ -466,7 +466,7 @@ impl Store {
         // first queued prompt. Already attached ordinary prompts need no new
         // adapter capability or model catalog probe.
         if queue_state == "waiting_config" {
-            let Some(catalog) = catalog else { return Ok(false) };
+            let Some(_catalog) = catalog else { return Ok(false) };
             let evidence:Option<(i64,String,String)>=tx.query_row(
                 "SELECT e.attach_generation,e.evidence,q.required_config FROM session_attach_evidence e JOIN session_dispatch_queue q
                  ON q.owner_id = ?1 AND q.operation_id=?2 WHERE e.owner_id = ?1 AND e.session_id=?3 AND e.evidence IS NOT NULL",
@@ -482,7 +482,24 @@ impl Store {
                 // as on an ordinary operator resume; delegated checks stay strict.
                 evidence.attach_generation == u64::try_from(generation)? && evidence.config_revision > 0
             } else {
-                crate::delegation_runtime::evidence_satisfies(&evidence, u64::try_from(generation)?, &required, catalog)
+                // Operator resume reapplies the saved settings. Startup
+                // catalogs may omit model-dependent options; the loaded
+                // adapter's complete read-back is the release proof.
+                evidence.attach_generation == u64::try_from(generation)?
+                    && evidence.config_revision > 0
+                    && evidence.completeness == hennery_proto::delegation_host::ConfigCompleteness::Complete
+                    && required
+                        .model
+                        .as_ref()
+                        .is_none_or(|v| evidence.actual.model.as_ref() == Some(v))
+                    && required
+                        .mode
+                        .as_ref()
+                        .is_none_or(|v| evidence.actual.mode.as_ref() == Some(v))
+                    && required
+                        .axes
+                        .iter()
+                        .all(|(key, value)| evidence.actual.axes.get(key) == Some(value))
             };
             if !confirmed {
                 return Ok(false);
