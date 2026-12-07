@@ -1,88 +1,61 @@
 ---
 name: hennery-work
-description: Capture private ideas, screenshots and bugs for the hennery repository, scope them before creating public issues, resume work across sessions and worktrees, and track implementation and release status.
+description: Capture private Hennery project work, resume it across hosts, reserve tasks, and checkpoint decisions and evidence through the shared Work MCP.
 ---
 
-# Private intake and project work
+# Private project work
 
-Use this workflow for the hennery repository's private intake and work queue.
-This is a repository workflow; it does not add a task hub to the Hennery app.
+Use the project's shared Work MCP when it is authoritative. The
+[handoff guide](../../../docs/shared-work.md) covers what another host needs
+to continue.
 
-Resolve the bundled script relative to this SKILL.md and run it with the active
-worktree as cwd, inside that worktree's dev shell. If the skill is in another
-checkout, use the script's absolute path; do not change cwd to the skill's tree.
-When the active checkout contains the skill:
+## Find and claim work
 
-```sh
-nix develop -c node .agents/skills/hennery-work/scripts/intake.mjs --help
-```
+- Discover the advertised Work tools and inspect their schemas. Gateway tool
+  names may be prefixed. Resolve the actual Git remote with
+  `work_project_resolve`, or verify access to a supplied project UUID with
+  `work_project_list`. Repository bindings are explicit. If resolution fails,
+  report the remote and access problem before proceeding on shared state.
+- Resume a named task with `work_resume`. Otherwise, search the project's tasks
+  across pages before creating a new one. Use `work_history` for context missing
+  from the current task. For imported intake records, use the bounded
+  `work_legacy_archive` and `work_legacy_attachment` tools when available.
+- Open your own actor with `work_actor_open` before writing. Keep the actor key
+  private. For capture, save the problem, agreed scope, desired outcome, and
+  acceptance criteria with `work_item_create`. Capture does not authorize
+  implementation or publication.
+- Claim an assigned task at its observed version with `work_claim`. For a
+  request to take the next eligible task, let that tool select it atomically.
+  Read back ownership after a conflict or an uncertain result. On writes use the
+  current version and claim ID/generation when held. Retry an uncertain write
+  with the same request ID and arguments. Read current state before acting on a
+  replayed receipt.
 
-Read [the workflow and command reference](../../../docs/private-intake.md) for
-scope/patch schemas, release tracking, handoffs or publication. Resolve that
-link relative to this skill directory. Do not read existing private items until
-the user's request needs them.
+## Checkpoint and continue
 
-## Capture and scope
+- After meaningful progress and before yielding, use `work_item_update` to
+  checkpoint status, decisions, evidence, blockers and one concrete next step.
+  Preserve still-current decisions and questions when replacing context.
+  Record verified review, merge and release facts in private task history.
+- Record where a new host can retrieve the exact work. Verify the commit through
+  the authorized remote, or identify the approved private artifact and its
+  revision. If required files exist only on this host, record that blocker
+  immediately. Never publish private material to make it portable.
+- Use `work_handoff` to checkpoint and transfer ownership to the recipient's
+  own actor, or `work_release` to return the task for pickup. Claims persist
+  across disconnects. Explicit recovery requires permission and the observed
+  claim/version. Record the reason using `work_recover`. Never transfer actor
+  keys or guess that a stopped session released its claim.
+- If the shared Work MCP is missing, denied, or unavailable, report the access
+  failure and any unsaved state. The [legacy intake
+  CLI](../../../docs/private-intake.md) is available for explicitly requested
+  historical work. Keep new shared work out of local fallback queues.
 
-- A request to capture an idea or bug authorizes **private capture**, not
-  publication. Use `capture`, adding the source session reference when known.
-  Copy accessible original screenshots/files with `attach`; if a screenshot is
-  only available in a Hennery transcript, keep its session reference and say
-  that the original has not been copied. Do not claim to have saved unseen bytes.
-- The CLI derives one private store from Git's common directory, shared by all
-  local worktrees. On first use, run `init`. An explicit `--store` or
-  `HENNERY_WORK_STORE` can choose another location outside Git; initialize only
-  for the current repository. Do not change real Hennery data or global config.
-- Keep raw notes, screenshots and scope/patch files outside Git. CLI output,
-  `list`, `show` and `status` are private too. Do not paste them into public
-  issues, PRs or repository docs. The store is not a cross-hat access boundary.
-- During scoping, establish the problem, desired outcome, included/excluded
-  behavior, acceptance criteria and open questions. Preserve uncertainty; do
-  not silently choose a product direction the user has not settled. Use `scope`
-  to persist the result. `ready` requires no unresolved questions.
-- A scoped item may stay private, be archived for later, or become a public
-  issue. Do not equate `ready` with permission to publish or implement it.
+## Public issues
 
-## Pick up and hand over work
-
-- For "take the next item", distinguish scoping from implementation using the
-  request and context; clarify when genuinely ambiguous. Use `next --lane scope`
-  or `next --lane build`, with a stable worker/session identifier. `next`
-  reserves one item atomically, preferring priority 0 through 3 and older items.
-  It does not start an agent or grant implementation permission by itself.
-- Record the session, branch and worktree when claiming. Respect the repo's
-  applicable repository instructions and any explicit delegated brief. A claim is
-  not permission to edit someone else's tree or spawn additional agents.
-- Read `show` before editing and pass its `--version`. On a conflict, reread and
-  reconcile; do not automatically retry an old patch over newer work.
-- Persist a private `note` with the result, evidence, files/commits and next
-  action at meaningful milestones, on a blocker, and before yielding. Keep work
-  status current when it enters review, merges or ships. `release` gives up a reservation; `handoff` transfers
-  it explicitly. A closed or parked session does not expire a reservation.
-  If recovering abandoned work, inspect it and deliberately name the previous
-  worker in the handoff rather than silently stealing its claim.
-- Record review/merge/release facts only from observed evidence. `target_release`
-  is intent; `merged` needs the verified full merge commit; `released_in` records
-  the actual published version after verifying that release contains the work.
-  The CLI records these facts and does not independently verify GitHub state.
-
-## Prepare a public issue
-
-1. Write a **separate** public title and body using `draft`. Explain the problem
-   and acceptance criteria with synthetic examples. Do not copy the raw record,
-   client identifiers, original screenshots, private URLs, session references or
-   internal discussion. Automated redaction is not a publication guarantee.
-2. Use `preview` and show the user the exact title/body, destination repository
-   and digest. Ask for publication approval for that concrete draft. Approval
-   to implement this workflow or scope an idea is not approval to publish it.
-3. Only after explicit approval, record `approve` for the previewed digest and
-   current version. Changed drafts invalidate approval; scope changes clear the
-   draft entirely. Do not approve on the user's behalf.
-4. `export` returns **only** the approved title/body. It never includes raw
-   context or attachment bytes. It does not contact GitHub.
-5. Follow current GitHub permissions. An independent session may publish the
-   approved projection using a verified authorized account. Only an explicitly
-   delegated child follows its brief's parent handoff restrictions; a worktree
-   or a fleet file does not assign that role. Before retrying an uncertain
-   creation, check for an existing issue. Publish only the approved projection,
-   then record its URL using `published`. Keep the intake-to-issue link private.
+Prepare a separate public title and body with synthetic examples. Leave private
+notes, raw attachments, credentials and internal references in Work. Show the
+exact title, body, destination repository and digest for explicit publication
+approval. Changed content needs renewed approval. Record the confirmed issue
+link privately after publication. Implementation and private capture are
+separate from public issue approval.

@@ -5,9 +5,9 @@ slice); everything else is design. The maintainer's decisions are recorded below
 
 ## Reading order
 
-For private ideas, screenshots, scoping and work pickup, use the
-[private intake workflow](private-intake.md) and its repo-local skill. Its
-state stays outside Git; public issues are separate approved projections.
+For private project work, use the [shared Work handoff guide](shared-work.md)
+and [repo-local skill](../.agents/skills/hennery-work/SKILL.md). The
+[legacy intake reference](private-intake.md) covers historical local records.
 
 1. [Architecture (umbrella spec)](specs/2026-09-25-hennery-architecture-design.md)
    — product, topology, protocol principles, sessions, auth, hats, module

@@ -1,16 +1,19 @@
-# Private intake and work queue
+# Legacy local intake reference
 
-This repository workflow captures raw ideas, screenshots and bugs privately,
-scopes them, and prepares separately reviewed public issues. It uses a local
-SQLite store and the [hennery-work skill](../.agents/skills/hennery-work/SKILL.md).
-It does not add a task hub, web screen or service to the Hennery application.
+For current shared project work, follow the [hennery-work
+skill](../.agents/skills/hennery-work/SKILL.md) and the [shared Work handoff
+guide](shared-work.md). This page documents the historical local SQLite CLI
+for deliberate inspection, extraction, or maintenance of an existing legacy
+store. Use the shared history and archive tools first when records have been
+imported. During an outage, report unsaved shared work without starting a
+local queue.
 
 ## Storage and discovery
 
-Run from any worktree using the existing flake's Node (24.14 or newer):
+For an existing legacy store, inspect its status from a worktree using the
+flake's Node (24.14 or newer).
 
 ```sh
-nix develop -c node .agents/skills/hennery-work/scripts/intake.mjs init
 nix develop -c node .agents/skills/hennery-work/scripts/intake.mjs status
 ```
 
@@ -36,18 +39,13 @@ changes its default key and recorded identity; keep the old store and arrange
 a deliberate migration rather than initializing over it. Back up a **closed**
 store using existing private backup tooling. No new external service is needed.
 
-Codex supports repo-local skills in `.agents/skills`; see the
-[official skills guidance](https://learn.chatgpt.com/docs/build-skills).
-New sessions in a checkout containing this change can discover the skill.
-For a runtime which does not discover that directory, put this instruction in
-its session brief: "Use `.agents/skills/hennery-work/SKILL.md` for private intake,
-scoping, task pickup and release tracking." This change does not install global
-skills or alter agent configuration. Older worktrees can invoke the script by
-its absolute path in a checkout containing it, while keeping their own worktree
-as cwd. For example, use `nix develop -c node /absolute/checkout/.agents/skills/hennery-work/scripts/intake.mjs status`.
-The repository context comes from cwd, not the script location; the integration
-tests exercise exactly this case. After merging/updating a worktree, the relative
-command above is available there too.
+To read legacy records from an older checkout, invoke the script by absolute
+path from the worktree that owns the store. The repository context comes from
+the working directory, independently of the script location.
+
+```sh
+nix develop -c node /absolute/checkout/.agents/skills/hennery-work/scripts/intake.mjs status
+```
 
 ## Lifecycle
 
