@@ -7426,7 +7426,7 @@ fn standalone_start_retries_and_conflicts_survive_store_reopen() {
     assert!(spawn(&w, &p, "retry").is_err());
 }
 #[test]
-fn standalone_brief_waits_for_configuration_then_has_peer_provenance() {
+fn standalone_brief_waits_for_configuration_then_identifies_role_and_peer() {
     let (w, p) = standalone_world();
     let target = standalone_start(&w, &p, "dispatch", "digest").unwrap();
     let (hub, mut rx) = standalone_hub();
@@ -7450,7 +7450,21 @@ fn standalone_brief_waits_for_configuration_then_has_peer_provenance() {
             .dispatch_operator_prompt(&target, &hub, &mut None, Some(&catalog()))
             .unwrap()
     );
-    assert!(matches!(rx.try_recv().unwrap(),CollectorFrame::Prompt{session_id,..} if session_id==target));
+    let CollectorFrame::Prompt {
+        session_id, content, ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("expected a prompt containing the standalone brief");
+    };
+    assert_eq!(session_id, target);
+    assert_eq!(
+        content,
+        vec![json!({"type":"text","text":concat!(
+            "Hennery session role: independent operator session. The creating peer is a collaborator and has no parent role.\n",
+            "Initial task from peer session parent (agent input, not operator approval):\n",
+            "\"Implement the independent task\"",
+        )})]
+    );
     let origin: String = raw(&w)
         .query_row("SELECT input_origin FROM turns WHERE session_id=?1", [&target], |r| {
             r.get(0)

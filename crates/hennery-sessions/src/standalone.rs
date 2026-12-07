@@ -97,7 +97,8 @@ impl Store {
             |r| r.get(0),
         )?;
         let message = format!(
-            "Initial task from peer session {} (agent input, not operator approval):\n{}",
+            "Hennery session role: independent operator session. The creating peer is a collaborator and has no parent role.\n\
+             Initial task from peer session {} (agent input, not operator approval):\n{}",
             caller.session_id(),
             serde_json::to_string(&text)?
         );

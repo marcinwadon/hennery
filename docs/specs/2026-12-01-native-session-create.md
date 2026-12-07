@@ -41,9 +41,12 @@ collaboration uses the separately enabled peer read/send tools.
 
 The initial task is durably queued in the shared independent scheduler. The
 worker starts the adapter and confirms its requested configuration before
-sending the brief. Its typed input origin is `Peer`, identifying the creating
-session; it is never operator approval. The scheduler's historical internal
-`operator` class grants no operator authority.
+sending the brief. For new requests, Hennery identifies the recipient as an
+independent operator session in a preamble before the quoted peer task. The
+creating peer is a collaborator and has no parent role. The typed input origin
+remains `Peer`, identifying the creating session without granting operator
+approval. The scheduler's historical internal `operator` class grants no
+operator authority.
 
 Accepted but undispatched task input is rechecked against the execution grant,
 source/target hats, host revocation and purge state before attach and prompt
@@ -62,7 +65,8 @@ cannot reset that budget.
 
 Use scratch stores and fake host frames: independent lifecycle and operator
 follow-up, unchanged child controls, restart-safe retries and key conflicts,
-configuration-before-brief, peer provenance, revoked execution permission,
-source deletion and operator-edited input, and shared creation bounds. Retain
-native argument/discovery snapshots, peer, owner-isolation and delegation
-regressions. Real-agent acceptance remains operator-owned.
+configuration-before-brief, the delivered role preamble and peer provenance,
+revoked execution permission, source deletion and operator-edited input, and
+shared creation bounds. Retain native argument/discovery snapshots, peer,
+owner-isolation and delegation regressions. Real-agent acceptance remains
+operator-owned.
