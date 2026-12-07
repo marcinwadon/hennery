@@ -52,7 +52,7 @@ Workflow success remains authoritative for deliberately skipped optional jobs.
 | --- | --- |
 | 0 | All requested runs succeeded |
 | 1 | A job or run failed |
-| 2 | Three consecutive API or response validation errors |
+| 2 | GitHub denied or rate limited a request, or three consecutive API or response validation errors occurred |
 | 3 | Overall timeout or no transition within the stall interval |
 | 4 | Notification acceptance is pending |
 | 5 | The supervised checkpoint is invalid, belongs to another watch or is locked |
@@ -62,6 +62,12 @@ and reports a stall after 30 minutes without a transition. A stall asks the
 owning session to check GitHub. For a run that waits on an environment reviewer,
 set `--stall-after` and `--timeout` for the expected approval window. The
 reviewer still approves or rejects the job in GitHub.
+
+GitHub reads that return HTTP 502, 503 or 504 get up to three attempts within
+the existing 30-second budget per read. An HTTP 401, 403 or 429 ends the watch
+with the status recorded. When a refresh fails after a valid snapshot, the
+error includes `last_success_at` and `last_success_age_seconds`. Those fields
+report how old the evidence was at the time of the failure.
 
 ## Run independently of the session
 

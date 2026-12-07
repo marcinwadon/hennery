@@ -100,6 +100,30 @@ class PullRequestCheck(unittest.TestCase):
 
 
 class Watch(unittest.TestCase):
+    def test_gateway_error_retries_a_fresh_read(self):
+        failures = [subprocess.CompletedProcess([], 1, '', f'gh: diagnostic (HTTP {status})\n')
+                    for status in (502, 504)]
+        success = subprocess.CompletedProcess([], 0, '[{"ok": true}]', '')
+        with patch.object(watcher.subprocess, 'run', side_effect=[*failures, success]) as run, \
+                patch.object(watcher.time, 'sleep') as sleep:
+            self.assertEqual(watcher.api('owner/repo', 'actions/runs/12'), [{'ok': True}])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertEqual(len({call.args[0][-1] for call in run.call_args_list}), 3)
+        self.assertTrue(all(call.args[0][2:4] == ['--method', 'GET'] for call in run.call_args_list))
+
+    def test_read_retry_cap_and_safe_diagnostics(self):
+        for status, expected, kind in ((401, 1, 'authentication_required'), (403, 1, 'access_denied'),
+                                       (429, 1, 'rate_limited'), (502, 3, 'service_unavailable')):
+            with self.subTest(status=status):
+                failure = subprocess.CompletedProcess([], 1, '', f'gh: private body (HTTP {status})\n')
+                with patch.object(watcher.subprocess, 'run', return_value=failure) as run, \
+                        patch.object(watcher.time, 'sleep'):
+                    with self.assertRaises(watcher.GitHubReadError) as caught:
+                        watcher.api('owner/repo', 'actions/runs/12')
+                self.assertEqual(run.call_count, expected)
+                self.assertEqual(caught.exception.kind, kind)
+                self.assertNotIn('private body', str(caught.exception))
+
     def test_api_observes_new_status_despite_a_response_cache(self):
         for route in ('actions/runs/12', 'actions/runs/12/attempts/2/jobs?per_page=100'):
             with self.subTest(route=route):
@@ -188,6 +212,35 @@ class Watch(unittest.TestCase):
             return self.request(repo, route)
         self.assertEqual(self.run_watch(request), 0)
         self.assertEqual(json.loads(self.events[0])['outcome'], 'api_error')
+
+    def test_stale_age_uses_the_most_recent_success_even_if_the_snapshot_was_unchanged(self):
+        checkpoint = {'started': 0, 'changed': 0, 'snapshot': None}
+        def interrupt_after_two_polls(repo, route):
+            if self.clock == 20:
+                raise InterruptedErrorByTest()
+            return self.request(repo, route)
+
+        class InterruptedErrorByTest(Exception):
+            pass
+
+        with self.assertRaises(InterruptedErrorByTest):
+            self.run_watch(interrupt_after_two_polls, checkpoint=checkpoint,
+                           wall_now=lambda: 100 + self.clock)
+        self.assertEqual(len(self.events), 1)
+        saved = json.loads(self.state.read_text())['_watch']
+        self.clock = 30
+
+        def unauthenticated(*_):
+            raise watcher.GitHubReadError(401)
+
+        self.assertEqual(self.run_watch(unauthenticated, checkpoint=saved,
+                                        wall_now=lambda: 100 + self.clock), 2)
+        event = json.loads(self.state.read_text())
+        self.assertEqual(event['last_success_at'], '1970-01-01T00:01:50+00:00')
+        self.assertEqual(event['last_success_age_seconds'], 20)
+        self.assertEqual(event['consecutive_errors'], 1)
+        self.assertEqual(event['http_status'], 401)
+        self.assertEqual(event['error_kind'], 'authentication_required')
 
     def test_stalled_job_wakes_the_caller_with_its_actual_state(self):
         self.assertEqual(self.run_watch(stall_after=15), 3)

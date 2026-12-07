@@ -22,20 +22,43 @@ class WatchError(Exception):
     pass
 
 
+GITHUB_RETRYABLE = {502, 503, 504}
+
+
+class GitHubReadError(WatchError):
+    def __init__(self, status):
+        self.status = status
+        self.kind, message = {
+            401: ('authentication_required', 'GitHub authentication is required'),
+            403: ('access_denied', 'GitHub denied the request; check permissions or rate limits'),
+            429: ('rate_limited', 'GitHub rate limited the request; wait before resuming'),
+        }.get(status, ('service_unavailable', 'GitHub is temporarily unavailable')
+              if status in GITHUB_RETRYABLE else ('github_request_failed', 'GitHub API request failed'))
+        super().__init__(f'{message} (HTTP {status})' if status else message)
+
+
 def api(repo, route):
-    # Intermediary caches can retain a queued response after the run completes.
-    route += ('&' if '?' in route else '?') + '_=' + uuid.uuid4().hex
-    result = subprocess.run(
-        ['gh', 'api', '--paginate', '--slurp', f'repos/{repo}/{route}'],
-        capture_output=True, text=True, timeout=30,
-    )
-    if result.returncode:
-        # CLI stderr may contain credentials or untrusted remote content.
-        raise WatchError('GitHub API request failed; check authentication and connectivity')
-    try:
-        return json.loads(result.stdout)
-    except ValueError as error:
-        raise WatchError('GitHub returned invalid JSON') from error
+    # Retry only read requests with a gateway/service failure. Each attempt
+    # gets a fresh nonce in case an intermediary cached the previous response.
+    deadline = time.monotonic() + 30
+    for delay in (1, 2, None):
+        nonce = ('&' if '?' in route else '?') + '_=' + uuid.uuid4().hex
+        result = subprocess.run(
+            ['gh', 'api', '--method', 'GET', '--paginate', '--slurp', f'repos/{repo}/{route}{nonce}'],
+            capture_output=True, text=True, timeout=max(0.001, deadline - time.monotonic()),
+        )
+        if not result.returncode:
+            try:
+                return json.loads(result.stdout)
+            except ValueError as error:
+                raise WatchError('GitHub returned invalid JSON') from error
+        # Retain only the numeric status from gh's diagnostic. Remote text may
+        # contain secrets or data that should never be published in a report.
+        match = re.search(r'^gh: [^\n]*\(HTTP ([1-5][0-9]{2})\)\s*\Z', result.stderr, re.MULTILINE)
+        status = int(match[1]) if match else None
+        if status not in GITHUB_RETRYABLE or delay is None or time.monotonic() + delay >= deadline:
+            raise GitHubReadError(status)
+        time.sleep(delay)
 
 
 def snapshot(repo, sha, run_ids, request=api):
@@ -119,39 +142,52 @@ def write_state(path, value):
 
 
 def watch(repo, sha, run_ids, state, interval=30, timeout=7200, stall_after=1800,
-          request=api, now=time.monotonic, sleep=time.sleep, emit=print, checkpoint=None):
+          request=api, now=time.monotonic, sleep=time.sleep, emit=print, checkpoint=None,
+          wall_now=time.time):
     started = checkpoint['started'] if checkpoint else now()
     changed = checkpoint['changed'] if checkpoint else started
     previous = checkpoint['snapshot'] if checkpoint else None
+    last_success = checkpoint.get('last_success') if checkpoint else None
     failures = (previous or {}).get('consecutive_errors', 0)
     while True:
+        read_error = None
         if now() - started >= timeout:
             current = {'repo': repo, 'sha': sha, 'outcome': 'timeout', 'runs': list(run_ids)}
         else:
             try:
                 current = snapshot(repo, sha, run_ids, request)
+                last_success = wall_now()
                 failures = 0
-            except (WatchError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+            except (WatchError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
+                read_error = error
                 failures += 1
                 current = {'repo': repo, 'sha': sha, 'outcome': 'api_error',
                            'runs': list(run_ids), 'consecutive_errors': failures}
+                if isinstance(error, GitHubReadError):
+                    current |= {'error_kind': error.kind, 'http_status': error.status}
+                if last_success is not None:
+                    current |= {'last_success_at': timestamp(last_success),
+                                'last_success_age_seconds': max(0, int(wall_now() - last_success))}
         updated = current != previous
         if updated:
             changed = now()
             previous = current
         outcome = current['outcome']
         code = {'success': 0, 'failed': 1, 'timeout': 3}.get(outcome)
-        if outcome == 'api_error' and failures >= 3:
+        if outcome == 'api_error' and (failures >= 3 or isinstance(read_error, GitHubReadError)
+                                       and read_error.status in (401, 403, 429)):
             code = 2
         if outcome == 'pending' and now() - changed >= stall_after:
             current = current | {'outcome': 'stalled'}
             code = 3
-        if updated or code is not None:
-            event = current | {'observed_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        report = updated or code is not None
+        if report or checkpoint is not None and outcome == 'pending':
+            event = current | {'observed_at': timestamp(wall_now())}
             if checkpoint is not None:
-                checkpoint.update(changed=changed, snapshot=current, exit_code=code)
+                checkpoint.update(changed=changed, snapshot=current, exit_code=code, last_success=last_success)
                 event['_watch'] = checkpoint
             write_state(state, event)
+        if report:
             emit(json.dumps(current | {'observed_at': event['observed_at']}, sort_keys=True))
         if code is not None:
             return code
@@ -159,6 +195,10 @@ def watch(repo, sha, run_ids, state, interval=30, timeout=7200, stall_after=1800
         if outcome == 'pending':
             remaining = min(remaining, stall_after - (now() - changed))
         sleep(min(interval, max(0, remaining)))
+
+
+def timestamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).isoformat()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
