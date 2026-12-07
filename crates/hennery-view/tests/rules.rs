@@ -545,6 +545,21 @@ fn every_collector_and_host_divider_is_a_marker() {
             marker(MarkerKind::TurnFailed, None, Some("boom")),
         ),
         (
+            "turn_ended",
+            json!({"kind": "turn_ended", "turn_id": "t", "outcome": "completed", "stop_reason": "refusal"}),
+            marker(MarkerKind::TurnFailed, Some("refusal"), None),
+        ),
+        (
+            "turn_ended",
+            json!({"kind": "turn_ended", "turn_id": "t", "outcome": "failed", "stop_reason": "refusal"}),
+            marker(MarkerKind::TurnFailed, Some("refusal"), None),
+        ),
+        (
+            "turn_ended",
+            json!({"kind": "turn_ended", "turn_id": "t", "outcome": "failed", "stop_reason": "auth_required"}),
+            marker(MarkerKind::TurnFailed, Some("auth_required"), None),
+        ),
+        (
             "turn_not_delivered",
             json!({"turn_id": "t"}),
             Marker {

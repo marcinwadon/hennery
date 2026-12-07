@@ -255,7 +255,8 @@ impl Driver {
         if let Some(completion) = completion {
             let reason = reason.unwrap_or("end_turn");
             let result = if reason == "error" {
-                Err(Error::internal_error().data(update.get("error").cloned().unwrap_or(Value::Null)))
+                let error = update["error"].clone();
+                Err(serde_json::from_value(error.clone()).unwrap_or_else(|_| Error::internal_error().data(error)))
             } else {
                 Ok(completion.carried.finish(update))
             };
@@ -654,6 +655,43 @@ mod tests {
         };
         write(writer, json!({"jsonrpc":"2.0","id":request["id"],"result":result})).await;
         initialized.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn v2_idle_error_preserves_the_adapter_authentication_code() {
+        let (driver, mut writer, mut reader, task) = fixture(true, false).await;
+        initialize(&driver, &mut writer, &mut reader, 2).await.unwrap();
+        let mut prompt = tokio::spawn(async move {
+            driver
+                .send_request(agent_client_protocol::v1::schema::PromptRequest::new("s", vec![]))
+                .block_task()
+                .await
+        });
+        let request = read(&mut reader).await;
+        write(
+            &mut writer,
+            json!({"jsonrpc":"2.0","id":request["id"],"result":{"messageId":"m"}}),
+        )
+        .await;
+        for update in [
+            json!({"sessionUpdate":"state_update","state":"running","background":[]}),
+            json!({"sessionUpdate":"state_update","state":"idle","stopReason":"error","background":[],
+                "error":{"code":-32000,"message":"Authentication required"}}),
+        ] {
+            write(
+                &mut writer,
+                json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":update}}),
+            )
+            .await;
+        }
+        let error = tokio::time::timeout(std::time::Duration::from_secs(2), &mut prompt)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.code, agent_client_protocol::ErrorCode::AUTH_REQUIRED);
+        assert_eq!(error.message, "Authentication required");
+        task.abort();
     }
 
     #[tokio::test]

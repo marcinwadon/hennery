@@ -1024,13 +1024,15 @@ leaves the session `failed` like a failed start, and `failed` is resumable.
   *(P-16: an empty prompt reached the adapter and produced a `-32602 Invalid
   params` error on the session.)*
 - **Every started turn ends with exactly one `turn_ended`**, outcome one of:
-  - `completed` — the adapter returned a stop reason other than `cancelled`
-    (stored as `stop_reason`), even after a cancel: the agent finished first;
+  - `completed` — the adapter returned a completion stop reason (stored as
+    `stop_reason`), even after a cancel: the agent finished first;
   - `cancelled` — the stop reason is `cancelled` (with or without a hennery
     cancel), or `session/prompt` returned an error after a cancel was sent
     (the error is kept: an agent's aborted work may throw), or the adapter
     ignored the cancel (below);
-  - `failed` — `session/prompt` returned an error with no cancel sent (stored);
+  - `failed` — the adapter explicitly returned `refusal`, or `session/prompt`
+    returned an error with no cancel sent. `stop_reason` carries `refusal` or
+    `auth_required` when the runtime explicitly reports either condition;
   - `interrupted` — adapter exit, session close or park mid-turn, or a host
     restart.
 

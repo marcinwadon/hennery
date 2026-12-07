@@ -41,6 +41,10 @@ const REASON: Partial<Record<MarkerKind, Record<string, string>>> = {
     host_offline: 'the host went offline',
     host_revoked: 'the host was revoked',
   },
+  turn_failed: {
+    auth_required: 'sign in to the runtime on the host',
+    refusal: 'the runtime declined the request. You can continue with the parts it allows.',
+  },
   start_failed: {
     agent_has_no_record: 'the agent has no record of this session',
     agent_not_logged_in: 'the agent is not logged in on the host',

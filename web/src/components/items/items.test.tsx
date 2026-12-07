@@ -412,6 +412,8 @@ describe('marker', () => {
     ['parked', 'idle', 'it was idle'],
     ['parked', 'operator', 'on request'],
     ['host_offline', 'host_revoked', 'the host was revoked'],
+    ['turn_failed', 'auth_required', 'sign in to the runtime on the host'],
+    ['turn_failed', 'refusal', 'the runtime declined the request. You can continue with the parts it allows.'],
     ['start_failed', 'agent_has_no_record', 'the agent has no record of this session'],
     ['parked', 'adapter_exited', 'the agent’s process exited'],
     ['host_offline', 'host_offline', 'the host went offline'],

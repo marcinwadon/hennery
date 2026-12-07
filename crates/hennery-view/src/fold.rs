@@ -340,13 +340,18 @@ impl Fold {
             }
             "acp_update" => self.acp_update(event),
             kind if SILENT_EVENTS.contains(&kind) => {}
-            "turn_ended" => match str_at(body, "outcome") {
-                Some("completed") => {}
-                Some("interrupted") => self.marker(event, MarkerKind::TurnInterrupted, None, None),
-                Some("cancelled") => self.marker(event, MarkerKind::TurnCancelled, None, None),
-                Some("failed") => {
+            "turn_ended" => match (str_at(body, "outcome"), str_at(body, "stop_reason")) {
+                (Some("completed"), Some("refusal")) => {
+                    // Older hosts recorded an explicit refusal as completed.
+                    self.marker(event, MarkerKind::TurnFailed, Some("refusal".into()), None);
+                }
+                (Some("completed"), _) => {}
+                (Some("interrupted"), _) => self.marker(event, MarkerKind::TurnInterrupted, None, None),
+                (Some("cancelled"), _) => self.marker(event, MarkerKind::TurnCancelled, None, None),
+                (Some("failed"), reason) => {
                     let text = str_at(body, "error").map(str::to_string);
-                    self.marker(event, MarkerKind::TurnFailed, None, text);
+                    let reason = reason.filter(|r| matches!(*r, "refusal" | "auth_required"));
+                    self.marker(event, MarkerKind::TurnFailed, reason.map(str::to_owned), text);
                 }
                 _ => self.unrecognised(event, kind),
             },

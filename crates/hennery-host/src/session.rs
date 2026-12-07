@@ -1954,14 +1954,9 @@ impl Actor {
                     self.drain_updates(&mut updates, Some(&ended.id), &mut configs);
                     self.send_next_switch(&conn, &agent_session, &switch_tx, &mut configs);
                     match result {
-                        // The agent reports a cancelled turn by its stop
-                        // reason (ACP): anything else finished first.
+                        // The adapter explicitly reports cancellation and refusal.
                         Ok(response) => {
-                            let outcome = if response.stop_reason == StopReason::Cancelled {
-                                TurnOutcome::Cancelled
-                            } else {
-                                TurnOutcome::Completed
-                            };
+                            let outcome = prompt_outcome(&response);
                             self.end_turn_with_usage(ended.id, outcome, stop_reason(&response), None, crate::usage::from_response(&response, profile));
                             self.probe_git(&probe_cwd, false);
                         }
@@ -1981,7 +1976,9 @@ impl Actor {
                             // An agent may answer an aborted prompt with an
                             // error instead of `cancelled`.
                             let outcome = if cancelling { TurnOutcome::Cancelled } else { TurnOutcome::Failed };
-                            self.end_turn(ended.id, outcome, None, Some(err.to_string()));
+                            let reason = (!cancelling && err.code == ErrorCode::AUTH_REQUIRED)
+                                .then(|| "auth_required".into());
+                            self.end_turn(ended.id, outcome, reason, Some(err.to_string()));
                             self.probe_git(&probe_cwd, false);
                         }
                     }
@@ -3418,6 +3415,14 @@ fn state_extracts(payload: &Value) -> (Option<String>, Option<Vec<Value>>) {
     }
 }
 
+fn prompt_outcome(response: &PromptResponse) -> TurnOutcome {
+    match response.stop_reason {
+        StopReason::Cancelled => TurnOutcome::Cancelled,
+        StopReason::Refusal => TurnOutcome::Failed,
+        _ => TurnOutcome::Completed,
+    }
+}
+
 fn stop_reason(response: &PromptResponse) -> Option<String> {
     serde_json::to_value(response.stop_reason)
         .ok()
@@ -3450,6 +3455,24 @@ fn parse_prompt(content: Vec<Value>) -> Result<Vec<ContentBlock>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompt_refusal_is_a_failed_turn() {
+        use super::{PromptResponse, StopReason, TurnOutcome, prompt_outcome};
+
+        assert_eq!(
+            prompt_outcome(&PromptResponse::new(StopReason::Refusal)),
+            TurnOutcome::Failed
+        );
+        assert_eq!(
+            prompt_outcome(&PromptResponse::new(StopReason::Cancelled)),
+            TurnOutcome::Cancelled
+        );
+        assert_eq!(
+            prompt_outcome(&PromptResponse::new(StopReason::EndTurn)),
+            TurnOutcome::Completed
+        );
+    }
+
     #[test]
     fn v2_resume_preserves_current_state_and_live_updates_after_replay_boundary() {
         let mut replay = super::Replay::default();
