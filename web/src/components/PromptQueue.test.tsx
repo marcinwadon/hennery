@@ -22,6 +22,17 @@ describe('durable prompt queue', () => {
     expect(screen.getByText('Resume will not retry this message. Review the reason below.')).toBeVisible()
     expect(screen.getByText('Settings unavailable')).toBeVisible()
   })
+  it('retries the original queue item only when the collector confirms it is retryable', async () => {
+    const m = mount([
+      { ...item, state: 'failed', retryable: true },
+      { ...item, id: 'failed', state: 'failed' },
+      { ...item, id: 'uncertain', state: 'uncertain' },
+    ])
+    expect(screen.getAllByRole('button', { name: /Retry queued message/ })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry queued message 1' }))
+    await waitFor(() => expect(m.changed).toHaveBeenCalledOnce())
+    expect(m.fetch).toHaveBeenCalledExactlyOnceWith('/api/sessions/s%2F1/queue/q%2F1/retry', expect.objectContaining({ method: 'POST' }))
+  })
   it.each(['metaKey', 'ctrlKey'])('saves the edited queue item once with %s+Enter', async modifier => {
     const m = mount([item])
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued message 1' }))

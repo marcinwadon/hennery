@@ -68,6 +68,10 @@ export function removeQueuedPrompt(client: Client, id: string, queueId: string):
   return client.request('DELETE', `/api/sessions/${enc(id)}/queue/${enc(queueId)}`)
 }
 
+export function retryQueuedPrompt(client: Client, id: string, queueId: string): Promise<QueuedPrompt[]> {
+  return client.request('POST', `/api/sessions/${enc(id)}/queue/${enc(queueId)}/retry`)
+}
+
 /** Inject a stored queued message into the active turn; the server owns fallback. */
 export function steerQueuedPrompt(client: Client, id: string, queueId: string): Promise<QueuedPrompt[]> {
   return client.request('POST', `/api/sessions/${enc(id)}/queue/${enc(queueId)}/steer`)

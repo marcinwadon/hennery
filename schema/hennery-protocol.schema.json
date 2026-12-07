@@ -6324,6 +6324,13 @@
             "null"
           ]
         },
+        "retryable": {
+          "description": "The collector can safely requeue this failed item after the session is ready.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "state": {
           "description": "queued, delivering, uncertain, or failed. Only queued items can be edited.",
           "type": "string"

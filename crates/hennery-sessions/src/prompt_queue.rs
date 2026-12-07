@@ -14,6 +14,22 @@ use hennery_proto::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::BTreeSet;
 
+fn retryable_failure(code: Option<&str>) -> bool {
+    matches!(
+        code,
+        Some(
+            "configuration_unavailable"
+                | "configuration_mismatch"
+                | "previous_turn_failed"
+                | "runtime_unavailable"
+                | "auth_required"
+                | "agent_not_logged_in"
+                | "host_offline"
+                | "operator_resume_unsupported"
+        )
+    )
+}
+
 fn bounds(tx: &Transaction<'_>, owner: &str, target: &str, exclude: &str, bytes: i64) -> Result<()> {
     let (count, used): (i64, i64) = tx.query_row(
         "SELECT COUNT(*),COALESCE(SUM(length(CAST(payload AS BLOB))+image_bytes),0)
@@ -252,7 +268,10 @@ impl Store {
     pub fn operator_prompt_queue(&self, session: &str) -> Result<Vec<QueuedPrompt>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT q.operation_id,q.payload,q.state,o.code FROM session_dispatch_queue q
+            "SELECT q.operation_id,q.payload,q.state,o.code,
+             q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind')='operator'
+             AND o.tool='operator_prompt' AND o.state='failed' AND o.turn_id IS NULL AND o.request_id IS NULL
+             FROM session_dispatch_queue q
              JOIN session_operations o ON o.owner_id = ?1 AND o.operation_id=q.operation_id
              WHERE q.owner_id = ?1 AND q.target_id=?2 AND q.origin='operator'
              AND q.state IN ('queued','waiting_config','awaiting_reconciliation','steering','uncertain','failed') ORDER BY q.position",
@@ -264,11 +283,12 @@ impl Store {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
+                    r.get::<_, bool>(4)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         raw.into_iter()
-            .map(|(id, payload, state, code)| {
+            .map(|(id, payload, state, code, unsent_operator)| {
                 Ok(QueuedPrompt {
                     id,
                     content: serde_json::from_str(&payload)?,
@@ -287,9 +307,51 @@ impl Store {
                         _ => "queued",
                     }
                     .into(),
+                    retryable: (state == "failed" && unsent_operator && retryable_failure(code.as_deref()))
+                        .then_some(true),
                 })
             })
             .collect()
+    }
+
+    /// Requeue the original payload and its attachments, only if no delivery
+    /// attempt was assigned. Concurrent requests compete for one failed row.
+    pub(crate) fn retry_operator_prompt(&self, session: &str, id: &str, hub: &Hub) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let item: Option<(i64, Option<String>)> = tx.query_row(
+            "SELECT length(CAST(q.payload AS BLOB))+q.image_bytes,o.code
+             FROM session_dispatch_queue q JOIN session_operations o ON o.owner_id = q.owner_id AND o.operation_id=q.operation_id
+             WHERE q.owner_id = ?1 AND q.target_id=?2 AND q.operation_id=?3 AND q.origin='operator'
+             AND q.state='failed' AND q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind')='operator'
+             AND o.tool='operator_prompt' AND o.state='failed' AND o.turn_id IS NULL AND o.request_id IS NULL",
+            params![self.owner_id(), session, id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let (bytes, code) = item.context("queue_retry_unavailable")?;
+        ensure!(retryable_failure(code.as_deref()), "queue_retry_unavailable");
+        let host: Option<String> = tx.query_row(
+             "SELECT s.host_id FROM sessions s JOIN hosts h ON h.owner_id = s.owner_id AND h.id=s.host_id
+             WHERE s.owner_id = ?1 AND s.id=?2 AND s.lifecycle='active' AND s.close_requested=0
+             AND s.presumed_parked=0 AND s.configuration_error IS NULL AND s.prompt_queue_held=0 AND h.revoked_at IS NULL
+             AND NOT EXISTS(SELECT 1 FROM purged_hats p WHERE p.owner_id = s.owner_id AND p.hat_id=s.hat_id)",
+            params![self.owner_id(), session],
+            |r| r.get(0),
+        ).optional()?;
+        let host = host.context("queue_retry_session_unavailable")?;
+        ensure!(hub.is_ready(&host), "host_offline");
+        bounds(&tx, self.owner_id(), session, id, bytes)?;
+        tx.execute(
+            "UPDATE session_operations SET state='queued',code=NULL WHERE owner_id = ?1 AND operation_id=?2",
+            params![self.owner_id(), id],
+        )?;
+        tx.execute(
+            "UPDATE session_dispatch_queue SET state='queued',failed_at=NULL,busy_refusals=0,retry_after=0
+             WHERE owner_id = ?1 AND operation_id=?2",
+            params![self.owner_id(), id],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn edit_operator_prompt(&self, session: &str, id: &str, text: &str) -> Result<()> {

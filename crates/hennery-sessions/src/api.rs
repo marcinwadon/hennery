@@ -107,6 +107,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/sessions/{id}/queue", get(prompt_queue))
         .route("/api/sessions/{id}/queue/{queue_id}/steer", post(steer_queued_prompt))
+        .route("/api/sessions/{id}/queue/{queue_id}/retry", post(retry_queued_prompt))
         .route(
             "/api/sessions/{id}/queue/{queue_id}",
             axum::routing::patch(edit_queued_prompt).delete(remove_queued_prompt),
@@ -1435,6 +1436,16 @@ fn queue_error(err: anyhow::Error) -> Response {
             "queue_item_unavailable",
             "This message is already being delivered or was removed. Refresh the queue.",
         ),
+        "queue_retry_unavailable" => error(
+            StatusCode::CONFLICT,
+            "queue_retry_unavailable",
+            "This message cannot be retried from the queue. Refresh the queue before taking further action.",
+        ),
+        "queue_retry_session_unavailable" => error(
+            StatusCode::CONFLICT,
+            "queue_retry_session_unavailable",
+            "Resume the session and resolve any settings error before retrying this message.",
+        ),
         "empty_prompt" => error(
             StatusCode::BAD_REQUEST,
             "empty_prompt",
@@ -1492,6 +1503,21 @@ async fn steer_queued_prompt(State(state): State<AppState>, Path((id, queue_id))
     }
     if let Err(err) = state.store.flush_prompt_queue_changes(&state.hub) {
         tracing::warn!(session_id=id, error=%err, "steering notification deferred");
+    }
+    prompt_queue(State(state), Path(id)).await
+}
+
+async fn retry_queued_prompt(State(state): State<AppState>, Path((id, queue_id)): Path<(String, String)>) -> Response {
+    match state.store.find_session(&id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "no such session"),
+        Err(err) => return internal(err),
+    }
+    if let Err(err) = state.store.retry_operator_prompt(&id, &queue_id, &state.hub) {
+        return queue_error(err);
+    }
+    if let Err(err) = state.store.flush_prompt_queue_changes(&state.hub) {
+        tracing::warn!(session_id=id, error=%err, "queue retry notification deferred");
     }
     prompt_queue(State(state), Path(id)).await
 }
@@ -2787,7 +2813,7 @@ mod delete_race_tests {
 #[cfg(test)]
 mod not_sent_tests {
     use super::*;
-    use hennery_kernel::hosts::Hosts;
+    use hennery_kernel::hosts::{Enrollment, Hosts};
     use hennery_kernel::operator::Operator;
 
     fn state() -> (tempfile::TempDir, AppState) {
@@ -2835,6 +2861,79 @@ mod not_sent_tests {
             "durable dirty state repairs publication"
         );
         assert_eq!(state.store.operator_prompt_queue("s1").unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn operator_can_retry_a_pre_dispatch_failure_only_once() {
+        let (_dir, state) = state();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let registration = state
+            .hub
+            .register("h", tx, Default::default(), Default::default())
+            .unwrap();
+        state
+            .hosts
+            .register(
+                "h",
+                &Enrollment {
+                    public_key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".into(),
+                    name: "test".into(),
+                    platform: "test".into(),
+                    host_version: "test".into(),
+                },
+                0,
+            )
+            .unwrap();
+        let hat = state.hosts.host("h").unwrap().unwrap().default_hat_id;
+        state.store.create_session("s1", "h", "a", "/p", &hat, None).unwrap();
+        let checked = content::check(vec![serde_json::json!({"type":"text","text":"deliver this once"})]).unwrap();
+        state
+            .store
+            .ingest("s1", 1, &SessionBody::session_started("start", "agent"))
+            .unwrap();
+        let first = state.store.enqueue_operator_prompt("s1", &checked).unwrap();
+        let attempted = state.store.enqueue_operator_prompt("s1", &checked).unwrap();
+        state
+            .store
+            .fail_unavailable_operator_queue("s1", "configuration_unavailable")
+            .unwrap();
+        state
+            .store
+            .conn()
+            .execute(
+                "UPDATE session_operations SET turn_id='previous-attempt' WHERE operation_id=?1",
+                [&attempted],
+            )
+            .unwrap();
+        let queue = state.store.operator_prompt_queue("s1").unwrap();
+        assert_eq!(queue[0].retryable, Some(true));
+        assert_eq!(queue[1].retryable, None);
+        let retry = |id: &str| retry_queued_prompt(State(state.clone()), Path(("s1".into(), id.into())));
+        assert_eq!(answer(retry(&first).await).await.1["code"], "host_offline");
+        state.hub.mark_ready("h", registration.conn_id);
+        assert_eq!(
+            answer(retry(&attempted).await).await.1["code"],
+            "queue_retry_unavailable"
+        );
+        let (status, body) = answer(retry(&first).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body[0]["id"], first);
+        assert_eq!(body[0]["state"], "queued");
+        assert_eq!(answer(retry(&first).await).await.0, StatusCode::CONFLICT);
+        assert!(
+            state
+                .store
+                .dispatch_operator_prompt("s1", &state.hub, &mut None, None)
+                .unwrap()
+        );
+        assert!(matches!(rx.try_recv().unwrap(), CollectorFrame::Prompt { content, .. }
+            if content[0]["text"] == "deliver this once"));
+        assert!(
+            !state
+                .store
+                .dispatch_operator_prompt("s1", &state.hub, &mut None, None)
+                .unwrap()
+        );
     }
 
     fn failure(state: &AppState, id: &str) -> (String, Option<String>) {

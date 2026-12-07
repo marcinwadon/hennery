@@ -108,6 +108,10 @@ pub struct QueuedPrompt {
     /// queued, delivering, uncertain, or failed. Only queued items can be edited.
     pub state: String,
     pub reason: Option<String>,
+    /// The collector can safely requeue this failed item after the session is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retryable: Option<bool>,
 }
 
 /// Replace a queued item's text while retaining its stored images.

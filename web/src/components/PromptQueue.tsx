@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useClient } from '../app-client'
 import { messageOf } from '../api/errors'
-import { editQueuedPrompt, removeQueuedPrompt, steerQueuedPrompt } from '../api/turns'
+import { editQueuedPrompt, removeQueuedPrompt, retryQueuedPrompt, steerQueuedPrompt } from '../api/turns'
 import { attachmentHref } from './items/UserTurn'
 import type { QueuedPrompt } from '../generated/protocol'
 
@@ -136,6 +136,7 @@ export default function PromptQueue({ sessionId, items, changed, canSteer = fals
               <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => dismissEdit(id)}>Cancel edit</button>
             </> : item?.state === 'queued' && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Edit queued message ${number}`} onClick={() => { setDrafts(previous => ({ ...previous, [id]: { text: preview, number, interrupted: false } })); setError(null); setCopied(null) }}>Edit</button>}
             {!draft && canSteer && item?.state === 'queued' && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Send queued message ${number} as steering`} onClick={() => void mutate(() => steerQueuedPrompt(client, sessionId, id))}>Send as steering</button>}
+            {!draft && item?.state === 'failed' && item.retryable && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Retry queued message ${number}`} onClick={() => void mutate(() => retryQueuedPrompt(client, sessionId, id))}>Retry</button>}
             {(item?.state === 'failed' || item?.state === 'uncertain') && preview.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => void copy(id, preview)}>{copied === id ? 'Copied' : 'Copy'}</button>}
             {item && item.state !== 'delivering' && <button className="btn btn-ghost btn-sm" disabled={busy} aria-label={`${item.state === 'failed' || item.state === 'uncertain' ? 'Dismiss' : 'Remove'} queued message ${number}`} onClick={() => void mutate(() => removeQueuedPrompt(client, sessionId, id), interrupted ? undefined : id)}>{item.state === 'failed' || item.state === 'uncertain' ? 'Dismiss' : 'Remove'}</button>}
           </div>

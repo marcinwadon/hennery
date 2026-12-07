@@ -882,7 +882,11 @@ export type QueuedPrompt = { id: string, content: Array<StoredBlock>,
 /**
  * queued, delivering, uncertain, or failed. Only queued items can be edited.
  */
-state: string, reason: string | null, };
+state: string, reason: string | null,
+/**
+ * The collector can safely requeue this failed item after the session is ready.
+ */
+retryable?: boolean, };
 
 /**
  * Replace a queued item's text while retaining its stored images.
