@@ -331,7 +331,12 @@ impl Store {
     }
     pub(crate) fn external_request_in(&self, conn: &Connection, command: &Command, request: &str) -> Result<()> {
         conn.execute(
-            "UPDATE external_operations SET request_id=?3,result=CASE WHEN tool='session_config' THEN json_object('requested',json_object('config_id',json_extract(args,'$.config_id'),'value',json(args -> '$.value'))) ELSE result END WHERE owner_id = ?1 AND id=?2",
+            "UPDATE external_operations SET request_id=?3,result=CASE
+                WHEN tool='session_config' THEN json_object('requested',json_object('config_id',json_extract(args,'$.config_id'),'value',json(args -> '$.value')))
+                WHEN tool IN ('session_create','session_clone') THEN json_object('launch_mode',json_object('requested',(
+                    SELECT json_extract(e.requested_config,'$.mode') FROM session_attach_evidence e
+                    WHERE e.owner_id=?1 AND e.session_id=external_operations.session_id),'actual',NULL,'status','unverified'))
+                ELSE result END WHERE owner_id = ?1 AND id=?2",
             params![self.owner_id(), command.operation_id, request],
         )?;
         Ok(())
@@ -509,10 +514,31 @@ impl Store {
                     }
                 }
             } else if matches!(tool.as_str(), "session_create" | "session_clone" | "session_resume") {
-                let started:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE owner_id = ?1 AND session_id=?2 AND kind='session_started' AND applied=1 AND json_extract(body,'$.request_id')=?3)",params![self.owner_id(),receipt.session_id,request],|r|r.get(0))?;
-                if started {
+                // Use the authoritative catalogue on this start, never the
+                // mutable session catalogue or a later resume's snapshot.
+                let started: Option<Option<String>> = conn
+                    .query_row(
+                        "SELECT CASE WHEN json_array_length(body,'$.indexed.config_options')>0
+                        THEN json_extract(body,'$.indexed.current_mode') END
+                     FROM events WHERE owner_id = ?1 AND session_id=?2 AND kind='session_started' AND applied=1
+                        AND json_extract(body,'$.request_id')=?3 ORDER BY event_id LIMIT 1",
+                        params![self.owner_id(), receipt.session_id, request],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(actual) = started {
                     receipt.state = "completed".into();
                     receipt.code = None;
+                    if let Some(mode) = receipt.result.as_mut().and_then(|result| result.get_mut("launch_mode")) {
+                        let status = match (mode["requested"].as_str(), actual.as_deref()) {
+                            (None, _) => "runtime_default",
+                            (Some(_), None) => "unverified",
+                            (Some(requested), Some(actual)) if requested == actual => "confirmed",
+                            (Some(_), Some(_)) => "mismatch",
+                        };
+                        mode["actual"] = json!(actual);
+                        mode["status"] = json!(status);
+                    }
                 }
             } else if tool == "session_config" {
                 let applied:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE owner_id = ?1 AND session_id=?2 AND kind='config_applied' AND applied=1 AND json_extract(body,'$.request_id')=?3)",params![self.owner_id(),receipt.session_id,request],|r|r.get(0))?;
@@ -529,6 +555,9 @@ impl Store {
         }
         if receipt.state == "uncertain" {
             receipt.state = "delivery_unknown".into();
+        }
+        if let Some(mode) = receipt.result.as_mut().and_then(|result| result.get_mut("launch_mode")) {
+            crate::redact::value(mode);
         }
         Ok(receipt)
     }
@@ -614,7 +643,9 @@ impl Store {
         let conn = self.conn();
         conn.execute("UPDATE external_operations SET state=?3,code=?4,result=CASE
             WHEN ?5 IS NOT NULL AND tool='session_prompt' AND json_extract(result,'$.delivery')='turn'
-            THEN json_patch(?5,json_object('delivery','turn','turn_id',turn_id)) ELSE COALESCE(?5,result) END,args=CASE WHEN ?3='queued' THEN args ELSE json_object() END WHERE owner_id = ?1 AND id=?2 AND state IN ('queued','running','uncertain')",params![self.owner_id(),command.operation_id,state,code,result.map(serde_json::to_string).transpose()?])?;
+            THEN json_patch(?5,json_object('delivery','turn','turn_id',turn_id))
+            WHEN ?5 IS NOT NULL AND tool IN ('session_create','session_clone') AND result IS NOT NULL
+            THEN json_patch(result,?5) ELSE COALESCE(?5,result) END,args=CASE WHEN ?3='queued' THEN args ELSE json_object() END WHERE owner_id = ?1 AND id=?2 AND state IN ('queued','running','uncertain')",params![self.owner_id(),command.operation_id,state,code,result.map(serde_json::to_string).transpose()?])?;
         Ok(())
     }
     pub(crate) fn external_recover_operations(&self) -> Result<()> {

@@ -441,6 +441,10 @@ async fn transcript_pages_and_unicode_item_chunks_recover_full_long_responses() 
 async fn create_prompt_read_park_resume_and_close_are_real_scoped_operations() {
     let h = Harness::new(FakeScript::default()).await;
     let created = h.create("create").await;
+    assert_eq!(
+        created["result"]["launch_mode"],
+        json!({"requested":null,"actual":null,"status":"runtime_default"})
+    );
     let session = created["session_id"].as_str().unwrap();
     let list = h.rpc("session_list", json!({})).await;
     assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
@@ -780,6 +784,10 @@ async fn catalog_config_clone_metadata_filters_and_usage_use_the_real_host() {
     let cloned = h.done(clone["operation_id"].as_str().unwrap()).await;
     let other = cloned["session_id"].as_str().unwrap();
     assert_ne!(other, session);
+    assert_eq!(
+        cloned["result"]["launch_mode"],
+        json!({"requested":"default","actual":"default","status":"confirmed"})
+    );
     let cloned_detail = h.rpc("session_get", json!({"session_id":other})).await;
     assert_eq!(cloned_detail["detail"]["catalog"]["model"], "large");
     assert_eq!(cloned_detail["detail"]["catalog"]["axes"]["fast"], true);
@@ -1436,6 +1444,10 @@ async fn create_applies_hat_defaults_under_explicit_config_like_the_launcher() {
         .unwrap();
     assert_eq!(saved.status(), 200);
     let defaulted = h.create("defaulted").await;
+    assert_eq!(
+        defaulted["result"]["launch_mode"],
+        json!({"requested":"bypass","actual":"bypass","status":"confirmed"})
+    );
     let session = defaulted["session_id"].as_str().unwrap();
     let detail = h.rpc("session_get", json!({"session_id":session})).await;
     assert_eq!(detail["detail"]["catalog"]["mode"], "bypass", "{detail}");
@@ -1448,12 +1460,60 @@ async fn create_applies_hat_defaults_under_explicit_config_like_the_launcher() {
         )
         .await;
     let explicit = h.done(explicit["operation_id"].as_str().unwrap()).await;
+    assert_eq!(
+        explicit["result"]["launch_mode"],
+        json!({"requested":"plan","actual":"plan","status":"confirmed"})
+    );
     let other = explicit["session_id"].as_str().unwrap();
     let detail = h.rpc("session_get", json!({"session_id":other})).await;
     assert_eq!(detail["detail"]["catalog"]["mode"], "plan", "{detail}");
     assert_eq!(detail["detail"]["catalog"]["model"], "large", "{detail}");
+    let updated = h
+        .rpc(
+            "session_config",
+            json!({"request_key":"switch-mode","session_id":other,"config_id":"mode","value":"bypass"}),
+        )
+        .await;
+    h.done(updated["operation_id"].as_str().unwrap()).await;
+    let replayed = h.rpc("operation_get", json!({"request_key":"explicit"})).await;
+    assert_eq!(replayed["result"]["launch_mode"], explicit["result"]["launch_mode"]);
     h.action("session_close", "close-defaulted", session).await;
     h.action("session_close", "close-explicit", other).await;
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_reports_a_mode_the_adapter_did_not_apply() {
+    let h = Harness::new(FakeScript {
+        config_options: hennery_testkit::sample_config_options(),
+        config_error: Some("Mode switch refused".into()),
+        ..Default::default()
+    })
+    .await;
+    let mut args = h.create_args("mismatch");
+    args["config"] = json!({"mode":"bypass"});
+    let admitted = h.rpc("session_create", args.clone()).await;
+    let started = h.done(admitted["operation_id"].as_str().unwrap()).await;
+    let expected = json!({"requested":"bypass","actual":"default","status":"mismatch"});
+    assert_eq!(started["result"]["launch_mode"], expected);
+    let replayed = h.rpc("session_create", args).await;
+    assert_eq!(replayed["operation_id"], started["operation_id"]);
+    assert_eq!(replayed["result"]["launch_mode"], expected);
+    assert_eq!(h.log("session/new"), 1);
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_marks_a_mode_request_without_readback_as_unverified() {
+    let h = Harness::new(FakeScript::default()).await;
+    let mut args = h.create_args("unverified");
+    args["config"] = json!({"mode":"bypass"});
+    let admitted = h.rpc("session_create", args).await;
+    let started = h.done(admitted["operation_id"].as_str().unwrap()).await;
+    assert_eq!(
+        started["result"]["launch_mode"],
+        json!({"requested":"bypass","actual":null,"status":"unverified"})
+    );
     h.finish().await;
 }
 

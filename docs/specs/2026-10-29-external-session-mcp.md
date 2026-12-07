@@ -331,7 +331,7 @@ integration and acceptance above require no desktop binary.
 | --- | --- |
 | `session_create(request_key, host_id, cwd, agent, config?)` | Durable creation of one standalone session; optional model, mode, axes and cache retention. A model, mode or axis left unset takes the hat’s saved default for that agent, exactly as the operator launcher prefills it; named values win. |
 | `session_prompt(request_key, session_id, text?, attachments?, delivery?)` | Accept text and sealed images durably. Default auto steers a compatible active turn. Queue waits for a new turn. A parked session resumes first. |
-| `operation_get(operation_id? or request_key?)` | Recover this client's operation, delivery state, session/turn IDs and outcome. Supply exactly one lookup key. |
+| `operation_get(operation_id? or request_key?)` | Recover this client's operation, delivery state, session/turn IDs and outcome. Create and clone receipts also report launch-mode confirmation. Supply exactly one lookup key. |
 | `session_wait(operation_id, timeout_ms?)` | Bounded wait, up to ten seconds, returning operation state and whether operator input is needed. |
 | `session_read(session_id, cursor?, before_turn?, max_items?)` | Canonical transcript excerpts, up to ten items, with opaque continuation and explicit resync on revision changes. |
 | `session_cancel(request_key, session_id, turn_id)` | Cancel exactly the named turn; an already-ended turn returns its outcome and never cancels a successor. |
@@ -343,6 +343,18 @@ indistinguishable. Inputs reject unknown fields and cannot supply provenance.
 Prompts are server-labelled `ExternalClient {client_id, operation_id}` in stored
 turns, canonical views, activity and memory provenance; the UI never labels
 them as an operator message.
+
+A completed create or clone establishes that the adapter started. Read
+`result.launch_mode` to check the mode separately before sending work that
+requires it. `requested` is the mode sent to the host after defaults or cloning
+are resolved. `actual` is the mode reported in the authoritative start
+snapshot, or null when unavailable. The status is `confirmed` if the two
+match, `mismatch` if the runtime reported a different mode, `unverified` if
+the requested mode lacks read-back, or `runtime_default` if the session
+started without a mode request. A later mode change leaves this launch
+receipt intact. Use `session_get` for current configuration, and the
+operation's code and error details if launch was refused. Older receipts
+may lack this field.
 
 Request keys are printable ASCII, at most 128 bytes, unique within a client.
 The durable ledger stores their hash and a canonical argument digest. Repeating
