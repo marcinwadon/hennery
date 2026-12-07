@@ -107,7 +107,9 @@ pub(crate) struct Authorization {
     pub client_id: String,
     pub redirect_uri: String,
     pub response_type: String,
+    #[serde(default)]
     pub code_challenge: String,
+    #[serde(default)]
     pub code_challenge_method: String,
     pub resource: String,
     #[serde(default)]
@@ -115,6 +117,18 @@ pub(crate) struct Authorization {
     #[serde(default)]
     pub state: Option<String>,
 }
+
+impl Authorization {
+    pub(crate) fn has_s256_pkce(&self) -> bool {
+        self.code_challenge_method == "S256"
+            && self.code_challenge.len() == 43
+            && self
+                .code_challenge
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub(crate) struct Pending {
     pub request_id: String,
@@ -257,14 +271,7 @@ impl Store {
                 .is_none_or(|s| s.len() <= 1024 && !s.chars().any(char::is_control)),
             "invalid_request"
         );
-        ensure!(
-            a.code_challenge_method == "S256"
-                && a.code_challenge.len() == 43
-                && a.code_challenge
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-            "invalid_request"
-        );
+        ensure!(a.has_s256_pkce(), "invalid_request");
         ensure!(
             m.redirect_uris.iter().any(|r| redirect_matches(r, &a.redirect_uri)),
             "invalid_redirect_uri"

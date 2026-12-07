@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Form, FromRequest, Path, Query, Request, State},
+    extract::{Form, FromRequest, Path, Query, Request, State, rejection::QueryRejection},
     handler::Handler,
     http::{HeaderMap, StatusCode, header},
     middleware,
@@ -93,6 +93,10 @@ pub(crate) fn scope_challenge(state: &AppState, scope: &str) -> Response {
     response
 }
 fn error(code: &str) -> Response {
+    oauth_error(code, None)
+}
+
+fn oauth_error(code: &str, description: Option<&'static str>) -> Response {
     let (status, code) = match code {
         "temporarily_unavailable" => (StatusCode::TOO_MANY_REQUESTS, code),
         "invalid_request"
@@ -108,7 +112,11 @@ fn error(code: &str) -> Response {
         "invalid_grant_configuration" => (StatusCode::BAD_REQUEST, "invalid_grant"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
     };
-    let mut response = private((status, Json(json!({"error":code}))));
+    let body = match description {
+        Some(description) => json!({"error":code,"error_description":description}),
+        None => json!({"error":code}),
+    };
+    let mut response = private((status, Json(body)));
     if status == StatusCode::TOO_MANY_REQUESTS {
         response
             .headers_mut()
@@ -316,7 +324,11 @@ fn metadata_document(bytes: &[u8], id: &str) -> anyhow::Result<Metadata> {
     validate_metadata(&m)?;
     Ok(m)
 }
-async fn authorize(State(state): State<AppState>, addr: ClientAddress, Query(a): Query<Authorization>) -> Response {
+async fn authorize(
+    State(state): State<AppState>,
+    addr: ClientAddress,
+    query: Result<Query<Authorization>, QueryRejection>,
+) -> Response {
     let Some(_permit) = state.external_admission.try_acquire(addr.effective) else {
         return at_capacity();
     };
@@ -326,13 +338,41 @@ async fn authorize(State(state): State<AppState>, addr: ClientAddress, Query(a):
     if let Err(r) = charged(&state, addr) {
         return *r;
     }
+    let Ok(Query(a)) = query else {
+        return oauth_error(
+            "invalid_request",
+            Some(
+                "The authorization URL is incomplete or malformed. Start sign-in in the MCP client and open its full URL.",
+            ),
+        );
+    };
+    if !a.has_s256_pkce() {
+        return oauth_error(
+            "invalid_request",
+            Some(
+                "S256 PKCE requires both code_challenge and code_challenge_method=S256. Start sign-in in the MCP client and open its full URL.",
+            ),
+        );
+    }
     let m = match metadata(&state, &a.client_id).await {
         Ok(m) => m,
         Err(e) => return error(&e.to_string()),
     };
     match state.store.begin_oauth(&a, &m, &resource) {
         Ok(id) => private(Redirect::to(&format!("/external-mcp/consent?request={id}"))),
-        Err(e) => error(&e.to_string()),
+        Err(e) => {
+            let code = e.to_string();
+            let description = match code.as_str() {
+                "invalid_target" => Some(
+                    "The resource must match the external MCP URL advertised by this Hennery instance. Check the server URL in the MCP client and start sign-in again.",
+                ),
+                "invalid_redirect_uri" => Some(
+                    "The callback must match a redirect URI registered by the MCP client. Check the client's callback settings and start sign-in again.",
+                ),
+                _ => None,
+            };
+            oauth_error(&code, description)
+        }
     }
 }
 async fn pending(State(state): State<AppState>, Path(id): Path<String>) -> Response {

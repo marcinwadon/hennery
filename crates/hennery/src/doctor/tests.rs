@@ -2143,6 +2143,9 @@ fn a_services_agents_and_path_are_the_ones_used() {
     let findings = checked(&cx, dirs, &nothing, &host);
     let check = line(&findings, 3);
     assert_eq!(check.summary, "nix answers (9.9.9; given by --agent, no pin)");
+    let login = line(&findings, 4);
+    assert_eq!(login.status, Status::Warn);
+    assert!(login.summary.contains("nix: login not verified"));
     let env = std::fs::read_to_string(&env_out).unwrap();
     assert!(env.contains("PATH=/service/bin:/usr/bin:/bin"), "{env}");
     // The host's spawn drops what picks its own log, and its secrets.

@@ -201,9 +201,10 @@ pub fn logged_in(doctor: &Doctor) -> Finding {
     for agent in &agents {
         let name = &agent.name;
         let (Some(cli), Some((args, fix))) = (&agent.cli, status_of(name)) else {
-            verdict.ok(format!(
-                "{name}: its login cannot be checked here (no CLI doctor knows)"
-            ));
+            verdict.warn(
+                format!("{name}: login not verified (no known CLI for this adapter)"),
+                "on this host, check authentication with the CLI and account the adapter actually uses",
+            );
             continue;
         };
         if let Some(writable) = others_can_change(doctor, cli) {

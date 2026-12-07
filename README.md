@@ -353,8 +353,20 @@ already logged in with your own subscription. The flake supports Apple
 Silicon macOS, and x86_64 and aarch64 Linux.
 The bundled CLIs are not added to your `PATH`. After `up` or `host join`
 installs the runtime, run `hennery doctor` on each agent machine. Check 4,
-**logged in**, reports whether each agent is logged in and prints a fix when
-it is not; doctor does not log in for you.
+**logged in**, checks the applicable CLI using the host account's home and
+the recorded service PATH. It warns when it cannot identify the CLI behind
+a custom adapter. For a terminal-only host that needs browser sign-in, follow
+the runtime's documented loopback forwarding steps from the computer that
+runs the browser. For Codex, forward port `1455` over SSH and run
+`codex login` as the user that runs Codex. See the [Codex authentication guide](https://learn.chatgpt.com/docs/auth?surface=cli#fallback-forward-the-localhost-callback-over-ssh).
+
+Verify registry authentication in a session on the affected host and hat,
+from the affected workspace. Check the executable and version with
+`command -v pnpm` and `pnpm --version`. Compare the registry auth file paths
+and overrides with the terminal that works. Test an authenticated metadata
+read with `pnpm view @example/private-package version`, substituting a
+private package you can access. Repeat the read in a fresh session after
+changing the service environment. See the [pnpm auth file locations](https://pnpm.io/npmrc#auth-file-locations).
 
 ### Deployment modes
 
@@ -665,6 +677,14 @@ to `up` or `host run` to list repositories under that root. The flag is
 repeatable.
 
 ### 5. Connect an MCP server
+
+The steps below connect a vendor's server to Hennery. To connect an external
+client to Hennery, configure that client with the exact HTTPS endpoint
+`<public_url>/mcp/external/hennery` and start OAuth in the client. Open its
+generated authorization URL in full. When the client listens for a localhost
+callback on a remote machine, use SSH from the browser's machine to forward
+the local callback port to the remote loopback listener before starting
+authorization.
 
 For a remote server with a static token, open **MCP → Add connection**.
 Fill in **Name**, **Slug**, **Server URL** and **Hat**; choose **Token** under

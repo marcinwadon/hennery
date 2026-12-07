@@ -833,14 +833,42 @@ async fn invalid_registration_cimd_private_targets_and_bad_authorizations_never_
         assert_eq!(r.status(), 400);
     }
     let client = f.client().await;
-    for (field, value) in [
-        ("client_id", "https://127.0.0.1/private.json"),
-        ("redirect_uri", "https://attacker.example/callback"),
-        ("code_challenge_method", "plain"),
-        ("scope", "operator:approve"),
+    for (field, value, code, hint) in [
+        (
+            "client_id",
+            Some("https://127.0.0.1/private.json"),
+            "invalid_client",
+            None,
+        ),
+        (
+            "redirect_uri",
+            Some("https://attacker.example/callback"),
+            "invalid_redirect_uri",
+            Some("registered"),
+        ),
+        ("code_challenge_method", Some("plain"), "invalid_request", Some("S256")),
+        ("code_challenge", None, "invalid_request", Some("code_challenge")),
+        (
+            "code_challenge_method",
+            None,
+            "invalid_request",
+            Some("code_challenge_method=S256"),
+        ),
+        (
+            "resource",
+            Some("https://wrong.example/mcp"),
+            "invalid_target",
+            Some("server URL"),
+        ),
+        ("response_type", None, "invalid_request", Some("full URL")),
+        ("scope", Some("operator:approve"), "invalid_scope", None),
     ] {
         let mut query = f.auth(&client);
-        query.iter_mut().find(|(k, _)| *k == field).unwrap().1 = value.into();
+        if let Some(value) = value {
+            query.iter_mut().find(|(k, _)| *k == field).unwrap().1 = value.into();
+        } else {
+            query.retain(|(k, _)| *k != field);
+        }
         let r = f
             .http
             .get(format!("{}/oauth/external/authorize", f.base))
@@ -850,6 +878,19 @@ async fn invalid_registration_cimd_private_targets_and_bad_authorizations_never_
             .unwrap();
         assert_eq!(r.status(), 400);
         assert!(!r.headers().contains_key("location"));
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        let body: Value = r.json().await.unwrap();
+        assert_eq!(body["error"], code, "{field}");
+        if let Some(hint) = hint {
+            let description = body["error_description"].as_str().unwrap();
+            assert!(description.contains(hint), "{field}");
+            assert!(!description.contains("fixture-state"));
+            if let Some(value) = value {
+                assert!(!description.contains(value));
+            }
+        } else {
+            assert!(body.get("error_description").is_none());
+        }
     }
     assert!(f.state.store.external_clients().unwrap().is_empty());
 }
