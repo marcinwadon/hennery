@@ -1,5 +1,7 @@
 # Watching CI without repeated model turns
 
+## Verify core CI before merging a PR
+
 Before merging a Hennery PR, verify core CI against the current PR head and
 target branch. Pass the full SHA you intend to merge, then use that same SHA
 with `gh pr merge --match-head-commit` after checking review and any additional
@@ -25,9 +27,11 @@ For UI changes, use controlled fixtures and exercise the affected path in the
 browser. Core PR CI uses a fake agent for browser tests. Real-runtime acceptance
 is described in [the operator acceptance workflow](runtime-acceptance.md).
 
+## Watch explicit workflow runs
+
 `packaging/ci_watch.py` watches explicit GitHub Actions run IDs for one full
-source SHA. It is read-only: it never reruns jobs, changes branches, merges,
-publishes or contacts another session. GitHub authentication comes from `gh`.
+source SHA. It reads GitHub through `gh` and can optionally queue a wake-up in
+the Hennery session that owns the work.
 
 Run from the release dev shell on the host that owns the work:
 
@@ -44,25 +48,79 @@ A failed job returns immediately, even while another job is still running.
 Cancelled, skipped or timed-out workflows never count as successful runs.
 Workflow success remains authoritative for deliberately skipped optional jobs.
 
-Exit codes: 0 all requested runs succeeded; 1 a job/run failed; 2 three consecutive
-API errors or invalid source/run responses; 3 overall timeout or no job/run
-transition for `--stall-after` seconds (default 30 minutes); 4 callback failure.
-A stall requests investigation; it does not assert that compilation has failed.
-The overall default deadline is two hours. Polling defaults to 30 seconds.
+| Exit | Meaning |
+| --- | --- |
+| 0 | All requested runs succeeded |
+| 1 | A job or run failed |
+| 2 | Three consecutive API or response validation errors |
+| 3 | Overall timeout or no transition within the stall interval |
+| 4 | Notification acceptance is pending |
+| 5 | The supervised checkpoint is invalid, belongs to another watch or is locked |
 
-For an existing external job supervisor, append `--notify /absolute/callback`.
-On exit the watcher invokes that executable once, appending the absolute state
-file path. Arguments are passed directly, without shell evaluation. The callback
-has 30 seconds and should enqueue a notification, not perform the next release.
-Only configure a callback for the owning session. Read the saved outcome before
-deciding whether to proceed; receiving a notification alone is not success.
+The overall default deadline is two hours. The watcher polls every 30 seconds
+and reports a stall after 30 minutes without a transition. A stall asks the
+owning session to check GitHub. For a run that waits on an environment reviewer,
+set `--stall-after` and `--timeout` for the expected approval window. The
+reviewer still approves or rejects the job in GitHub.
 
-The watcher does not provide a durable supervisor or automatically wake a parked
-Hennery session. That integration belongs to the host's job service. A shell
-background process may die when its owning session parks; do not use `nohup` as
-a substitute for supervised ownership. In a foreground tool session, wait for
-its completion rather than repeatedly asking the model to interpret unchanged
-logs. Leave publication to the original authorized release workflow.
+## Run independently of the session
+
+On Unix, add `--resume` and run the watcher under an independent supervisor.
+Use a private state directory and a fresh state file per watch. Keep the
+command and state file around until the work is reconciled. Restarts reuse the
+original deadline and the last observed transition. After a terminal result,
+a restart retries only an unaccepted notification.
+
+To wake Hennery, provision a dedicated
+[external client grant](specs/2026-10-29-external-session-mcp.md#transport-and-authorization)
+with session control and existing-session access scoped to the owning hat,
+host and workspace. Store its bearer in a restricted file readable by the
+supervisor. The watcher sends a queued prompt to one explicit session. It
+reuses the same request key after an uncertain response and saves Hennery's
+operation ID when the queue accepts it. Check the operation in Hennery if
+the host remains offline or the session fails to resume.
+
+Example systemd user unit at `~/.config/systemd/user/ci-watch-example.service`.
+Replace the example paths and identifiers. Use a stable checkout and absolute
+paths to the release shell's Python and an authenticated `gh`. Verify
+`gh api user --jq .login` under the service account before starting the watch.
+
+```ini
+[Unit]
+Description=Watch GitHub CI for one Hennery session
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+UMask=0077
+Environment=PATH=/absolute/directory/containing/gh:/usr/bin:/bin
+ExecStart=/absolute/python3 /checkout/packaging/ci_watch.py --repo owner/repo --sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --run 123 --resume --state %h/.local/state/ci-watch/example.json --hennery https://collector.example --session SESSION_ID --token-file %h/.config/ci-watch/hennery.token
+Restart=on-failure
+RestartSec=60s
+RestartPreventExitStatus=1 2 3 5
+
+[Install]
+WantedBy=default.target
+```
+
+Run `systemctl --user daemon-reload` and
+`systemctl --user enable --now ci-watch-example.service`. A user manager that
+runs at boot, including with lingering where appropriate, can recover the
+watch after a reboot. Review failures with `journalctl --user -u
+ci-watch-example.service`; if a credential has expired, restore access for the
+same grant before retrying. Disable the unit after reconciliation.
+
+Use the state file to check whether CI is still `pending`, why it stopped, and
+whether the wake-up was accepted. In the work tracker, record the state path,
+owning session, run URLs and what should happen once GitHub reports a result.
+Leave the task active while waiting. After wake-up, read the saved CI outcome
+and verify the exact source on GitHub before proceeding.
+
+For an existing notification bridge, use `--notify /absolute/callback` in
+place of the Hennery flags. The executable receives the absolute state path
+and has 30 seconds to enqueue a notification. In supervised mode it must use
+`_watch.request_key` to deduplicate retries. For foreground waiting, keep the
+tool call active until it returns.
 
 Run offline tests with `nix develop .#release -c python3 -m unittest discover -s
 packaging/tests -p test_ci_watch.py`. Core CI already discovers that directory.

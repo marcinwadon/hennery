@@ -175,9 +175,10 @@ actionable result instead of repeatedly interpreting unchanged logs. A failed
 job can be investigated while other jobs finish. An unchanged status does not
 justify another build or a broader test run.
 
-Use a supervised job and an owning-session callback when the agent can park.
-The watcher alone does not keep shell background jobs alive or wake a session.
-Keep existing publication authority and exact-source qualification unchanged.
+When the agent can park, start the watch under an independent supervisor with
+`--resume` and the owning session as the wake-up target. Record the wait on
+the work item while CI is pending. After the wake-up, check the exact-source
+result on GitHub and follow the existing publication approvals.
 
 ## One tagged run, one protected publisher
 

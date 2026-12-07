@@ -1,11 +1,13 @@
 """Exercise transitions, API pagination and failure handling without clock waits."""
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import tempfile
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -18,6 +20,16 @@ BASE = 'b' * 40
 
 
 class PullRequestCheck(unittest.TestCase):
+    def test_pr_mode_rejects_watcher_state_and_notifications(self):
+        command = [sys.executable, watcher.__file__, '--repo', 'owner/repo', '--sha', SHA, '--pr', '12']
+        for flags in (['--resume'], ['--state', 'unused.json'], ['--notify'],
+                      ['--session', 'unused'], ['--hennery', 'https://collector.example'],
+                      ['--token-file', 'unused.token']):
+            with self.subTest(flags=flags):
+                result = subprocess.run(command + flags, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('options require --run', result.stderr)
+
     def setUp(self):
         self.pr = {'id': 42, 'state': 'open', 'head': {'sha': SHA},
                    'base': {'sha': BASE, 'ref': 'main'}}
@@ -211,3 +223,119 @@ else:
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(called.read_text(), 'called\n')
+
+    def test_supervisor_restart_resumes_pending_watch_and_retries_only_notification(self):
+        root = Path(self.temp.name)
+        finished = root / 'finished'
+        queries = root / 'queries'
+        gh = root / 'gh'
+        gh.write_text('#!' + sys.executable + '\n' + '''
+import json, os, pathlib, sys
+with pathlib.Path(os.environ['FAKE_QUERIES']).open('a') as log:
+    log.write('query\\n')
+done = pathlib.Path(os.environ['FAKE_FINISHED']).exists()
+if '/jobs?' in sys.argv[-1]:
+    print(json.dumps([{'jobs': []}]))
+else:
+    print(json.dumps([{'id': 12, 'head_sha': 'a' * 40, 'run_attempt': 1,
+                      'status': 'completed' if done else 'in_progress',
+                      'conclusion': 'success' if done else None}]))
+''')
+        gh.chmod(0o700)
+        callback = root / 'callback.py'
+        callback.write_text('''
+import json, pathlib, sys
+state = json.loads(pathlib.Path(sys.argv[2]).read_text())
+assert state['outcome'] == 'success'
+receipt = pathlib.Path(sys.argv[1])
+key = state['_watch']['request_key']
+if not receipt.exists():
+    receipt.write_text(key)
+    sys.exit(1)  # Downstream accepted the key, then the acknowledgement was lost.
+assert receipt.read_text() == key
+''')
+        receipt = root / 'receipt'
+        command = [sys.executable, watcher.__file__, '--repo', 'owner/repo', '--sha', SHA,
+                   '--run', '12', '--state', str(self.state), '--interval', '30',
+                   '--resume', '--notify', sys.executable, str(callback), str(receipt)]
+        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                   FAKE_FINISHED=str(finished), FAKE_QUERIES=str(queries))
+
+        def run(argv=command):
+            return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=10)
+
+        with subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL) as initiated:
+            try:
+                deadline = time.monotonic() + 10
+                while True:
+                    if self.state.exists():
+                        pending = json.loads(self.state.read_text())
+                        if pending['_watch']['snapshot'] is not None:
+                            break
+                    self.assertIsNone(initiated.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                self.assertEqual(pending['outcome'], 'pending')
+                self.assertEqual(run().returncode, 5)  # A second supervisor cannot poll or send.
+            finally:
+                initiated.kill()
+                initiated.wait(timeout=10)
+
+        finished.touch()
+        self.assertEqual(run().returncode, 4)
+        terminal = json.loads(self.state.read_text())
+        self.assertEqual(terminal['outcome'], 'success')
+        self.assertEqual(terminal['_watch']['started'], pending['_watch']['started'])
+        self.assertEqual(terminal['_watch']['notification'], 'pending')
+        calls = queries.read_text()
+        different_run = command.copy()
+        different_run[command.index('--run') + 1] = '13'
+        self.assertEqual(run(different_run).returncode, 5)
+        self.assertEqual(run([arg for arg in command if arg != '--resume']).returncode, 5)
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(json.loads(self.state.read_text())['_watch']['notification'], 'accepted')
+        receipt.unlink()
+        self.assertEqual(run().returncode, 0)
+        self.assertFalse(receipt.exists())
+        self.assertEqual(queries.read_text(), calls)
+
+    def test_restart_keeps_original_deadline(self):
+        checkpoint = {'started': 0, 'changed': 0, 'snapshot': None}
+        self.clock = 30
+        self.assertEqual(self.run_watch(timeout=15, checkpoint=checkpoint), 3)
+        self.assertEqual(self.routes, [])
+        self.assertEqual(json.loads(self.state.read_text())['outcome'], 'timeout')
+
+    def test_hennery_wake_requires_scoped_receipt_and_keeps_stable_request(self):
+        token = Path(self.temp.name) / 'token'
+        token.write_text('test-bearer')
+        checkpoint = {'request_key': 'ci-watch-stable',
+                      'snapshot': {'outcome': 'success'},
+                      'config': {'repo': 'owner/repo', 'sha': SHA, 'run_ids': [12]}}
+        data = {'session_id': 'parked', 'operation_id': 'operation-1', 'state': 'queued'}
+        requests = []
+
+        def open_request(request, timeout):
+            self.assertEqual(request.full_url, 'https://collector.example/mcp/external/hennery')
+            self.assertEqual(request.get_header('Authorization'), 'Bearer test-bearer')
+            payload = json.loads(request.data)
+            requests.append(payload)
+            self.assertEqual(payload['params']['name'], 'session_prompt')
+            args = payload['params']['arguments']
+            self.assertEqual((args['delivery'], args['request_key'], args['session_id']),
+                             ('queue', 'ci-watch-stable', 'parked'))
+            return BytesIO(json.dumps({'id': payload['id'], 'result': {
+                'structuredContent': {'data': data}, 'isError': False}}).encode())
+
+        with patch.object(watcher.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.side_effect = open_request
+            for refusal in ({'state': 'failed'}, {'session_id': 'elsewhere'}):
+                original = data.copy()
+                data.update(refusal)
+                with self.assertRaises(watcher.WatchError):
+                    watcher.wake_hennery('https://collector.example', 'parked', token, checkpoint)
+                data = original
+            self.assertEqual(watcher.wake_hennery('https://collector.example', 'parked', token,
+                                                 checkpoint), 'operation-1')
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual(requests[0], requests[2])
