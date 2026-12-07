@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.10.0
+
+- Show messages from an explicitly marked inbox watch/worker external client as
+  a collapsed, labelled row that expands to the original text, and group
+  adjacent tool calls of one turn into a single collapsed row. The marker is
+  set only when the client is issued; ordinary external-client messages still
+  render in full.
+- Update serde_json to 1.0.157 (RUSTSEC-2026-0649 and 0650), rustls to 0.23.48
+  (keeping the ring provider) and sha2 to 0.11.3, and refresh web and CI
+  dependencies.
+- Accept a second pinned release signing key, `AF4FB6FF51F0D0352890862760368CA460C6C8B8`,
+  beside the existing one in the tag verifier, installer and crate metadata.
+- Back up collector data before upgrading; database migrations require a
+  compatible backup for downgrade. Update collector and agent hosts together.
+
 ## 0.9.0
 
 - Preserve SQLite's POSIX database and shared-memory locks when opening
