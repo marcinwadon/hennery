@@ -8,6 +8,37 @@ never authorizes a tag, publication, credential or settings change. The operator
 separately authorizes hosted prerelease qualification before retiring the old
 publisher in the final migration step.
 
+## Delivery status and rollout evidence
+
+Report the furthest stage with evidence and name any pending stages. Include the
+local branch/commit or PR URL, the actual merge commit on `main`, and the
+published release URL and tag source SHA when available. Verify the tag includes
+the merge commit and check the published assets or channel readback before
+reporting a release as available. An open PR, successful merge, tag and
+published package each establish a different stage.
+
+Before deploying, turn scope such as “local” into an explicit target list.
+Name the collector and the URL serving its web UI, each intended agent host,
+and any separately installed operator CLI in scope. Keep a status for each
+target so a partial rollout stays visible. After activation, verify:
+
+- **Collector** — check health and read `collector_version` and
+  `source_commit` from `GET /api/capabilities` on the intended origin using
+  an authorized client. Compare with the expected release and source.
+- **Web UI** — load the intended public entry point afresh and compare the
+  loaded page version with the collector version in the footer. If the change
+  is in the frontend or its data, verify the expected behavior or data from that
+  served page. The footer's commit identifies the collector process.
+- **Agent hosts** — check each intended host reconnected and reports the
+  expected version in Hosts. For same-version builds, resolve the executable
+  behind the running service's PID and check its `hennery --version` source
+  against the expected SHA. Check the operator CLI independently when in scope.
+
+Record the observed version/source, check time and result per target. Mark
+any unreachable or unchecked target as unverified. A new package, changed
+configuration, successful restart, or a healthy endpoint alone leaves the
+corresponding identity check pending.
+
 ## Trust and maintainer setup
 
 The maintainer reviews the source and `.github/workflows/release.yml`, then
@@ -196,7 +227,30 @@ PRs run Linux packaging only, with crate acceptance selected by package metadata
 dist configuration and crate packaging changes. Core macOS smoke runs on main,
 with full macOS/ARM suites weekly.
 
-Before tagging, require successful core CI and packaging for the exact main SHA.
+Record the agreed PR numbers before preparing a release. Fetch `origin main`,
+pin the full candidate SHA, and check the whole agreed set before signing or
+pushing the tag. A PR can be merged on GitHub and still be missing from an older
+candidate. An open, closed unmerged, or excluded required PR keeps the release
+pending until it is included or the operator explicitly changes the scope.
+
+Run this in a full checkout with `GH_TOKEN` set to a GitHub token with read
+access to PRs and Actions. Set `source_sha` to the chosen full SHA and
+`release_tag` to the authorized version, then replace the example PR numbers
+with the agreed set:
+
+```sh
+nix develop .#release -c python3 packaging/release/pre_tag.py \
+  --source "$source_sha" --require-pr 123 --require-pr 124 &&
+  git -c gpg.format=openpgp tag -s -m "Release $release_tag" "$release_tag" "$source_sha"
+```
+
+Use `--no-required-prs` only when the agreed set is empty. The preflight is
+read-only and returns the candidate SHA, included PR merge commits and exact
+main CI and packaging run IDs. Save this output with the release record. Sign
+and push only the checked candidate. If the SHA or scope changes, rerun the
+preflight. The tagged workflow independently verifies the signature and the
+exact-source qualification.
+
 Tags run fresh dependency audits, then reuse that successful main run's immutable
 payload and all three Homebrew proof artifacts. The selector refuses another
 source, workflow, event or branch, expired/ambiguous artifacts, changed ZIP
