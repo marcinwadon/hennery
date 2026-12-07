@@ -473,6 +473,17 @@ script; its hash is allowed by the Content-Security-Policy (kernel spec §7.2).
 - **Installed-PWA checklist** per release (iOS home-screen push, safe areas),
   because no automated suite covers it.
 
+When changing the data or logic behind an existing screen, keep its charts,
+tables, controls and action hierarchy unless the task calls for a presentation
+change. Compare the affected state against the current screen or its design
+reference using the same representative input. For layout or styling changes,
+review the rendered screen at 390 px and 1280 px in both appearances. Use
+synthetic fixtures and include the states where the layout can break, such as
+long labels, missing data or simultaneous actions. When a regression can be
+expressed as a browser assertion, cover the visible outcome (for example that
+the primary action has a filled surface or a preview fits without overflow).
+Record the captures reviewed and the intentional visual changes in the PR.
+
 ---
 
 ## 13. Out of scope

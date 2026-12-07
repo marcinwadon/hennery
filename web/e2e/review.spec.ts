@@ -6,8 +6,9 @@ let collector: Collector
 test.beforeAll(async () => { collector = await startCollector() })
 test.afterAll(async () => { await collector?.stop() })
 
-for (const width of [1280, 390]) test(`durable review action and visible-result reading at ${width}px`, async ({ browser }, testInfo) => {
-  const contexts = await Promise.all([browser.newContext({ viewport: { width, height: 900 } }), browser.newContext({ viewport: { width, height: 900 } })])
+for (const width of [1280, 390]) for (const theme of ['light', 'dark'] as const) test(`durable review action and visible-result reading at ${width}px in ${theme}`, async ({ browser }, testInfo) => {
+  const options = { viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: theme, reducedMotion: 'reduce' as const }
+  const contexts = await Promise.all([browser.newContext(options), browser.newContext(options)])
   const held: Route[] = [], snapshots: Route[] = [], reads: number[] = []
   let eventId = 10, readId = 0, holdSnapshot = false
   const ts = '2026-10-22T10:00:00Z'
@@ -31,6 +32,7 @@ for (const width of [1280, 390]) test(`durable review action and visible-result 
     }
     if (path === '/api/sessions/root') return json({ ...row(), pending: [] })
     if (path === '/api/sessions/root/catalog') return json({ session_id: 'root', config_options: [], commands: [] })
+    if (path === '/api/sessions/root/files') return json({ artifacts: [], next_cursor: null, attachments: [], attachments_truncated: false })
     if (path === '/api/sessions/root/events' || path === '/api/delegation/attention' || path === '/api/push/subscriptions') return json([])
     if (path === '/api/view/sessions/root/family') return json({ summary: row(), children: [], questions: [] })
     return route.fulfill({ status: 404, body: '{}' })
@@ -42,13 +44,26 @@ for (const width of [1280, 390]) test(`durable review action and visible-result 
     await expect(a.getByRole('article', { name: 'Parent handled worker', exact: true })).toHaveCount(0)
     holdSnapshot = true
     await b.goto(collector.origin + '/sessions/root')
+    await expect(b.locator('html')).toHaveAttribute('data-theme', theme)
     const footer = b.locator('.transcript .result-review-footer')
     await expect(footer).toHaveCount(1)
     const lastMessage = b.locator('.transcript .bubble').last()
     expect(await footer.evaluate((el, message) => !!(message.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING), await lastMessage.elementHandle())).toBe(true)
     await footer.scrollIntoViewIfNeeded()
-    await b.screenshot({ path: testInfo.outputPath('result-footer.png'), fullPage: true })
-    await footer.getByRole('button', { name: 'Mark as read', exact: true }).click()
+    const markAsRead = footer.getByRole('button', { name: 'Mark as read', exact: true })
+    await expect(markAsRead).toBeInViewport({ ratio: 1 })
+    await expect(markAsRead).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(markAsRead).toHaveCSS('border-top-style', 'solid')
+    await expect(markAsRead).not.toHaveCSS('border-top-width', '0px')
+    await expect(markAsRead).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    const { backgroundColor, borderTopColor } = await markAsRead.evaluate(el => {
+      const style = getComputedStyle(el)
+      return { backgroundColor: style.backgroundColor, borderTopColor: style.borderTopColor }
+    })
+    expect(borderTopColor).not.toBe(backgroundColor)
+    await b.evaluate(() => document.fonts.ready)
+    await b.screenshot({ path: testInfo.outputPath('result-footer.png'), fullPage: true, animations: 'disabled' })
+    await markAsRead.click()
     expect(reads).toEqual([10])
     await b.goto(collector.origin + '/needs-you')
     await a.reload()

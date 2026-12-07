@@ -96,7 +96,7 @@ for (const width of [1280, 390]) test(`question previews, closed child attention
 })
 
 for (const width of [1280, 390]) for (const theme of ['light', 'dark'] as const) test(`compact requests with unread results at ${width}px in ${theme}`, async ({ browser }, testInfo) => {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme })
+  const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 }, colorScheme: theme, reducedMotion: 'reduce' })
   const ts = '2026-10-23T10:00:00Z'
   const base: SessionSummary = { session_id: 'question', title: 'Choose parser', host_id: 'host', hat_id: 'hat', agent: 'claude', cwd: '/srv/project', created_at: ts, last_event_at: ts, lifecycle: 'active', activity: 'blocked', question_waits: true, operator_attention: 1, parent_handled_questions: 0, presumed_parked: false, review: { event_id: 10, turn_id: 'previous', outcome: 'completed' } }
   const rows = [base, { ...base, session_id: 'permission', title: 'Run tests' }]
@@ -124,7 +124,9 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark'] as const)
   })
   try {
     const page = await context.newPage()
+    await page.clock.setFixedTime(new Date('2026-10-23T10:01:00Z'))
     await page.goto(collector.origin + '/needs-you')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     const queue = page.getByRole('region', { name: 'Attention queue', exact: true })
     for (const row of rows) {
       const card = queue.getByRole('article', { name: row.title!, exact: true })
@@ -141,6 +143,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark'] as const)
       const open = card.getByRole('link', { name: label, exact: true })
       await expect(open).toBeVisible()
       await expect(open).toHaveClass(/btn-primary/)
+      await expect(open).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(open).toHaveAttribute('href', `/sessions/${row.session_id}?pending=${row.session_id}`)
       expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       expect((await card.boundingBox())!.height).toBeLessThan(320)
@@ -151,7 +154,8 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark'] as const)
     expect(reads.filter(path => /^\/api\/view\/sessions\/[^/]+$/.test(path))).toEqual([])
     expect(mutations).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath('compact-attention.png'), fullPage: true })
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: testInfo.outputPath('compact-attention.png'), fullPage: true, animations: 'disabled' })
     const questionCard = queue.getByRole('article', { name: 'Choose parser', exact: true })
     await questionCard.getByRole('button', { name: 'Dismiss', exact: true }).click()
     await expect(questionCard).toHaveCount(0)
