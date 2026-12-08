@@ -160,6 +160,96 @@ fn config_snapshot(
 }
 
 #[test]
+fn operator_resume_replaces_stale_launch_settings_after_an_adapter_drops_an_axis() {
+    let w = World::new();
+    let (hub, mut rx) = host(vec![]);
+    let wanted = SessionConfig {
+        model: Some("session-model".into()),
+        mode: Some("agent-full-access".into()),
+        axes: serde_json::from_value(json!({"reasoning_effort":"high","fast-mode":false})).unwrap(),
+        ..Default::default()
+    };
+    w.store.expect_initial_configuration("session", &wanted).unwrap();
+    w.emit(SessionBody::AcpUpdate {
+        indexed: config_snapshot(&wanted, 0, 1, ConfigCompleteness::Complete),
+        payload: json!({}),
+    });
+    w.emit(SessionBody::SessionParked {
+        reason: ParkReason::Idle,
+    });
+    let hat = w.store.find_session("session").unwrap().unwrap().hat_id;
+    w.store.request_resume("session", &hat).unwrap();
+    let mut actual = wanted.clone();
+    actual.axes.remove("fast-mode");
+    w.emit(SessionBody::SessionStarted {
+        request_id: "resume".into(),
+        agent_session_id: "agent-session".into(),
+        indexed: config_snapshot(&actual, 0, 1, ConfigCompleteness::Complete),
+        agent_home: None,
+    });
+    w.emit(SessionBody::HostNote {
+        note: "reapply_failed".into(),
+        text: "could not re-apply: fast-mode: the adapter offers no such option".into(),
+    });
+    let queued = w.queue("follow up after resume");
+    let at: i64 = w
+        .conn()
+        .query_row(
+            "SELECT config_updated_at FROM session_attach_evidence WHERE session_id='session'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    w.store.refresh_delegation_attention(&hub, at + 31).unwrap();
+    let session = w.store.find_session("session").unwrap().unwrap();
+    assert!(session.configuration_error.is_none(), "{session:?}");
+    assert_eq!(session.config, actual);
+    assert!(w.dispatch(&hub));
+    assert_eq!(w.operation(&prompt(&mut rx).0), queued);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn initial_operator_configuration_still_requires_the_requested_mode() {
+    let w = World::new();
+    let (hub, mut rx) = host(vec![]);
+    let wanted = SessionConfig {
+        mode: Some("read-only".into()),
+        ..Default::default()
+    };
+    w.store.expect_initial_configuration("session", &wanted).unwrap();
+    let actual = SessionConfig {
+        mode: Some("agent-full-access".into()),
+        ..Default::default()
+    };
+    w.emit(SessionBody::AcpUpdate {
+        indexed: config_snapshot(&actual, 0, 1, ConfigCompleteness::Complete),
+        payload: json!({}),
+    });
+    w.queue("must not run with the wrong mode");
+    let at: i64 = w
+        .conn()
+        .query_row(
+            "SELECT config_updated_at FROM session_attach_evidence WHERE session_id='session'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    w.store.refresh_delegation_attention(&hub, at + 31).unwrap();
+    assert!(
+        w.store
+            .find_session("session")
+            .unwrap()
+            .unwrap()
+            .configuration_error
+            .is_some()
+    );
+    assert_eq!(w.store.operator_prompt_queue("session").unwrap()[0].state, "failed");
+    assert!(!w.dispatch(&hub));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn operator_model_switch_replaces_launch_expectations_and_repairs_a_stale_mismatch() {
     for expire_first in [false, true] {
         let w = World::new();

@@ -796,7 +796,12 @@ pre-switch catalogue made the collector overwrite a stored mode with the
 adapter default, and the next resume applied the default for real.)*
 
 A failed re-apply is logged on the timeline as a `host_note` and does not fail
-the resume.
+an ordinary operator resume. It clears the previous launch-only confirmation
+requirements and stores the new adapter read-back as the session's current
+settings, so a removed option does not later fail queued input as
+`configuration_mismatch`. New launches and delegated children retain their
+explicit configuration requirements; automatic queue attaches still confirm
+their generation-bound settings before dispatch (§4.4).
 
 **Built so far:** the first prompt is not built yet; start and resume carry
 agent, cwd, the config, the hat and (plan 8c) the MCP servers with Claude's

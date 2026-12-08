@@ -2915,6 +2915,57 @@ async fn configuration_mismatch_expires_visibly_after_a_bounded_wait() {
 }
 
 #[test]
+fn operator_resume_does_not_replace_a_delegated_childs_required_configuration() {
+    let (w, p) = pair();
+    ready(&w);
+    w.store
+        .ingest(
+            "child",
+            3,
+            &SessionBody::SessionParked {
+                reason: ParkReason::Idle,
+            },
+        )
+        .unwrap();
+    w.store.request_resume("child", &w.hat).unwrap();
+    let wrong = config("other");
+    w.store
+        .ingest(
+            "child",
+            4,
+            &SessionBody::SessionStarted {
+                request_id: "resume".into(),
+                agent_session_id: "agent-child".into(),
+                indexed: Indexed {
+                    config_evidence: Some(Box::new(ConfigEvidence {
+                        attach_generation: 0,
+                        config_revision: 1,
+                        completeness: ConfigCompleteness::Complete,
+                        actual: wrong,
+                    })),
+                    ..Default::default()
+                },
+                agent_home: None,
+            },
+        )
+        .unwrap();
+    queue(&w, &p, "followup");
+    let (hub, mut rx) = connected();
+    w.store.refresh_delegation_attention(&hub, unix_now() + 31).unwrap();
+    assert_eq!(
+        w.store.child_status(&p, 1, "child", None).unwrap().requested,
+        config("wanted")
+    );
+    assert_eq!(
+        receipt(&w, &p, "followup").state,
+        OperationState::Failed {
+            code: "configuration_mismatch".into()
+        }
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn live_switch_readback_does_not_replace_a_delegated_childs_required_configuration() {
     let (w, p) = pair();
     ready(&w);

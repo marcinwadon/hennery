@@ -3939,6 +3939,20 @@ impl Store {
              WHERE id = ?1 AND owner_id = ?2",
             [session_id, &self.owner],
         )?;
+        // An ordinary operator resume reapplies saved settings best-effort.
+        // Previous launch expectations must not reject its new read-back when
+        // an adapter has removed an option. Delegated children keep their
+        // explicitly required configuration.
+        tx.execute(
+            "UPDATE session_attach_evidence SET requested_config=?3
+             WHERE owner_id = ?1 AND session_id=?2 AND EXISTS
+             (SELECT 1 FROM sessions s WHERE s.owner_id = ?1 AND s.id=?2 AND s.delegated_child=0)",
+            params![
+                self.owner,
+                session_id,
+                serde_json::to_string(&SessionConfig::default())?
+            ],
+        )?;
         let committed: Option<i64> = tx.query_row(
             "SELECT MAX(host_seq) FROM events WHERE session_id = ?1 AND owner_id = ?2",
             [session_id, &self.owner],
