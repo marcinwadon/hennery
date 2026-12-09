@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.12.0
+
+- Update managed Claude ACP to 0.115.1 with Agent SDK 0.3.337, and Codex CLI
+  to 0.175.0. Live runtime acceptance was explicitly waived for this update;
+  package and portable CI checks passed.
+
+- Offer workspace base commit choices and recover failed revision previews.
+- Report the negotiated ACP version for ordinary v1 session attachments.
+- Return authenticated, exact-revision artifact download links to agents.
+- Explain explicit runtime refusals and authentication failures; improve OAuth
+  diagnostics and configuration confirmation when resuming operator prompts.
+- Retry undelivered queued prompts, recover Recent after overview failures,
+  preserve links when copying replies and reduce blocked workspace cleanup work.
+- Report external launch mode confirmation and clarify native session roles
+  and MCP connection scopes.
+- Back up collector data/configuration/keys before upgrading. Database migrations
+  are forward-only; downgrade requires a compatible backup. Update collector
+  and agent hosts together.
+
 ## 0.11.0
 
 - Collapse peer-session messages by default, with the original content available
