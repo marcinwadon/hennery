@@ -2,7 +2,7 @@
 // status, expanding to the input, the output, the content blocks and the
 // locations. Every one of them is text. A possible fabrication (F-13) is a
 // banner that shows whether or not the call is expanded.
-import { useState } from 'react'
+import { useToolDisclosure } from '../../lib/toolDisplay'
 import type { Location, ToolContent } from '../../generated/view'
 import { tokJSON } from '../../lib/highlight'
 import { Icon } from '../../lib/ui'
@@ -137,7 +137,7 @@ function ContentBlock({ block }: { block: ToolContent }) {
 }
 
 export default function ToolCall({ item, env }: { item: Tool; env: ItemEnv }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useToolDisclosure()
   const hasInput = item.input !== undefined && item.input !== null
   const content = item.content ?? []
   const locations = item.locations ?? []
@@ -160,7 +160,7 @@ export default function ToolCall({ item, env }: { item: Tool; env: ItemEnv }) {
         className="tool-line"
         aria-label={[toolName(item), accessibleSummary, accessibleStatus].filter(Boolean).join(' ')}
         aria-expanded={expandable ? open : undefined}
-        onClick={() => expandable && setOpen((o) => !o)}
+        onClick={() => expandable && setOpen(!open)}
       >
         <Icon.Wrench size={16} />
         <span className="tool-name">{toolName(item)}</span>

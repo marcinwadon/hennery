@@ -5,7 +5,8 @@
 // A row renders again only when its item (a new object for each version the
 // store takes) or the session's environment changes: an upsert at the tail
 // does not parse every message's Markdown again.
-import { Fragment, memo, useState } from 'react'
+import { Fragment, memo } from 'react'
+import { useToolDisclosure } from '../lib/toolDisplay'
 import { clockTime } from '../lib/time'
 import type { Item, ReviewResult } from '../generated/view'
 import ResultReadObserver from './ResultReadObserver'
@@ -79,14 +80,14 @@ const Row = memo(function Row({ item, env }: { item: Item; env: ItemEnv }) {
   )
 })
 
-/** Runs of adjacent tool calls from the same turn, folded into one group;
- *  everything else stays its own group of one. A turn-less tool call (no
+/** Runs of adjacent tool calls and terminal evidence from the same turn;
+ *  everything else stays its own group of one. A turn-less item (no
  *  `turn_id`) never joins a run — there is nothing to confirm it belongs. */
 export function groupToolCallRuns(items: Item[]): Item[][] {
   const groups: Item[][] = []
   for (const item of items) {
     const head = groups[groups.length - 1]?.[0]
-    if (item.kind === 'tool_call' && head?.kind === 'tool_call' && item.turn_id !== undefined && item.turn_id === head.turn_id) {
+    if ((item.kind === 'tool_call' || item.kind === 'terminal') && (head?.kind === 'tool_call' || head?.kind === 'terminal') && item.turn_id !== undefined && item.turn_id === head.turn_id) {
       groups[groups.length - 1].push(item)
     } else {
       groups.push([item])
@@ -95,15 +96,18 @@ export function groupToolCallRuns(items: Item[]): Item[][] {
   return groups
 }
 
-/** A run of tool calls, collapsed behind one line by default; expanding
+/** Tools and terminal evidence, collapsed behind one line by default; expanding
  *  shows every call exactly as it renders on its own. */
-function ToolCallGroup({ items, env }: { items: Array<ItemOf<'tool_call'>>; env: ItemEnv }) {
-  const [open, setOpen] = useState(false)
+function ToolCallGroup({ items, env }: { items: Array<ItemOf<'tool_call'> | ItemOf<'terminal'>>; env: ItemEnv }) {
+  const [open, setOpen] = useToolDisclosure()
+  const tools = items.filter(item => item.kind === 'tool_call').length
+  const terminals = items.length - tools
+  const summary = [tools ? `${tools} tool call${tools === 1 ? '' : 's'}` : '', terminals ? `${terminals} terminal${terminals === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')
   return (
     <div className="tool-group fade-in">
-      <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="tool-line" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Icon.Wrench size={16} />
-        <span className="tool-name">{open ? 'Hide tool calls' : `${items.length} tool calls`}</span>
+        <span className="tool-name">{open ? terminals ? 'Hide tools and terminals' : 'Hide tool calls' : summary}</span>
       </button>
       {open && items.map((item) => <Row key={item.id} item={item} env={env} />)}
     </div>
@@ -122,7 +126,7 @@ export default function Transcript({ items, env, turnEnds, waiting = false, revi
         const end = last.turn_id && last.turn_id !== next?.turn_id ? turnEnds?.get(last.turn_id) : undefined
         const reviewEnd = review && last.turn_id === review.turn_id && last.turn_id !== next?.turn_id
         return <Fragment key={first.id}>
-          {group.length > 1 ? <ToolCallGroup items={group as Array<ItemOf<'tool_call'>>} env={env} /> : <Row item={first} env={env} />}
+          {group.length > 1 ? <ToolCallGroup items={group as Array<ItemOf<'tool_call'> | ItemOf<'terminal'>>} env={env} /> : <Row item={first} env={env} />}
           {end && <div className="divider turn-complete"><span>Turn complete{waiting && index === groups.length - 1 ? ' — waiting for input' : ''} · <time dateTime={end}>{clockTime(end)}</time></span></div>}
           {reviewEnd && <div className="result-review-footer">
             <ResultReview key={review.event_id} id={env.sessionId} review={review} />
