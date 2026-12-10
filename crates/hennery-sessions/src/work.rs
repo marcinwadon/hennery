@@ -3,8 +3,7 @@ use crate::store::Store;
 use anyhow::Result;
 use hennery_proto::rest::EventDto;
 use hennery_view::work::{
-    BackgroundWork, ExternalQueueScope, SessionWork, WorkContent, WorkMessage, WorkPlan, WorkQueue, WorkTurn,
-    WorkWaiting,
+    ExternalQueueScope, SessionWork, WorkContent, WorkMessage, WorkPlan, WorkQueue, WorkTurn, WorkWaiting,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
@@ -153,7 +152,7 @@ pub(crate) fn snapshot_in(
                 ExternalQueueScope::Session
             },
         },
-        background: BackgroundWork::NotReported,
+        background: crate::background::work_in(conn, owner, session)?,
         content,
     }))
 }
@@ -275,7 +274,81 @@ impl Store {
 mod tests {
     use super::*;
     use hennery_proto::frames::SessionBody;
+    use hennery_view::work::BackgroundWork;
     use serde_json::{Value, json};
+
+    #[test]
+    fn background_observations_distinguish_unknown_empty_active_and_stale_without_content() {
+        let store = store();
+        let observe = |seq, update| {
+            store
+                .ingest(
+                    "session",
+                    seq,
+                    &SessionBody::AcpUpdate {
+                        indexed: Default::default(),
+                        payload: json!({"sessionId":"native","update":update}),
+                    },
+                )
+                .unwrap();
+        };
+        let background = || {
+            serde_json::to_value(
+                store
+                    .family_summary("session")
+                    .unwrap()
+                    .unwrap()
+                    .work
+                    .unwrap()
+                    .background,
+            )
+            .unwrap()
+        };
+        assert_eq!(background(), json!("not_reported"));
+        observe(
+            2,
+            json!({"sessionUpdate":"state_update","state":"idle","background":[]}),
+        );
+        assert_eq!(
+            background(),
+            json!({"reported":{"active":0,"done":0,"all":0,"stale":false}})
+        );
+        observe(
+            3,
+            json!({"sessionUpdate":"state_update","state":"idle","background":[{"type":"terminal","terminalId":"private-id"}]}),
+        );
+        assert_eq!(
+            background(),
+            json!({"reported":{"active":1,"done":0,"all":1,"stale":false}})
+        );
+        observe(4, json!({"sessionUpdate":"state_update","state":"idle"}));
+        assert_eq!(
+            background(),
+            json!({"reported":{"active":1,"done":0,"all":1,"stale":true}})
+        );
+        observe(
+            5,
+            json!({"sessionUpdate":"terminal_update","terminalId":"private-id","exitStatus":{"exitCode":0}}),
+        );
+        observe(
+            6,
+            json!({"sessionUpdate":"state_update","state":"running","background":[]}),
+        );
+        assert_eq!(
+            background(),
+            json!({"reported":{"active":0,"done":1,"all":1,"stale":false}})
+        );
+        observe(
+            7,
+            json!({"sessionUpdate":"state_update","state":"idle","background":[]}),
+        );
+        assert_eq!(
+            background(),
+            json!({"reported":{"active":0,"done":0,"all":0,"stale":false}})
+        );
+        observe(8, json!({"sessionUpdate":"state_update","state":"idle"}));
+        assert_eq!(background(), json!("not_reported"));
+    }
 
     fn store() -> Store {
         let store = Store::open_in_memory().unwrap();

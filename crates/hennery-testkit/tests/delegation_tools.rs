@@ -910,6 +910,60 @@ async fn inherited_mode_case(
 }
 
 #[tokio::test]
+async fn child_spawn_uses_hat_protocol_without_inheriting_other_hat_defaults() {
+    let h = Harness::with_worker(script(), None, false).await;
+    let parent = h.state.store.find_session(&h.parent).unwrap().unwrap();
+    for agent in ["claude", "worker"] {
+        let response = h
+            .client
+            .put(format!(
+                "{}/api/hats/{}/session-defaults?agent={agent}",
+                h.url, parent.hat_id
+            ))
+            .json(&json!({"revision":0,"config":{
+                "protocol":"v2", "model":"unavailable-hat-model", "mode":"unavailable-hat-mode",
+                "axes":{"unavailable-hat-axis":"enabled"}
+            }}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::OK,
+            "{}",
+            response.text().await.unwrap()
+        );
+        let receipt = h
+            .ok(
+                "session_spawn",
+                json!({
+                    "operation_key":format!("hat-protocol-{agent}"), "cwd":h.cwd,
+                    "agent":agent, "brief":"child brief", "config":{}
+                }),
+            )
+            .await;
+        // Admission stores the queued launch configuration; actual session
+        // model/mode/axes are populated only after the worker attaches.
+        let status = h.status(receipt["child_id"].as_str().unwrap()).await;
+        let requested: hennery_proto::frames::SessionConfig =
+            serde_json::from_value(status["requested"].clone()).unwrap();
+        assert_eq!(requested.protocol, hennery_proto::frames::AcpProtocolPreference::V2);
+        assert_eq!(
+            serde_json::to_value(&requested.axes).unwrap(),
+            json!({"effort":"low","fast":false})
+        );
+        if agent == "claude" {
+            assert_eq!(requested.model, parent.config.model);
+            assert_eq!(requested.mode, parent.config.mode);
+        } else {
+            assert_eq!(requested.model.as_deref(), Some("small"));
+            assert_eq!(requested.mode.as_deref(), Some("default"));
+        }
+    }
+    h.finish().await;
+}
+
+#[tokio::test]
 async fn omitted_mode_inherits_same_runtime_claude_bypass() {
     inherited_mode_case(
         Profile::Claude,

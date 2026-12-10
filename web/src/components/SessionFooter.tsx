@@ -17,12 +17,13 @@
 //
 // Mount it keyed by the lifecycle: a refusal belongs to the state it was
 // made in.
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ApiFailure } from '../api/errors'
 import { hats as fetchHats, resolveHat } from '../api/manage'
 import { namesOf } from '../api/names'
 import { useClient } from '../app-client'
 import { newSessionHref } from '../lib/start'
+import type { ProtocolPreference } from '../lib/protocol'
 import { PATH } from '../lib/views'
 import { Link } from '../router'
 import type { HeaderInfo } from './SessionHeader'
@@ -46,7 +47,7 @@ interface Props {
   hostAway?: boolean
   queuedCount?: number
   /** `POST …/resume`; rejects with the refusal. */
-  onResume: () => Promise<unknown>
+  onResume: (protocol?: ProtocolPreference) => Promise<unknown>
 }
 
 export default function SessionFooter({ info, hostName, hostAway = false, queuedCount = 0, onResume }: Props) {
@@ -68,11 +69,11 @@ export default function SessionFooter({ info, hostName, hostAway = false, queued
   const noRecord = reason === 'agent_has_no_record'
   const host = hostName ?? 'its host'
 
-  const resume = async () => {
+  const resume = async (protocol?: ProtocolPreference) => {
     setBusy(true)
     setRefusal(null)
     try {
-      await onResume()
+      await onResume(protocol)
     } catch (err) {
       setRefusal(err)
     } finally {
@@ -110,12 +111,51 @@ export default function SessionFooter({ info, hostName, hostAway = false, queued
           Start a new session in this project
         </Link>
       ) : (
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void resume()}>
-          {busy ? 'Resuming…' : 'Resume'}
-        </button>
+        <div className="session-resume-actions">
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void resume()}>
+            {busy ? 'Resuming…' : 'Resume'}
+          </button>
+          <ResumeProtocolActions busy={busy} onResume={resume} />
+        </div>
       )}
     </div>
   )
+}
+
+/** Explicit actions, with no protocol selection retained for a later send. */
+function ResumeProtocolActions({ busy, onResume }: { busy: boolean; onResume: (protocol: ProtocolPreference) => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const container = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+
+  const dismiss = () => { setOpen(false); trigger.current?.focus() }
+  useEffect(() => {
+    if (!open) return
+    actions.current?.querySelector('button')?.focus()
+    const outside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) {
+        setOpen(false)
+        trigger.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', outside)
+    return () => document.removeEventListener('mousedown', outside)
+  }, [open])
+
+  return <div ref={container} className="session-menu session-resume-menu" onKeyDown={event => {
+    if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); dismiss() }
+  }}>
+    <button ref={trigger} type="button" className="btn btn-sm" disabled={busy} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Resume with…</button>
+    {open && <div ref={actions} id={id} className="session-menu-list">
+      {([
+        ['v1', 'ACP v1'],
+        ['v2', 'ACP v2 (required)'],
+        ['v2-v1', 'ACP v2 / v1 (allow fallback)'],
+      ] as const).map(([protocol, label]) => <button key={protocol} type="button" disabled={busy} onClick={() => { dismiss(); void onResume(protocol) }}>{label}</button>)}
+    </div>}
+  </div>
 }
 
 function LoginSteps({ agent, host }: { agent: string; host: string }) {

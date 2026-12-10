@@ -24,6 +24,13 @@ describe('turn routes', () => {
     expect(bodies).toEqual([{ content: [{ type: 'text', text: 'hi' }] }, undefined, { config_id: 'model', value: 'fast' }, undefined])
   })
 
+  it.each(['v1', 'v2', 'v2-v1'] as const)('resumes the same encoded session with explicit protocol %s', async protocol => {
+    const t = routed(() => json({ session_id: 'a/b?c', lifecycle: 'active' }, 202))
+    await resume(t.client, 'a/b?c', protocol)
+    expect(t.calls.map(c => `${c.method} ${c.path}`)).toEqual(['POST /api/sessions/a%2Fb%3Fc/resume'])
+    expect(JSON.parse(String(t.fetch.mock.calls[0][1]?.body))).toEqual({ protocol })
+  })
+
   it('parks, closes and deletes a session, its id encoded', async () => {
     const t = routed(() => json({ session_id: 'a/b?c', lifecycle: 'parked' }, 202))
     await park(t.client, 'a/b?c')

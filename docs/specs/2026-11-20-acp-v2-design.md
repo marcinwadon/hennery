@@ -75,6 +75,42 @@ spawn, or runtime failures. Never resend accepted prompts through fallback.
 Strict v2 rejects v1 with an actionable error. Switching an existing live
 connection's protocol is outside the initial scope.
 
+### Explicit protocol choice on resume (2026-12-08)
+
+For a resumable session with a native agent record, `Resume with…` offers
+`ACP v1`, `ACP v2 (required)`, and `ACP v2 / v1 (allow fallback)`. The action
+reattaches the same native agent session and retains the Hennery conversation
+and history. It does not switch a running connection or alter hat defaults.
+The host must support the selected protocol; the adapter must support loading
+the existing native record through it. A failed load never creates a replacement
+conversation.
+
+`POST /api/sessions/{id}/resume` accepts an optional JSON body with `protocol`:
+`v1`, `v2`, or `v2-v1`. An empty body and `{}` preserve the saved preference,
+as do ordinary Resume and Resume and send. The explicit choice is saved in the
+same transaction as the resume attempt, for subsequent retries and resumes.
+Store refusals (including active sessions, missing records, and hat mismatch)
+leave it unchanged. After the attempt commits, the choice remains saved even
+if host delivery or adapter attachment fails, so a retry uses the same choice.
+No protocol fallback occurs after a native load has begun.
+
+### MCP protocol defaults and background observations (2026-12-09)
+
+Agent `session_spawn` applies the target hat/agent's saved ACP preference,
+including cross-runtime children. This changes only protocol inheritance:
+existing child model/mode inheritance and catalog axes remain in effect.
+Agent standalone `session_create` retains full hat-default application;
+external-client creation retains its explicit-config precedence.
+
+Shared work observations used by MCP status/list/get expose background as
+`"not_reported"` when no authoritative observation is available, or
+`{"reported":{"active":N,"done":N,"all":N,"stale":false}}`. These
+are current-group counts, with the same completion/reset policy as the UI.
+A confirmed empty snapshot produces zero counts; it is not missing telemetry.
+Retained stale counts have `stale:true` and cannot establish completion.
+Metadata never includes task titles or identifiers, which may contain private
+transcript content. Existing session scope and transcript-consent rules apply.
+
 Initial repository observations (before the dependency upgrade):
 
 - Rust SDK is pinned to `agent-client-protocol = 5.2.0`.

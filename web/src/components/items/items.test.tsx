@@ -506,6 +506,24 @@ describe('unrecognised', () => {
     expect(details.querySelector('summary')?.textContent).toBe('Session name changed')
     expect(details.querySelector('pre')?.textContent).toBe(raw)
   })
+  it('presents v2 compaction with a readable summary and separate technical details', () => {
+    const raw = JSON.stringify({ payload: { update: { sessionUpdate: 'compaction_update', status: 'completed', summary: [{ type: 'text', text: 'Remember **the plan**.' }] } } })
+    const { container } = show(item('unrecognised', { update_kind: 'acp_update/compaction_update', raw }))
+    expect(container.querySelector('summary')?.textContent).toBe('Conversation compacted')
+    expect(container.textContent).not.toContain('Unsupported update')
+    expect(container.querySelector('strong')?.textContent).toBe('the plan')
+    expect(screen.getByText('Technical details')).toBeInTheDocument()
+  })
+  it.each([['started', 'Compacting conversation…'], ['failed', 'Conversation compaction failed']])('labels compaction status %s', (status, label) => {
+    const raw = JSON.stringify({ payload: { update: { status } } })
+    const { container } = show(item('unrecognised', { update_kind: 'acp_update/compaction_update', raw }))
+    expect(container.querySelector('summary')?.textContent).toBe(label)
+  })
+  it('retains malformed compaction evidence without crashing', () => {
+    const { container } = show(item('unrecognised', { update_kind: 'acp_update/compaction_update', raw: '{', truncated: true }))
+    expect(container.textContent).toContain('Unsupported update')
+    expect(container.querySelector('pre')?.textContent).toBe('{')
+  })
   it('is collapsed, naming its kind, with its raw JSON as text', () => {
     const { container } = show(item('unrecognised', { update_kind: 'acp_update/new_thing', raw: '{"a":"<b>x</b>"}', truncated: true }))
     const details = container.querySelector('details') as HTMLDetailsElement

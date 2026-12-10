@@ -31,6 +31,37 @@ struct Entry {
     terminal_ids: BTreeSet<String>,
 }
 
+/// Share counts only: task labels and identifiers can contain transcript data.
+pub(crate) fn work_in(conn: &Connection, owner: &str, session: &str) -> Result<hennery_view::work::BackgroundWork> {
+    use hennery_view::work::BackgroundWork;
+    let (state, info): (Option<String>, Option<String>) = conn.query_row(
+        "SELECT background_state,background_info FROM sessions WHERE owner_id = ?1 AND id=?2",
+        params![owner, session],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if let Some(info) = info {
+        let info: BackgroundInfo = serde_json::from_str(&info)?;
+        return Ok(BackgroundWork::Reported {
+            active: info.active,
+            done: info.done,
+            all: info.all,
+            stale: info.stale,
+        });
+    }
+    if let Some(state) = state {
+        let state: State = serde_json::from_str(&state)?;
+        if state.reported {
+            return Ok(BackgroundWork::Reported {
+                active: 0,
+                done: 0,
+                all: 0,
+                stale: false,
+            });
+        }
+    }
+    Ok(BackgroundWork::NotReported)
+}
+
 fn terminal_links(kind: &str, content: Option<&Value>, terminals: &mut BTreeSet<String>) {
     let terminal = |item: &Value| {
         (item["type"].as_str() == Some("terminal"))

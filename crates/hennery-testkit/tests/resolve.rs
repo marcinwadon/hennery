@@ -1151,6 +1151,47 @@ async fn a_start_that_cannot_resolve_its_hat_creates_no_session() {
 /// resolves elsewhere refuses it (`cwd_moved`, plan 5c decision 4).
 /// Nothing changes either way, and the same hat resumes.
 #[tokio::test]
+async fn resume_protocol_override_reaches_the_host_with_the_original_native_session() {
+    let collector = Collector::start().await;
+    let mut host = ScriptedHost::connect(&collector).await;
+    let call = start(&collector, "/home/me/acme");
+    host.answer("/home/me/acme", true).await;
+    let (session, _) = host.started().await;
+    assert_eq!(call.await.unwrap().0, 202);
+    host.parked(&session).await;
+    wait_for("parked", || async {
+        (collector.state.store.find_session(&session).unwrap().unwrap().lifecycle == "parked").then_some(())
+    })
+    .await;
+    let call = send(
+        &collector,
+        "POST",
+        &format!("/api/sessions/{session}/resume"),
+        json!({"protocol":"v2"}),
+    );
+    host.answer("/home/me/acme", true).await;
+    let CollectorFrame::ResumeSession {
+        request_id,
+        session_id,
+        agent_session_id,
+        config,
+        ..
+    } = host.next().await
+    else {
+        panic!("expected resume_session");
+    };
+    assert_eq!(session_id, session);
+    assert_eq!(agent_session_id, "agent-1");
+    assert_eq!(config.protocol, hennery_proto::frames::AcpProtocolPreference::V2);
+    host.emit(
+        &session,
+        hennery_proto::frames::SessionBody::session_started(request_id, "agent-1"),
+    )
+    .await;
+    assert_eq!(call.await.unwrap().0, 202);
+}
+
+#[tokio::test]
 async fn a_resume_re_resolves_its_cwd_and_hat_and_refuses_a_change() {
     let collector = Collector::start().await;
     let mut host = ScriptedHost::connect(&collector).await;

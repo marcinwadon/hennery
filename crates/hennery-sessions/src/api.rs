@@ -1042,13 +1042,61 @@ async fn update_session(
 /// (409 `cwd_moved`, plan 5c decision 4), and its hat re-resolved: a
 /// different one refuses the resume (409 `hat_mismatch`) until the session
 /// is re-assigned.
-async fn resume(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    resume_authorized(state, id, None).await
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeOptions {
+    #[serde(default)]
+    protocol: Option<hennery_proto::frames::AcpProtocolPreference>,
+}
+
+async fn resume(State(state): State<AppState>, Path(id): Path<String>, request: axum::extract::Request) -> Response {
+    use axum::extract::FromRequest;
+    let (parts, body) = request.into_parts();
+    let bytes = match tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, 1024)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => {
+            return error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body_too_large",
+                "the request body is too large",
+            );
+        }
+        Err(_) => {
+            let mut response = error(
+                StatusCode::REQUEST_TIMEOUT,
+                "request_timeout",
+                "request body deadline exceeded",
+            );
+            response
+                .headers_mut()
+                .insert(header::CONNECTION, HeaderValue::from_static("close"));
+            return response;
+        }
+    };
+    let options = if bytes.is_empty() {
+        ResumeOptions::default()
+    } else {
+        let request = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
+        match ApiJson::<ResumeOptions>::from_request(request, &state).await {
+            Ok(ApiJson(options)) => options,
+            Err(rejection) => return rejection.into_response(),
+        }
+    };
+    resume_with_protocol(state, id, None, options.protocol).await
 }
 pub(crate) async fn resume_authorized(
     state: AppState,
     id: String,
     external: Option<crate::external_control::Command>,
+) -> Response {
+    resume_with_protocol(state, id, external, None).await
+}
+
+async fn resume_with_protocol(
+    state: AppState,
+    id: String,
+    external: Option<crate::external_control::Command>,
+    protocol: Option<hennery_proto::frames::AcpProtocolPreference>,
 ) -> Response {
     let session = match state.store.find_session(&id) {
         Ok(Some(s)) => s,
@@ -1109,11 +1157,12 @@ pub(crate) async fn resume_authorized(
         Ok(hooks) => hooks,
         Err(err) => return internal(err),
     };
-    let (agent_session_id, committed_seq, config, mcp) = match state.store.request_resume_authorized(
+    let (agent_session_id, committed_seq, config, mcp) = match state.store.request_resume_authorized_with_protocol(
         &id,
         &hat.hat_id,
         mcp_context,
         external.as_ref(),
+        protocol,
     ) {
         Ok(ResumeRequest::Starting {
             events,
@@ -2831,6 +2880,47 @@ mod not_sent_tests {
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn resume_accepts_legacy_empty_bodies_and_rejects_invalid_protocol_requests() {
+        let (_dir, state) = state();
+        for (body, content_type, expected) in [
+            ("", None, StatusCode::NOT_FOUND),
+            ("{}", Some("application/json"), StatusCode::NOT_FOUND),
+            (r#"{"protocol":"v2"}"#, Some("application/json"), StatusCode::NOT_FOUND),
+            (
+                r#"{"protocol":"secret-invalid"}"#,
+                Some("application/json"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                r#"{"unexpected":true}"#,
+                Some("application/json"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            ("{", Some("application/json"), StatusCode::BAD_REQUEST),
+            ("{}", Some("text/plain"), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ] {
+            let mut request = axum::extract::Request::builder().method("POST");
+            if let Some(content_type) = content_type {
+                request = request.header(header::CONTENT_TYPE, content_type);
+            }
+            let response = resume(
+                State(state.clone()),
+                Path("missing".into()),
+                request.body(axum::body::Body::from(body)).unwrap(),
+            )
+            .await;
+            let (status, response) = answer(response).await;
+            assert_eq!(status, expected, "{body}: {response}");
+            assert!(!response.to_string().contains("secret-invalid"));
+        }
+        let request = axum::extract::Request::builder()
+            .body(axum::body::Body::from("x".repeat(1025)))
+            .unwrap();
+        let (status, _) = answer(resume(State(state), Path("missing".into()), request).await).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[tokio::test]

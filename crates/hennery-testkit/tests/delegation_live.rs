@@ -2104,6 +2104,56 @@ async fn pinned_parent_child_provider_matrix() -> Result<()> {
     result.and(cleanup)
 }
 
+/// Explicit opt-in only: exercise the REST override with two genuine provider
+/// turns and an unpredictable marker that the second prompt does not reveal.
+#[tokio::test]
+#[ignore = "requires pinned Claude adapter and copied credentials; performs two provider turns"]
+async fn pinned_claude_v1_to_v2_resume_preserves_conversation() -> Result<()> {
+    use hennery_proto::frames::{AcpProtocolPreference, TurnOutcome};
+    let h = Harness::new_with_worker("claude", None, false).await?;
+    let result = async {
+        let before = h.state.store.find_session(&h.parent)?.context("original session")?;
+        ensure!(before.config.protocol == AcpProtocolPreference::V1, "expected initial v1 preference");
+        ensure!(h.state.store.find_session_item(&h.parent)?.context("original item")?.acp_protocol.is_none_or(|version| version == 1), "initial attachment was not v1");
+        let marker = format!("HENNERY_RESUME_{}", hennery_kernel::secret::sha256_hex(&hennery_kernel::secret::random_bytes::<16>()));
+        let first = h.prompt(&h.parent, &format!("Remember this exact acceptance marker for our conversation: {marker}. Reply with only the marker. Do not call tools or write files.")).await?;
+        let outcome = h.wait("v1 marker turn", || h.state.store.ended_turn_outcome(&first).ok().flatten()).await?;
+        ensure!(outcome == TurnOutcome::Completed, "v1 turn did not complete: {outcome:?}");
+        let history = h.state.store.events(&h.parent, 0, 1000)?;
+        ensure!(assistant_text(&history).contains(&marker), "v1 provider did not return marker");
+        h.action(&h.parent, "park").await?;
+        let response = h.client.post(format!("{}/api/sessions/{}/resume", h.url, h.parent))
+            .json(&json!({"protocol":"v2"})).send().await?;
+        let status = response.status();
+        let body: Value = response.json().await?;
+        ensure!(status == reqwest::StatusCode::ACCEPTED, "strict v2 resume HTTP {status}: {}", scrub_error(&body.to_string())?);
+        let resumed = h.state.store.find_session(&h.parent)?.context("resumed session")?;
+        ensure!(h.state.store.find_session_item(&h.parent)?.context("resumed item")?.acp_protocol == Some(2), "strict v2 was not negotiated");
+        ensure!(resumed.agent_session_id == before.agent_session_id && resumed.cwd == before.cwd, "native session identity changed");
+        ensure!(resumed.config.protocol == AcpProtocolPreference::V2, "selected v2 was not saved");
+        let after = h.state.store.events(&h.parent, 0, 1000)?;
+        ensure!(serde_json::to_value(&after[..history.len()])? == serde_json::to_value(&history)?, "stored transcript changed");
+        let boundary = h.state.store.max_event_id()?;
+        let second = h.prompt(&h.parent, "What exact acceptance marker did I ask you to remember in our previous turn? Reply with only that marker. Do not call tools or write files.").await?;
+        let outcome = h.wait("v2 recalled marker turn", || h.state.store.ended_turn_outcome(&second).ok().flatten()).await?;
+        ensure!(outcome == TurnOutcome::Completed, "v2 turn did not complete: {outcome:?}");
+        let answer = assistant_text(&h.state.store.events(&h.parent, boundary, 1000)?);
+        ensure!(answer.contains(&marker), "v2 provider did not remember original marker");
+        h.action(&h.parent, "park").await?;
+        h.action(&h.parent, "resume").await?;
+        let retry = h.state.store.find_session(&h.parent)?.context("ordinary resume")?;
+        ensure!(h.state.store.find_session_item(&h.parent)?.context("retry item")?.acp_protocol == Some(2) && retry.agent_session_id == before.agent_session_id, "ordinary resume lost v2 or native identity");
+        h.action(&h.parent, "close").await?;
+        println!("{}", json!({"case":"claude_v1_to_v2_resume","provider_turns":2,"strict_v2_negotiated":true,"native_id_unchanged":true,"transcript_preserved":true,"marker_recalled":true,"ordinary_resume_retains_v2":true}));
+        Ok(())
+    }.await;
+    if result.is_err() {
+        h.diagnostics("protocol resume failed")?;
+    }
+    let cleanup = h.finish().await;
+    result.and(cleanup)
+}
+
 /// Real ACP acceptance for the managed-workspace product flow. Credentials,
 /// repositories, agent homes and all model-written files are disposable.
 #[tokio::test]

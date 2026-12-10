@@ -3869,6 +3869,29 @@ impl Store {
         mcp: McpContext,
         external: Option<&crate::external_control::Command>,
     ) -> Result<ResumeRequest> {
+        self.request_resume_authorized_with_protocol(session_id, hat_id, mcp, external, None)
+    }
+
+    /// Resume with an explicit, persisted protocol preference and no MCP servers.
+    /// Refusals leave the saved preference unchanged; an accepted attach attempt
+    /// retains it even if the host subsequently fails, so a retry uses it again.
+    pub fn request_resume_using_protocol(
+        &self,
+        session_id: &str,
+        hat_id: &str,
+        protocol: hennery_proto::frames::AcpProtocolPreference,
+    ) -> Result<ResumeRequest> {
+        self.request_resume_authorized_with_protocol(session_id, hat_id, McpContext::NONE, None, Some(protocol))
+    }
+
+    pub(crate) fn request_resume_authorized_with_protocol(
+        &self,
+        session_id: &str,
+        hat_id: &str,
+        mcp: McpContext,
+        external: Option<&crate::external_control::Command>,
+        protocol: Option<hennery_proto::frames::AcpProtocolPreference>,
+    ) -> Result<ResumeRequest> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         if let Some(command) = external {
@@ -3930,7 +3953,7 @@ impl Store {
             &self.owner,
             session_id,
             "operator_resumed",
-            json!({}),
+            protocol.map_or_else(|| json!({}), |protocol| json!({"protocol": protocol})),
             &ts,
         )?);
         tx.execute(
@@ -3950,7 +3973,12 @@ impl Store {
             params![
                 self.owner,
                 session_id,
-                serde_json::to_string(&SessionConfig::default())?
+                // Transport preference is not an adapter setting. Preserve it
+                // when clearing model/mode/axes launch expectations.
+                serde_json::to_string(&SessionConfig {
+                    protocol: crate::background::requested_protocol(&tx, &self.owner, session_id)?,
+                    ..Default::default()
+                })?
             ],
         )?;
         let committed: Option<i64> = tx.query_row(
@@ -3967,6 +3995,23 @@ impl Store {
         let mut config = config;
         config.protocol = crate::background::requested_protocol(&tx, &self.owner, session_id)?;
         config.cache_retention = crate::usage::retention_in(&tx, &self.owner, session_id)?;
+        if let Some(protocol) = protocol {
+            config.protocol = protocol;
+            let selected = serde_json::to_value(protocol)?;
+            tx.execute(
+                "INSERT INTO session_attach_evidence(owner_id,session_id,attach_generation,requested_config)
+                 VALUES(?1,?2,0,?3)
+                 ON CONFLICT(owner_id,session_id) DO UPDATE SET
+                   requested_config=json_set(session_attach_evidence.requested_config,'$.protocol',?4)
+                 WHERE session_attach_evidence.owner_id = ?1",
+                params![
+                    self.owner,
+                    session_id,
+                    serde_json::to_string(&config)?,
+                    selected.as_str().expect("protocol string")
+                ],
+            )?;
+        }
         let (given, cut) = self.deliver_in(&tx, session_id, &host_id, &stored_hat, mcp, &ts)?;
         if let Some(command) = external {
             self.external_attach_in(&tx, command)?;

@@ -69,6 +69,14 @@ pub enum ExternalQueueScope {
 pub enum BackgroundWork {
     /// Missing telemetry is not an empty task list and cannot establish quiet.
     NotReported,
+    /// Counts for the current group, without task titles or identifiers.
+    /// Stale observations cannot establish that the session is quiet.
+    Reported {
+        active: u32,
+        done: u32,
+        all: u32,
+        stale: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]

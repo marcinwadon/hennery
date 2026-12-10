@@ -656,3 +656,7 @@ li.q-opt-reject { border-color:var(--st-attn); color:var(--st-attn); }
   .session-head .background-tasks summary { min-height:36px; display:flex; align-items:center; }
   .conv-title-row:has(.background-tasks) .waiting-navigation { grid-row:4; }
 }
+
+/* Resume actions use the session disclosure pattern above the composer. */
+.session-resume-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.session-resume-menu .session-menu-list { top:auto; bottom:calc(100% + 6px); }

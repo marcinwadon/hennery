@@ -252,7 +252,7 @@ external: number, external_scope: ExternalQueueScope, };
 
 export type ExternalQueueScope = "session" | "client";
 
-export type BackgroundWork = "not_reported";
+export type BackgroundWork = "not_reported" | { "reported": { active: number, done: number, all: number, stale: boolean, } };
 
 export type WorkContent = { last_message: WorkMessage | null,
 /**

@@ -3,6 +3,7 @@
 // "Resume and send"), and the header menu's park, close and delete. Every id
 // in a path is encoded: ids are server data, never trusted to be path-safe.
 import type { Client, RequestOptions } from './client'
+import type { ProtocolPreference } from '../lib/protocol'
 import type {
   CancelResponse,
   ConfigValue,
@@ -37,8 +38,8 @@ export function setConfig(client: Client, id: string, configId: string, value: C
 }
 
 /** `POST /api/sessions/{id}/resume` → 202 once the session has started again. */
-export function resume(client: Client, id: string): Promise<LifecycleResponse> {
-  return client.request<LifecycleResponse>('POST', `/api/sessions/${enc(id)}/resume`)
+export function resume(client: Client, id: string, protocol?: ProtocolPreference): Promise<LifecycleResponse> {
+  return client.request<LifecycleResponse>('POST', `/api/sessions/${enc(id)}/resume`, protocol === undefined ? undefined : { protocol })
 }
 
 /** `POST /api/sessions/{id}/park` → 202 once the session is parked. */

@@ -113,6 +113,45 @@
           "const": "not_reported",
           "description": "Missing telemetry is not an empty task list and cannot establish quiet.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Counts for the current group, without task titles or identifiers.\nStale observations cannot establish that the session is quiet.",
+          "properties": {
+            "reported": {
+              "properties": {
+                "active": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "all": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "done": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "stale": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "active",
+                "done",
+                "all",
+                "stale"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "reported"
+          ],
+          "type": "object"
         }
       ]
     },

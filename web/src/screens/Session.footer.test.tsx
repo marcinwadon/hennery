@@ -68,6 +68,43 @@ describe('SessionView: the footer of a session that is not running', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it.each([
+    ['parked', 'v1', 'ACP v1'],
+    ['closed', 'v2', 'ACP v2 (required)'],
+    ['failed', 'v2-v1', 'ACP v2 / v1 (allow fallback)'],
+  ] as const)('resumes an existing %s session immediately with %s', async (lifecycle, protocol, label) => {
+    const r = await show({ lifecycle })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume with…' }))
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    await waitFor(() => expect(r.changes()).toEqual(['POST /api/sessions/s1/resume']), WAIT)
+    const request = r.fetch.mock.calls.find(c => String(c[0]) === '/api/sessions/s1/resume')
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ protocol })
+    expect(screen.queryByRole('button', { name: label })).toBeNull()
+    await waitFor(() => expect(resumeButton()).toBeEnabled(), WAIT)
+    fireEvent.click(resumeButton())
+    await waitFor(() => expect(r.of('/api/sessions/s1/resume')).toHaveLength(2), WAIT)
+    const requests = r.fetch.mock.calls.filter(c => String(c[0]) === '/api/sessions/s1/resume')
+    expect(requests[1][1]?.body).toBeUndefined()
+  })
+
+  it('disables both resume actions while an explicit resume is pending', async () => {
+    await show({ lifecycle: 'parked' }, { resume: () => new Promise<Response>(() => {}) })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume with…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'ACP v2 (required)' }))
+    expect(screen.getByRole('button', { name: 'Resuming…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Resume with…' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'ACP v1' })).toBeNull()
+  })
+
+  it('dismisses the protocol actions with Escape and returns focus', async () => {
+    await show({ lifecycle: 'parked' })
+    const trigger = screen.getByRole('button', { name: 'Resume with…' })
+    fireEvent.click(trigger)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'ACP v1' }), { key: 'Escape' })
+    expect(trigger).toHaveFocus()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('the composer’s Resume and send queues through one collector request', async () => {
     const r = await show({ lifecycle: 'parked' }, { prompt: () => json({ queue_id: 'queued-resume' }, 202) })
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'later' } })
@@ -136,6 +173,7 @@ describe('SessionView: the footer of a session that is not running', () => {
     expect(text(bar)).toBe('The session is starting…')
     expect(bar?.querySelector('.spinner')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume with…' })).toBeNull()
   })
 
   it('an active session has no footer', async () => {
@@ -150,6 +188,7 @@ describe('SessionView: the footer of a session that is not running', () => {
     const link = screen.getByRole('link', { name: 'Start a new session in this project' })
     expect(link).toHaveAttribute('href', '/new?host=h1&cwd=%2Fsrv%2Fwork%2Fa+b%26c')
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume with…' })).toBeNull()
   })
 
   it.each([

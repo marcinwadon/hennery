@@ -4041,3 +4041,56 @@ fn an_image_file_another_owner_holds_stays_when_the_owners_row_goes() {
     assert_eq!(store.attachment_usage().unwrap().count, 0);
     assert!(has_file(&db, &sha(&img)), "another owner's image lost its file");
 }
+
+#[test]
+fn resume_can_change_protocol_without_replacing_the_native_session_or_history() {
+    use hennery_proto::frames::AcpProtocolPreference as P;
+    use hennery_sessions::store::ResumeRequest;
+    for protocol in [P::V1, P::V2, P::V2V1] {
+        let store = Store::open_in_memory().unwrap();
+        started(&store);
+        parked(&store, 2);
+        let before = store.events("s1", 0, 100).unwrap();
+        let ResumeRequest::Starting {
+            config,
+            agent_session_id,
+            ..
+        } = store.request_resume_using_protocol("s1", "hat-1", protocol).unwrap()
+        else {
+            panic!("expected resume");
+        };
+        assert_eq!(agent_session_id, "a1");
+        assert_eq!(config.protocol, protocol);
+        assert_eq!(store.find_session("s1").unwrap().unwrap().config.protocol, protocol);
+        let after = store.events("s1", 0, 100).unwrap();
+        assert_eq!(
+            serde_json::to_value(&after[..before.len()]).unwrap(),
+            serde_json::to_value(before).unwrap()
+        );
+        store.ingest("s1", 3, &SessionBody::session_started("r", "a1")).unwrap();
+        parked(&store, 4);
+        let ResumeRequest::Starting { config, .. } = store.request_resume("s1", "hat-1").unwrap() else {
+            panic!("expected next resume");
+        };
+        assert_eq!(config.protocol, protocol);
+    }
+}
+
+#[test]
+fn refused_resume_does_not_change_the_saved_protocol() {
+    use hennery_proto::frames::AcpProtocolPreference as P;
+    use hennery_sessions::store::ResumeRequest;
+    let store = Store::open_in_memory().unwrap();
+    started(&store);
+    assert!(matches!(
+        store.request_resume_using_protocol("s1", "hat-1", P::V2).unwrap(),
+        ResumeRequest::Busy(_)
+    ));
+    assert_eq!(store.find_session("s1").unwrap().unwrap().config.protocol, P::V1);
+    parked(&store, 2);
+    assert!(matches!(
+        store.request_resume_using_protocol("s1", "wrong", P::V2).unwrap(),
+        ResumeRequest::HatMismatch(_)
+    ));
+    assert_eq!(store.find_session("s1").unwrap().unwrap().config.protocol, P::V1);
+}

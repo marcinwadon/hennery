@@ -46,6 +46,7 @@ import '../styles/session.css'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hatList, hostList, namesOf } from '../api/names'
 import { resume, prompt } from '../api/turns'
+import type { ProtocolPreference } from '../lib/protocol'
 import { messageOf } from '../api/errors'
 import { commands } from '../lib/catalog'
 import { useSessionUsage } from '../hooks/useSessionUsage'
@@ -429,8 +430,8 @@ function SelectedSession({ id, summary, awaitSummary = false, tail = TAIL, timin
   const composerEmpty = useCallback(() => composer.current?.isEmpty() ?? true, [])
   // The view's one resume: the footer's Resume and the composer's "Resume
   // and send" both go through it.
-  const onResume = useCallback(async () => {
-    const answer = await resume(client, id)
+  const onResume = useCallback(async (protocol?: ProtocolPreference) => {
+    const answer = await resume(client, id, protocol)
     mcp.refresh()
     return answer
   }, [client, id, mcp.refresh])
