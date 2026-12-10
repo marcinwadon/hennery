@@ -4,6 +4,10 @@
 
 ## 0.13.0
 
+- Resume existing conversations with an explicit ACP v1, required v2, or v2/v1 fallback preference.
+- Apply hat ACP defaults to MCP child sessions and report background work counts.
+- Show readable conversation compaction updates with collapsed summaries.
+
 - Configure default expansion of tool calls and terminal output.
 - Keep ACP cursor metadata out of session transcripts.
 - Tag stdio MCP servers for ACP v2 sessions.

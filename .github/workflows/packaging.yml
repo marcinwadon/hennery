@@ -24,6 +24,7 @@ name: packaging
     - '!packaging/tests/test_ci_watch.py'
     - '!packaging/runtime_acceptance.py'
     - '!packaging/tests/test_runtime_acceptance.py'
+    - CHANGELOG.md
     - Cargo.toml
     - Cargo.lock
     - dist-workspace.toml
@@ -58,6 +59,7 @@ name: packaging
     - '!packaging/tests/test_ci_watch.py'
     - '!packaging/runtime_acceptance.py'
     - '!packaging/tests/test_runtime_acceptance.py'
+    - CHANGELOG.md
     - Cargo.toml
     - Cargo.lock
     - dist-workspace.toml
