@@ -185,6 +185,13 @@ and tested as such:
 - User turns render from the collector's `user_turn` events, including stored
   image attachments.
 - `plan` updates replace the step list (latest snapshot).
+- Adjacent tool calls and terminal evidence with the same known `turn_id`
+  share a tools disclosure, preserving their transcript order. Messages,
+  questions and turn boundaries end the group. Standalone terminals remain
+  individually collapsible. Settings → Conversation → Tools and terminal
+  output selects Collapsed (default) or Expanded for groups, tool details and
+  terminals. The preference is browser-local and shared across tabs. Manual
+  toggles survive streaming updates; changing the preference resets them.
 - Non-ACP session bodies and collector events render as dividers:
   `adapter_exited` (stderr excerpt behind a disclosure), `transcript_gap`,
   `turn_ended{interrupted}` and `turn_ended_synthesized` ("the turn was

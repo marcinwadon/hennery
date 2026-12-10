@@ -11,6 +11,7 @@ import IdleParkingSettings from '../components/IdleParkingSettings'
 import { DefaultsSettings } from '../components/HatDefaultsSummary'
 import { useResource } from '../hooks/useResource'
 import VersionInfo from '../components/VersionInfo'
+import TranscriptSettings from '../components/TranscriptSettings'
 import '../manage.css'
 import { Link } from '../router'
 
@@ -21,6 +22,7 @@ export default function Settings({ push, sessions }: { push: boolean; sessions: 
     <header className="manage-head"><h1>Settings</h1></header>
     <p className="manage-subtitle">Your account, browser and collector preferences.</p>
     <AccountSettings />
+    {sessions && <TranscriptSettings />}
     {sessions && <WorkspaceInventory />}
     {sessions && <p><Link to="/external-mcp">Manage external MCP client access</Link></p>}
     {push && <NotificationSettings push={push} sessions={sessions} />}
