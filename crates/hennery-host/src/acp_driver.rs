@@ -531,6 +531,16 @@ fn wire_request(mut request: UntypedMessage, version: u16) -> agent_client_proto
     if version != 2 {
         return Ok(request);
     }
+    if matches!(request.method.as_str(), "session/new" | "session/load")
+        && let Some(servers) = request.params.get_mut("mcpServers").and_then(Value::as_array_mut)
+    {
+        // ACP v1 leaves stdio untagged; v2 requires an explicit transport.
+        for server in servers {
+            if server.get("type").is_none() && server.get("command").is_some() {
+                server["type"] = json!("stdio");
+            }
+        }
+    }
     match request.method.as_str() {
         "session/load" => request.method = "session/resume".into(),
         "session/set_config_option" => {
@@ -1004,6 +1014,26 @@ mod tests {
                 .is_err()
         );
         task.abort();
+    }
+
+    #[test]
+    fn session_mcp_stdio_uses_the_negotiated_protocol() {
+        let servers = json!([
+            {"type":"http","name":"remote","url":"https://example.test/mcp","headers":[]},
+            {"name":"local","command":"/usr/bin/example-mcp","args":["serve"],"env":[{"name":"MODE","value":"test"}]}
+        ]);
+        for method in ["session/new", "session/load"] {
+            let params = json!({"sessionId":"s","cwd":"/tmp","mcpServers":servers,"_meta":{"type":"keep"}});
+            let v1 = wire_request(UntypedMessage::new(method, params.clone()).unwrap(), 1).unwrap();
+            assert_eq!(v1.params, params);
+            let v2 = wire_request(UntypedMessage::new(method, params.clone()).unwrap(), 2).unwrap();
+            let mut expected = params;
+            expected["mcpServers"][1]["type"] = json!("stdio");
+            assert_eq!(v2.params, expected);
+            for server in v2.params["mcpServers"].as_array().unwrap() {
+                serde_json::from_value::<agent_client_protocol::v2::schema::McpServer>(server.clone()).unwrap();
+            }
+        }
     }
 
     #[test]
