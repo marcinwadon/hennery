@@ -29,9 +29,11 @@ use std::collections::{HashMap, HashSet};
 /// The key of the preamble group in item ids.
 pub const PREAMBLE: &str = "start";
 
-/// ACP updates that make no item: each is served elsewhere (the catalogue,
-/// the session list) and none breaks a chunk run.
-pub const SILENT_UPDATES: [&str; 7] = [
+/// ACP metadata updates that make no transcript item and do not break a
+/// chunk run. Cursor anchors/capabilities describe protocol positions, not
+/// conversation content; their raw events remain available in storage.
+pub const SILENT_UPDATES: [&str; 8] = [
+    "cursor_update",
     "state_update",
     "replay_complete",
     "available_commands_update",

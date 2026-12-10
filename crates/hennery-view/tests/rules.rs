@@ -671,6 +671,29 @@ fn the_sessions_own_state_makes_no_item() {
 }
 
 #[test]
+fn cursor_metadata_does_not_render_or_interrupt_message_chunks() {
+    let mut cursor = acp(
+        2,
+        json!({
+            "sessionUpdate":"cursor_update", "cursorId":"before:message-1",
+            "capabilities":{"fork":{}},
+            "anchor":{"type":"user_message","messageId":"message-1","position":"before"}
+        }),
+    );
+    cursor.body["indexed"]["acp_protocol"] = json!(2);
+    let items = fold(
+        &[
+            chunk(1, "agent_message_chunk", "hello "),
+            cursor,
+            chunk(3, "agent_message_chunk", "world"),
+        ],
+        &none,
+    );
+    assert_eq!(kinds(&items), ["message"]);
+    assert_eq!(text(&items[0]), "hello world");
+}
+
+#[test]
 fn a_user_turn_carries_its_images_as_attachments() {
     let sha = "a".repeat(64);
     let items = fold(
