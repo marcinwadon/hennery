@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.13.0
+
+- Configure default expansion of tool calls and terminal output.
+- Keep ACP cursor metadata out of session transcripts.
+- Tag stdio MCP servers for ACP v2 sessions.
+- Advance memory activity tracking past inputs that cannot be verified.
+
 ## 0.12.1
 
 - Update p521 and its ECDSA dependency to address RUSTSEC-2026-0662.
