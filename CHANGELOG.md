@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-## 0.12.0
+## 0.12.1
+
+- Update p521 and its ECDSA dependency to address RUSTSEC-2026-0662.
+- 0.12.0 was tagged but never published: the fresh advisory audit blocked
+  publication before any channel wrote a release.
 
 - Update managed Claude ACP to 0.115.1 with Agent SDK 0.3.337, and Codex CLI
   to 0.175.0. Live runtime acceptance was explicitly waived for this update;
