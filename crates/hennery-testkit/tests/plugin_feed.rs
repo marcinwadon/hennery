@@ -345,6 +345,91 @@ impl World {
 }
 
 #[test]
+fn orphaned_peer_inputs_do_not_block_bounded_feed_progress() {
+    let w = World::new(true);
+    w.session("recipient", "host", &w.hat);
+    w.turn("recipient", "orphan", 2, TurnOutcome::Completed);
+    w.core(|tx| {
+        tx.execute("UPDATE events SET body=json_set(body,'$.origin',json_object('kind','peer','session_id','deleted-sender','operation_id','lost-receipt')) WHERE kind='user_turn'", []).unwrap();
+    });
+    w.session("unrelated", "host", &w.hat);
+    w.turn("unrelated", "healthy", 2, TurnOutcome::Completed);
+    let reopened = Store::open(&w.path).unwrap();
+    let first = reopened
+        .activity_page(&w.token, None, 1)
+        .expect("an orphaned peer input must not poison the feed");
+    assert!(first.items.is_empty(), "unverified peer text must never be published");
+    assert!(first.has_more);
+    let next = reopened.activity_page(&w.token, Some(&first.next_cursor), 1).unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert!(serde_json::to_string(&next).unwrap().contains("healthy"));
+    assert!(!serde_json::to_string(&next).unwrap().contains("lost-receipt"));
+    assert!(!next.has_more);
+    assert!(
+        reopened
+            .activity_page(&w.token, Some(&next.next_cursor), 1)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    w.core(|tx| {
+        tx.execute("DROP TABLE peer_messages", []).unwrap();
+    });
+    assert!(
+        reopened.activity_page(&w.token, None, 1).is_err(),
+        "a storage failure must not be mistaken for absent provenance"
+    );
+}
+
+#[test]
+fn deleting_peer_sender_does_not_poison_recipient_or_unrelated_activity() {
+    let w = World::new(true);
+    w.session("sender", "host", &w.hat);
+    w.session("recipient", "host", &w.hat);
+    w.turn("recipient", "peer-turn", 2, TurnOutcome::Completed);
+    w.core(|tx| {
+        tx.execute("UPDATE events SET body=json_set(body,'$.origin',json_object('kind','peer','session_id','sender','operation_id','peer-op')) WHERE kind='user_turn'", []).unwrap();
+        tx.execute("INSERT INTO session_operations(owner_id,caller_id,operation_key,operation_id,digest,tool,child_id,state,turn_id) VALUES (?1,'sender','key','peer-op','digest','session_send','recipient','awaiting_reconciliation','peer-turn')", [w.sessions.owner_id()]).unwrap();
+        tx.execute("INSERT INTO peer_messages(owner_id,source_id,request_key,target_id,hat_id,revision,epoch,digest,operation_id) VALUES (?1,'sender','key','recipient',?2,1,0,'digest','peer-op')", params![w.sessions.owner_id(),w.hat]).unwrap();
+    });
+    let before = w.sessions.activity_page(&w.token, None, 20).unwrap();
+    assert_eq!(before.items.len(), 1);
+    assert!(matches!(
+        &before.items[0].provenance[0],
+        Provenance::Source {
+            origin: InputOrigin::Peer { .. },
+            ..
+        }
+    ));
+    w.sessions.close_now("sender").unwrap();
+    w.sessions.delete_session("sender", None).unwrap();
+    w.session("unrelated", "host", &w.hat);
+    w.turn("unrelated", "healthy", 2, TurnOutcome::Completed);
+    let reopened = Store::open(&w.path).unwrap();
+    let after = reopened
+        .activity_page(&w.token, None, 20)
+        .expect("sender deletion must not stop synchronization");
+    assert!(
+        after
+            .items
+            .iter()
+            .any(|i| matches!(i.body, ActivityBody::SessionRemoved))
+    );
+    assert!(
+        after
+            .items
+            .iter()
+            .any(|i| matches!(&i.body, ActivityBody::CompletedTurn { turn_id, .. } if turn_id == "healthy"))
+    );
+    assert!(
+        !after
+            .items
+            .iter()
+            .any(|i| matches!(&i.body, ActivityBody::CompletedTurn { turn_id, .. } if turn_id == "peer-turn"))
+    );
+}
+
+#[test]
 fn operator_origin_is_durable_and_does_not_come_from_delimiters() {
     let w = World::new(true);
     w.session("session", "host", &w.hat);
@@ -634,13 +719,8 @@ fn unsupported_production_origins_and_differential_stored_origins_fail_closed() 
             tx.execute("UPDATE events SET body=?1 WHERE kind='user_turn'", [body])
                 .unwrap();
         });
-        let result = w.sessions.activity_page(&w.token, None, 20);
-        assert_eq!(
-            result.is_ok(),
-            allowed,
-            "origin {origin}: {}",
-            result.err().map(|e| e.to_string()).unwrap_or_default()
-        );
+        let result = w.sessions.activity_page(&w.token, None, 20).unwrap();
+        assert_eq!(!result.items.is_empty(), allowed, "origin {origin}");
     }
 }
 
