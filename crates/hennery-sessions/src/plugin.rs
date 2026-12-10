@@ -156,7 +156,12 @@ impl Store {
         let mut bytes = 0usize;
         let mut has_more = candidates.len() > limit;
         for candidate in candidates.into_iter().take(limit) {
-            let item = self.project_in(&tx, &grant, &candidate)?;
+            let Some(item) = self.project_in(&tx, &grant, &candidate)? else {
+                // Missing provenance excludes this input, not the whole feed.
+                // Count it against the candidate bound and durably move past it.
+                next = candidate.event_id;
+                continue;
+            };
             let weight = serde_json::to_vec(&item)?.len();
             if bytes.saturating_add(weight) > PAGE_BYTES - 2048 {
                 has_more = true;
@@ -183,23 +188,32 @@ impl Store {
         Ok(page)
     }
 
-    fn project_in(&self, core: &Transaction<'_>, grant: &Grant, candidate: &Candidate) -> Result<PluginActivityItem> {
+    fn project_in(
+        &self,
+        core: &Transaction<'_>,
+        grant: &Grant,
+        candidate: &Candidate,
+    ) -> Result<Option<PluginActivityItem>> {
         let mut provenance = Vec::new();
         let body = match candidate.kind.as_str() {
             "session_deleted" => ActivityBody::SessionRemoved,
             "hat_reassigned" => ActivityBody::SourceReset,
             "turn_ended" => {
-                let start = candidate.start.context("unsupported input origin")?;
-                let turn = candidate.turn.as_ref().context("unsupported input origin")?;
+                let (Some(start), Some(turn)) = (candidate.start, candidate.turn.as_ref()) else {
+                    return Ok(None);
+                };
                 let raw:String=core.query_row("SELECT body FROM events WHERE owner_id = ?1 AND session_id = ?2 AND event_id = ?3 AND kind = 'user_turn' AND applied = 1",params![self.owner_id(),candidate.session_id,start],|r|r.get(0))?;
                 // Decode the original bytes, before Value could erase duplicate
-                // authority keys. Historical/missing or delegated input fails closed.
-                let input: OperatorInput =
-                    serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("unsupported input origin"))?;
-                ensure!(
-                    self.verified_input_in(core, &input.origin, &candidate.session_id, turn)? && input.turn_id == *turn,
-                    "unsupported input origin"
-                );
+                // authority keys. Reject unsupported inputs without poisoning
+                // unrelated activity; SQL failures still abort the request.
+                let Ok(input) = serde_json::from_str::<OperatorInput>(&raw) else {
+                    return Ok(None);
+                };
+                if input.turn_id != *turn
+                    || !self.verified_input_in(core, &input.origin, &candidate.session_id, turn)?
+                {
+                    return Ok(None);
+                }
                 let mut user = Assembly::new(ASSEMBLY_BYTES);
                 let mut assistant = Assembly::new(ASSEMBLY_BYTES);
                 // User text is sourced from the typed collector fact; the view
@@ -284,13 +298,13 @@ impl Store {
             }
             _ => anyhow::bail!("unsupported activity event"),
         };
-        Ok(PluginActivityItem {
+        Ok(Some(PluginActivityItem {
             event_key: format!("{}:{}", grant.epoch, candidate.event_id),
             session_id: candidate.session_id.clone(),
             namespace_epoch: grant.epoch.clone(),
             provenance,
             body,
-        })
+        }))
     }
 
     pub fn source_inventory(

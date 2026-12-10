@@ -252,6 +252,15 @@ historical records proven to precede delegated-input support may use the
 existing operator-only migration rule. The feed cannot ship delegated input
 support before that typed contract exists.
 
+Availability amendment (2026-12-10): rejecting an input's provenance excludes
+that completed turn from the activity feed; it must not reject an entire page.
+This includes historical peer inputs whose message receipts were removed when
+the sender was deleted. Never reconstruct their authority or publish their text
+as verified evidence. Advance the cursor past excluded candidates, counting
+them against the existing candidate limit. An empty page may therefore have
+`has_more=true`. Storage/query failures still fail the request and do not
+advance the cursor. Session removal and scope reset items remain deliverable.
+
 The grant starts at registration's committed-event high-water mark; no
 historical backfill by default. New completed turns only, not failed/cancelled
 turns. Data comes from committed typed turn facts and `hennery-view`, not a
