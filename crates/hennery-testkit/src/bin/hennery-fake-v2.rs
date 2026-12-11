@@ -68,7 +68,7 @@ fn main() {
         let result = match method {
             "initialize" => {
                 if native {
-                    json!({"protocolVersion":2,"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.0"},"capabilities":{"session":{}}})
+                    json!({"protocolVersion":2,"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.1"},"capabilities":{"session":{}}})
                 } else if selected == 1 {
                     json!({"protocolVersion":1,"agentCapabilities":{}})
                 } else {

@@ -332,7 +332,10 @@ impl Drop for NativeDelivery {
 fn native_claude(response: &Value) -> bool {
     // Expand only after testing the native delivery contract on that release.
     response.pointer("/info/name").and_then(Value::as_str) == Some("@agentclientprotocol/claude-agent-acp")
-        && response.pointer("/info/version").and_then(Value::as_str) == Some("0.115.0")
+        && matches!(
+            response.pointer("/info/version").and_then(Value::as_str),
+            Some("0.115.0" | "0.115.1")
+        )
         && response.pointer("/_meta/steering/supported").and_then(Value::as_bool) != Some(true)
 }
 
@@ -837,7 +840,7 @@ mod tests {
                 .await
         });
         let request = read(&mut reader).await;
-        write(&mut writer, json!({"jsonrpc":"2.0","id":request["id"],"result":{"protocolVersion":2,"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.0"},"capabilities":{"session":{}}}})).await;
+        write(&mut writer, json!({"jsonrpc":"2.0","id":request["id"],"result":{"protocolVersion":2,"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.1"},"capabilities":{"session":{}}}})).await;
         assert!(init.await.unwrap().is_ok());
         assert!(driver.native_steering());
         assert!(driver.retry_v1().is_none());
@@ -904,14 +907,33 @@ mod tests {
     }
 
     #[test]
+    fn managed_claude_pin_has_a_native_v2_steering_strategy() {
+        let manifest: Value = serde_json::from_str(include_str!("../manifest.json")).unwrap();
+        let claude = &manifest["adapters"]["claude"];
+        assert!(
+            native_claude(&json!({"info": {
+                "name": claude["package"], "version": claude["version"]
+            }})),
+            "audit native v2 steering when changing the managed Claude pin"
+        );
+    }
+
+    #[test]
     fn native_claude_is_an_exact_verified_identity_not_a_generic_v2_assumption() {
         assert!(native_claude(
             &json!({"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.0"}})
+        ));
+        assert!(native_claude(
+            &json!({"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.1"}})
+        ));
+        assert!(!native_claude(
+            &json!({"info":{"name":"@agentclientprotocol/claude-agent-acp","version":"0.115.1"},"_meta":{"steering":{"supported":true}}})
         ));
         for (name, version) in [
             ("fixture", "0.115.0"),
             ("@agentclientprotocol/claude-agent-acp", "0.109.0"),
             ("@agentclientprotocol/claude-agent-acp", "0.116.0"),
+            ("@agentclientprotocol/claude-agent-acp", "0.115.2"),
         ] {
             assert!(!native_claude(&json!({"info":{"name":name,"version":version}})));
         }
