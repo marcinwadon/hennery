@@ -23,7 +23,7 @@ hennery-kernel.workspace = true
 hex.workspace = true
 libc = "0.2"
 reqwest.workspace = true
-rcgen = "=0.14.10"
+rcgen = "=0.14.12"
 rustls.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 serde.workspace = true

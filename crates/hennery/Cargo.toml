@@ -19,7 +19,7 @@ libc = "0.2"
 openssl.workspace = true
 # `doctor`'s requests to the collector (plan 7d-ii): the host's own client.
 reqwest.workspace = true
-rcgen = "=0.14.10"
+rcgen = "=0.14.12"
 rustls.workspace = true
 hennery-gateway.workspace = true
 hennery-host.workspace = true
