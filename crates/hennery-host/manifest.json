@@ -1,84 +1,84 @@
 {
   "schema": 1,
   "node": {
-    "version": "24.23.0",
+    "version": "24.24.0",
     "platforms": {
       "darwin-arm64": {
-        "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-darwin-arm64.tar.gz",
-        "sha256": "fceeebf57c1f4f18aa6aa92114e60e3a55fa8a31210fffac52a2886b24a957c6",
-        "archive_size": 53173205,
-        "node_size": 122786048
+        "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz",
+        "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+        "archive_size": 53188409,
+        "node_size": 122846176
       },
       "linux-arm64": {
-        "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.gz",
-        "sha256": "bf65da170e4379961830989f2ae8e56cc537797ff836568da955ea66a267a7fd",
-        "archive_size": 58175392,
-        "node_size": 123451560
+        "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz",
+        "sha256": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8",
+        "archive_size": 58151492,
+        "node_size": 123456600
       },
       "linux-x64": {
-        "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.gz",
-        "sha256": "87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a",
-        "archive_size": 58497812,
-        "node_size": 126911176
+        "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz",
+        "sha256": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+        "archive_size": 58536341,
+        "node_size": 126954960
       }
     }
   },
   "adapters": {
     "claude": {
       "package": "@agentclientprotocol/claude-agent-acp",
-      "version": "0.115.1",
+      "version": "0.118.0",
       "entry": "node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
       "platforms": {
         "darwin-arm64": [
           {
             "path": "node_modules/@agentclientprotocol/claude-agent-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.1.tgz",
-            "integrity": "sha512-cPQk16FP5D5vEpDrvbUr6tyAe7bZnkIYjvDbiQj0uY1CVcIbZoFwLcfQ51m9RJq+XzkwNeEbSXI1026LTyy+Tw==",
-            "archive_size": 945079,
-            "unpacked_size": 3564291
+            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.118.0.tgz",
+            "integrity": "sha512-DCwsLkDU8hkl3uBw1rBtUOht0P1VcySlaC7+quGwYFQF4lwFmraqqLorVMXr917uX2myGLfiBcH2xK9iKf1WrA==",
+            "archive_size": 1009457,
+            "unpacked_size": 3834693
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.337.tgz",
-            "integrity": "sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==",
-            "archive_size": 1585874,
-            "unpacked_size": 5353644
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.348.tgz",
+            "integrity": "sha512-AAZP9mU9n9QK+OxT2EOkEke7tpShD+Bo/S7TA+/+7BADBv4EQw6Co5eFPvqrUNQVZjN0TZhB4+XCaZpE9Dp4zw==",
+            "archive_size": 1594263,
+            "unpacked_size": 5369563
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.337.tgz",
-            "integrity": "sha512-elshmmBZ3tSdCzxf44MX9erd3Xb52+ciPdv0YaxHXzOZjKocsvJNOoVn40DVqpI5D2HYmkqtEGmiYiBUg1EBdg==",
-            "archive_size": 186567869,
-            "unpacked_size": 412399816,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.348.tgz",
+            "integrity": "sha512-gfjtGlYeAXv1lqM7T3cSC0GWC3qVFdOd3nj66zCjRBo2PG40WdPZPS6aV+fJD6JdE+e8zKseI57qfVtotC1XYg==",
+            "archive_size": 154501188,
+            "unpacked_size": 327151752,
             "cli": true
           },
           {
             "path": "node_modules/@anthropic-ai/sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.18.0.tgz",
-            "integrity": "sha512-cnCZvaAgQy/Z4TPemno9sLqdt0MN9BEdEUx53ULrerYNpqtIWjGe+32f772zL+hJryxV18T4eK8MFXHc5qqNeQ==",
-            "archive_size": 3279973,
-            "unpacked_size": 20256090
+            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.21.0.tgz",
+            "integrity": "sha512-9hYt+VatxGY+JGHesj7HWZ8UIi42o0uXMrJdVISjrmye/XnquLUIm2wowj33yeMN6X8DDxeAFCeRNz0J+MStbw==",
+            "archive_size": 3516434,
+            "unpacked_size": 21923057
           },
           {
             "path": "node_modules/@babel/runtime",
-            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.17.tgz",
-            "integrity": "sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==",
-            "archive_size": 55910,
-            "unpacked_size": 249714
+            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.20.tgz",
+            "integrity": "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ==",
+            "archive_size": 56189,
+            "unpacked_size": 250382
           },
           {
             "path": "node_modules/@hono/node-server",
-            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz",
-            "integrity": "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==",
-            "archive_size": 38576,
-            "unpacked_size": 141860
+            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.13.tgz",
+            "integrity": "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==",
+            "archive_size": 38966,
+            "unpacked_size": 144044
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
@@ -299,10 +299,10 @@
           },
           {
             "path": "node_modules/express-rate-limit",
-            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
-            "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
-            "archive_size": 33371,
-            "unpacked_size": 157607
+            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.6.tgz",
+            "integrity": "sha512-dJhOEVq65pkGdDvM1sw/w8FbZTC+zvbfK53sW/7wXLnIaNw6p9lD9R5jz87T1XAyOKrxU8ICDlibW9VvlZ9p4Q==",
+            "archive_size": 33943,
+            "unpacked_size": 160325
           },
           {
             "path": "node_modules/express/node_modules/content-type",
@@ -397,10 +397,10 @@
           },
           {
             "path": "node_modules/hono",
-            "url": "https://registry.npmjs.org/hono/-/hono-4.13.24.tgz",
-            "integrity": "sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==",
-            "archive_size": 251029,
-            "unpacked_size": 1321013
+            "url": "https://registry.npmjs.org/hono/-/hono-4.13.27.tgz",
+            "integrity": "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==",
+            "archive_size": 251293,
+            "unpacked_size": 1322550
           },
           {
             "path": "node_modules/http-errors",
@@ -600,10 +600,10 @@
           },
           {
             "path": "node_modules/qs",
-            "url": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
-            "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
-            "archive_size": 92904,
-            "unpacked_size": 459008
+            "url": "https://registry.npmjs.org/qs/-/qs-6.17.2.tgz",
+            "integrity": "sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==",
+            "archive_size": 118230,
+            "unpacked_size": 581365
           },
           {
             "path": "node_modules/range-parser",
@@ -791,53 +791,53 @@
         "linux-arm64": [
           {
             "path": "node_modules/@agentclientprotocol/claude-agent-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.1.tgz",
-            "integrity": "sha512-cPQk16FP5D5vEpDrvbUr6tyAe7bZnkIYjvDbiQj0uY1CVcIbZoFwLcfQ51m9RJq+XzkwNeEbSXI1026LTyy+Tw==",
-            "archive_size": 945079,
-            "unpacked_size": 3564291
+            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.118.0.tgz",
+            "integrity": "sha512-DCwsLkDU8hkl3uBw1rBtUOht0P1VcySlaC7+quGwYFQF4lwFmraqqLorVMXr917uX2myGLfiBcH2xK9iKf1WrA==",
+            "archive_size": 1009457,
+            "unpacked_size": 3834693
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.337.tgz",
-            "integrity": "sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==",
-            "archive_size": 1585874,
-            "unpacked_size": 5353644
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.348.tgz",
+            "integrity": "sha512-AAZP9mU9n9QK+OxT2EOkEke7tpShD+Bo/S7TA+/+7BADBv4EQw6Co5eFPvqrUNQVZjN0TZhB4+XCaZpE9Dp4zw==",
+            "archive_size": 1594263,
+            "unpacked_size": 5369563
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.337.tgz",
-            "integrity": "sha512-BV8IEFrtRf4IfE3iTonXOcSGGb7ofZqDKzXIMFBU+gzfygTTk5lk8nGG00/o2iPoTp/fvjdapfEv9/cF+/ickQ==",
-            "archive_size": 194088945,
-            "unpacked_size": 411101269,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.348.tgz",
+            "integrity": "sha512-4nRvsKowPJDvvJd93L8K8IR/nySN5IROp2LGZyflRz2TEs2PEY2MAs50yL5VdsibQ9eXQ0Z7FV+moRCeZMw5UQ==",
+            "archive_size": 164173871,
+            "unpacked_size": 337504493,
             "cli": true
           },
           {
             "path": "node_modules/@anthropic-ai/sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.18.0.tgz",
-            "integrity": "sha512-cnCZvaAgQy/Z4TPemno9sLqdt0MN9BEdEUx53ULrerYNpqtIWjGe+32f772zL+hJryxV18T4eK8MFXHc5qqNeQ==",
-            "archive_size": 3279973,
-            "unpacked_size": 20256090
+            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.21.0.tgz",
+            "integrity": "sha512-9hYt+VatxGY+JGHesj7HWZ8UIi42o0uXMrJdVISjrmye/XnquLUIm2wowj33yeMN6X8DDxeAFCeRNz0J+MStbw==",
+            "archive_size": 3516434,
+            "unpacked_size": 21923057
           },
           {
             "path": "node_modules/@babel/runtime",
-            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.17.tgz",
-            "integrity": "sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==",
-            "archive_size": 55910,
-            "unpacked_size": 249714
+            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.20.tgz",
+            "integrity": "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ==",
+            "archive_size": 56189,
+            "unpacked_size": 250382
           },
           {
             "path": "node_modules/@hono/node-server",
-            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz",
-            "integrity": "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==",
-            "archive_size": 38576,
-            "unpacked_size": 141860
+            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.13.tgz",
+            "integrity": "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==",
+            "archive_size": 38966,
+            "unpacked_size": 144044
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
@@ -1058,10 +1058,10 @@
           },
           {
             "path": "node_modules/express-rate-limit",
-            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
-            "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
-            "archive_size": 33371,
-            "unpacked_size": 157607
+            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.6.tgz",
+            "integrity": "sha512-dJhOEVq65pkGdDvM1sw/w8FbZTC+zvbfK53sW/7wXLnIaNw6p9lD9R5jz87T1XAyOKrxU8ICDlibW9VvlZ9p4Q==",
+            "archive_size": 33943,
+            "unpacked_size": 160325
           },
           {
             "path": "node_modules/express/node_modules/content-type",
@@ -1156,10 +1156,10 @@
           },
           {
             "path": "node_modules/hono",
-            "url": "https://registry.npmjs.org/hono/-/hono-4.13.24.tgz",
-            "integrity": "sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==",
-            "archive_size": 251029,
-            "unpacked_size": 1321013
+            "url": "https://registry.npmjs.org/hono/-/hono-4.13.27.tgz",
+            "integrity": "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==",
+            "archive_size": 251293,
+            "unpacked_size": 1322550
           },
           {
             "path": "node_modules/http-errors",
@@ -1359,10 +1359,10 @@
           },
           {
             "path": "node_modules/qs",
-            "url": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
-            "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
-            "archive_size": 92904,
-            "unpacked_size": 459008
+            "url": "https://registry.npmjs.org/qs/-/qs-6.17.2.tgz",
+            "integrity": "sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==",
+            "archive_size": 118230,
+            "unpacked_size": 581365
           },
           {
             "path": "node_modules/range-parser",
@@ -1550,53 +1550,53 @@
         "linux-x64": [
           {
             "path": "node_modules/@agentclientprotocol/claude-agent-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.1.tgz",
-            "integrity": "sha512-cPQk16FP5D5vEpDrvbUr6tyAe7bZnkIYjvDbiQj0uY1CVcIbZoFwLcfQ51m9RJq+XzkwNeEbSXI1026LTyy+Tw==",
-            "archive_size": 945079,
-            "unpacked_size": 3564291
+            "url": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.118.0.tgz",
+            "integrity": "sha512-DCwsLkDU8hkl3uBw1rBtUOht0P1VcySlaC7+quGwYFQF4lwFmraqqLorVMXr917uX2myGLfiBcH2xK9iKf1WrA==",
+            "archive_size": 1009457,
+            "unpacked_size": 3834693
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.337.tgz",
-            "integrity": "sha512-hYyN5haRBmiYwIoGeOfpZ7NiboSXBk7rK1rUwzIMagiLXqJEiCjIw5ifZzg1OwhFwdSEcPnDJbX5vTuUq7QIyQ==",
-            "archive_size": 1585874,
-            "unpacked_size": 5353644
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.348.tgz",
+            "integrity": "sha512-AAZP9mU9n9QK+OxT2EOkEke7tpShD+Bo/S7TA+/+7BADBv4EQw6Co5eFPvqrUNQVZjN0TZhB4+XCaZpE9Dp4zw==",
+            "archive_size": 1594263,
+            "unpacked_size": 5369563
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.337.tgz",
-            "integrity": "sha512-4O0BKnqie2cr4Ey2KT3s5jwt7xHVz+qTWcqSJ8tNyiSr2p0DJbxcoHwT8neP+5+KV75kjN+UixBCpXPdcWe/4w==",
-            "archive_size": 196161342,
-            "unpacked_size": 428307509,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.348.tgz",
+            "integrity": "sha512-+ZI80H9r/FPMHdvYJXFK4pEUUFJYoiOPZoQTRuS1X5YailQn7FzvcFvdu5fHJw6OVHduPw3HE8QEPtU8a8nGZA==",
+            "archive_size": 159946309,
+            "unpacked_size": 314901837,
             "cli": true
           },
           {
             "path": "node_modules/@anthropic-ai/sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.18.0.tgz",
-            "integrity": "sha512-cnCZvaAgQy/Z4TPemno9sLqdt0MN9BEdEUx53ULrerYNpqtIWjGe+32f772zL+hJryxV18T4eK8MFXHc5qqNeQ==",
-            "archive_size": 3279973,
-            "unpacked_size": 20256090
+            "url": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.21.0.tgz",
+            "integrity": "sha512-9hYt+VatxGY+JGHesj7HWZ8UIi42o0uXMrJdVISjrmye/XnquLUIm2wowj33yeMN6X8DDxeAFCeRNz0J+MStbw==",
+            "archive_size": 3516434,
+            "unpacked_size": 21923057
           },
           {
             "path": "node_modules/@babel/runtime",
-            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.17.tgz",
-            "integrity": "sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==",
-            "archive_size": 55910,
-            "unpacked_size": 249714
+            "url": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.20.tgz",
+            "integrity": "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ==",
+            "archive_size": 56189,
+            "unpacked_size": 250382
           },
           {
             "path": "node_modules/@hono/node-server",
-            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz",
-            "integrity": "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==",
-            "archive_size": 38576,
-            "unpacked_size": 141860
+            "url": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.13.tgz",
+            "integrity": "sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==",
+            "archive_size": 38966,
+            "unpacked_size": 144044
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
@@ -1817,10 +1817,10 @@
           },
           {
             "path": "node_modules/express-rate-limit",
-            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
-            "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
-            "archive_size": 33371,
-            "unpacked_size": 157607
+            "url": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.6.tgz",
+            "integrity": "sha512-dJhOEVq65pkGdDvM1sw/w8FbZTC+zvbfK53sW/7wXLnIaNw6p9lD9R5jz87T1XAyOKrxU8ICDlibW9VvlZ9p4Q==",
+            "archive_size": 33943,
+            "unpacked_size": 160325
           },
           {
             "path": "node_modules/express/node_modules/content-type",
@@ -1915,10 +1915,10 @@
           },
           {
             "path": "node_modules/hono",
-            "url": "https://registry.npmjs.org/hono/-/hono-4.13.24.tgz",
-            "integrity": "sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg==",
-            "archive_size": 251029,
-            "unpacked_size": 1321013
+            "url": "https://registry.npmjs.org/hono/-/hono-4.13.27.tgz",
+            "integrity": "sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==",
+            "archive_size": 251293,
+            "unpacked_size": 1322550
           },
           {
             "path": "node_modules/http-errors",
@@ -2118,10 +2118,10 @@
           },
           {
             "path": "node_modules/qs",
-            "url": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
-            "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
-            "archive_size": 92904,
-            "unpacked_size": 459008
+            "url": "https://registry.npmjs.org/qs/-/qs-6.17.2.tgz",
+            "integrity": "sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==",
+            "archive_size": 118230,
+            "unpacked_size": 581365
           },
           {
             "path": "node_modules/range-parser",
@@ -2310,37 +2310,37 @@
     },
     "codex": {
       "package": "@agentclientprotocol/codex-acp",
-      "version": "2.13.0",
+      "version": "2.16.0",
       "entry": "node_modules/@agentclientprotocol/codex-acp/dist/index.js",
       "platforms": {
         "darwin-arm64": [
           {
             "path": "node_modules/@agentclientprotocol/codex-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.13.0.tgz",
-            "integrity": "sha512-qOQd2/H2o7vILcjkSome6njdXgBym5wg8csZCucDuPzgyuy4zkLpuGjrgM+XvpkLEt7zEizXg8bMKOhXhsV4ZQ==",
-            "archive_size": 455352,
-            "unpacked_size": 2373119
+            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.16.0.tgz",
+            "integrity": "sha512-f5s88idNuplfN+nIULVmw3tqGGUlJZQ9gMaprpFOksb+KCx9HJ1BmRKv6XhJ67I3Fw4qVctNWO5W9gxpwKcJ0w==",
+            "archive_size": 480039,
+            "unpacked_size": 2468364
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@openai/codex",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0.tgz",
-            "integrity": "sha512-sKjmKQxqx9+m5pQGuh1jfEQpr9J2e5mDd12tIeppLpQmNMVOeNBaX/fjUxzMEw5IXtIBod/HMCQxezB2nNn7pw==",
-            "archive_size": 4872,
-            "unpacked_size": 13559
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0.tgz",
+            "integrity": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
+            "archive_size": 4956,
+            "unpacked_size": 13706
           },
           {
             "path": "node_modules/@openai/codex-darwin-arm64",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-darwin-arm64.tgz",
-            "integrity": "sha512-+v4q0Nr+JAyyqrJGOcQGmJ64Tqcg7FK7bw2XnMNQQ6AGRxwaMUuXi4p9HUjfuC9C31ddnGrfVuiYftQq/QEQ1g==",
-            "archive_size": 138533890,
-            "unpacked_size": 365121870,
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-darwin-arm64.tgz",
+            "integrity": "sha512-q28a5045JXJ76XC+YkT/YdBg3Ua9VkycXxhK2YEO41FeTWoFA/Vypsd2xpfp6//+k8oQp9c+Enhkb0IesB0yQg==",
+            "archive_size": 144187423,
+            "unpacked_size": 379619742,
             "cli": true
           },
           {
@@ -2494,31 +2494,31 @@
         "linux-arm64": [
           {
             "path": "node_modules/@agentclientprotocol/codex-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.13.0.tgz",
-            "integrity": "sha512-qOQd2/H2o7vILcjkSome6njdXgBym5wg8csZCucDuPzgyuy4zkLpuGjrgM+XvpkLEt7zEizXg8bMKOhXhsV4ZQ==",
-            "archive_size": 455352,
-            "unpacked_size": 2373119
+            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.16.0.tgz",
+            "integrity": "sha512-f5s88idNuplfN+nIULVmw3tqGGUlJZQ9gMaprpFOksb+KCx9HJ1BmRKv6XhJ67I3Fw4qVctNWO5W9gxpwKcJ0w==",
+            "archive_size": 480039,
+            "unpacked_size": 2468364
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@openai/codex",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0.tgz",
-            "integrity": "sha512-sKjmKQxqx9+m5pQGuh1jfEQpr9J2e5mDd12tIeppLpQmNMVOeNBaX/fjUxzMEw5IXtIBod/HMCQxezB2nNn7pw==",
-            "archive_size": 4872,
-            "unpacked_size": 13559
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0.tgz",
+            "integrity": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
+            "archive_size": 4956,
+            "unpacked_size": 13706
           },
           {
             "path": "node_modules/@openai/codex-linux-arm64",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-arm64.tgz",
-            "integrity": "sha512-R92W06UmBMX8NaLnTFkytxO9jSvZYdNdTSqR1PGHwnuXa8Zb4slupDtOsw6RHWv9rMjHu8PUITqETi7fT2coAQ==",
-            "archive_size": 155974079,
-            "unpacked_size": 412377460,
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-arm64.tgz",
+            "integrity": "sha512-gWK0bE5DGVbjihSwp/gC60ihEdEx+Sdyth1mR8xojzFkLIjG24qP+5wKHPCm18/yYvudQKiey0z9KxC+ZsY5kQ==",
+            "archive_size": 162098182,
+            "unpacked_size": 427505636,
             "cli": true
           },
           {
@@ -2672,31 +2672,31 @@
         "linux-x64": [
           {
             "path": "node_modules/@agentclientprotocol/codex-acp",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.13.0.tgz",
-            "integrity": "sha512-qOQd2/H2o7vILcjkSome6njdXgBym5wg8csZCucDuPzgyuy4zkLpuGjrgM+XvpkLEt7zEizXg8bMKOhXhsV4ZQ==",
-            "archive_size": 455352,
-            "unpacked_size": 2373119
+            "url": "https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.16.0.tgz",
+            "integrity": "sha512-f5s88idNuplfN+nIULVmw3tqGGUlJZQ9gMaprpFOksb+KCx9HJ1BmRKv6XhJ67I3Fw4qVctNWO5W9gxpwKcJ0w==",
+            "archive_size": 480039,
+            "unpacked_size": 2468364
           },
           {
             "path": "node_modules/@agentclientprotocol/sdk",
-            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.12.1.tgz",
-            "integrity": "sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==",
-            "archive_size": 725869,
-            "unpacked_size": 5295244
+            "url": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+            "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+            "archive_size": 768657,
+            "unpacked_size": 5550982
           },
           {
             "path": "node_modules/@openai/codex",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0.tgz",
-            "integrity": "sha512-sKjmKQxqx9+m5pQGuh1jfEQpr9J2e5mDd12tIeppLpQmNMVOeNBaX/fjUxzMEw5IXtIBod/HMCQxezB2nNn7pw==",
-            "archive_size": 4872,
-            "unpacked_size": 13559
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0.tgz",
+            "integrity": "sha512-DuGFizIjJCu0g9bAfstSBgZDlmAj1IxelDnzWQD0yzRp9AZP/ZSYnf8TcoAUA3znmi+kusmAvqZF+gugeB04AQ==",
+            "archive_size": 4956,
+            "unpacked_size": 13706
           },
           {
             "path": "node_modules/@openai/codex-linux-x64",
-            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-x64.tgz",
-            "integrity": "sha512-Kl0Q6Kb+1/bNJn9p7N08e4bnW0S3vHQVzzJkVOMgamm8CNLs7EqjSb2sNu39LZmR3OibyLWJTakj21trlj99sg==",
-            "archive_size": 153619436,
-            "unpacked_size": 411068818,
+            "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-x64.tgz",
+            "integrity": "sha512-B/+rnXGqC65TJO29PE38R2W/q+fdUe3l/+EMtStML5l2+0RHWO++8U2nOYMz26CYIeXO4b/m6eQluGbi9Upb+g==",
+            "archive_size": 159961158,
+            "unpacked_size": 427482514,
             "cli": true
           },
           {
@@ -2851,7 +2851,7 @@
     }
   },
   "codex_app_server": {
-    "codex_version": "0.175.0",
+    "codex_version": "0.178.0",
     "bin": "node_modules/@openai/codex/bin/codex.js",
     "initialize": {
       "clientInfo": {
