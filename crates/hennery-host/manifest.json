@@ -46,17 +46,17 @@
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.351.tgz",
-            "integrity": "sha512-ejOUE4r91ZEwT914EpRVg94TX6NRQ29+iCuRSKSvc/9BKfwW56BCCN7QGTsuJQ0rBVxQAWlKcMwbtfFeq0ISug==",
-            "archive_size": 1606638,
-            "unpacked_size": 5407475
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.352.tgz",
+            "integrity": "sha512-d6P/2pzTa4/RVYmyrPeWpa7fkroI2liXaSu48NxJlRDfC4NcCaU5rutWjGGYVRVSrwHkUukEsTehLwxA4pGF9A==",
+            "archive_size": 1621902,
+            "unpacked_size": 5479677
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.351.tgz",
-            "integrity": "sha512-jmyVpa+v5MkyQmItw2Pl8MTv/Y/E0aGlUxKQEVWc2gW5x4+WiR4FMQSNyRUFxnEl5n+uC1KT+xGM8e4j/mP/sw==",
-            "archive_size": 155572181,
-            "unpacked_size": 329482824,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.352.tgz",
+            "integrity": "sha512-zBR8+aMjWpYq0aJl3xFJ8yiqDPmXfaVRq7lhuUsutaXygEmOa8GqO00J/GHYuxdwNxXEPk5VlyyXUNtymM8xUg==",
+            "archive_size": 157098624,
+            "unpacked_size": 332307384,
             "cli": true
           },
           {
@@ -82,10 +82,10 @@
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
-            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz",
-            "integrity": "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==",
-            "archive_size": 616330,
-            "unpacked_size": 4492221
+            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.3.tgz",
+            "integrity": "sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==",
+            "archive_size": 620790,
+            "unpacked_size": 4514158
           },
           {
             "path": "node_modules/@opentelemetry/api",
@@ -805,17 +805,17 @@
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.351.tgz",
-            "integrity": "sha512-ejOUE4r91ZEwT914EpRVg94TX6NRQ29+iCuRSKSvc/9BKfwW56BCCN7QGTsuJQ0rBVxQAWlKcMwbtfFeq0ISug==",
-            "archive_size": 1606638,
-            "unpacked_size": 5407475
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.352.tgz",
+            "integrity": "sha512-d6P/2pzTa4/RVYmyrPeWpa7fkroI2liXaSu48NxJlRDfC4NcCaU5rutWjGGYVRVSrwHkUukEsTehLwxA4pGF9A==",
+            "archive_size": 1621902,
+            "unpacked_size": 5479677
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.351.tgz",
-            "integrity": "sha512-/7bc3laFx3XeEnaC6HrphN0zDStkKhDIDzpwhVHE3ZR7mbALw/HDBm/JwxFwSM73cjemzYb10w0co0hP0wIZrA==",
-            "archive_size": 165249664,
-            "unpacked_size": 339929325,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.352.tgz",
+            "integrity": "sha512-FIWec8AHFhm0H+ejn9Z7DCtRVtEX6SsUA5UPxDLdKn/sZSUZM/zNykfGl/FNiJvOgwUsieL9tL3NuXg8NsbjNA==",
+            "archive_size": 166808233,
+            "unpacked_size": 343140509,
             "cli": true
           },
           {
@@ -841,10 +841,10 @@
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
-            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz",
-            "integrity": "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==",
-            "archive_size": 616330,
-            "unpacked_size": 4492221
+            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.3.tgz",
+            "integrity": "sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==",
+            "archive_size": 620790,
+            "unpacked_size": 4514158
           },
           {
             "path": "node_modules/@opentelemetry/api",
@@ -1564,17 +1564,17 @@
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.351.tgz",
-            "integrity": "sha512-ejOUE4r91ZEwT914EpRVg94TX6NRQ29+iCuRSKSvc/9BKfwW56BCCN7QGTsuJQ0rBVxQAWlKcMwbtfFeq0ISug==",
-            "archive_size": 1606638,
-            "unpacked_size": 5407475
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.352.tgz",
+            "integrity": "sha512-d6P/2pzTa4/RVYmyrPeWpa7fkroI2liXaSu48NxJlRDfC4NcCaU5rutWjGGYVRVSrwHkUukEsTehLwxA4pGF9A==",
+            "archive_size": 1621902,
+            "unpacked_size": 5479677
           },
           {
             "path": "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64",
-            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.351.tgz",
-            "integrity": "sha512-FLkNYsTqRi3B8G1L06krRT3sonBG8wdZUpOYRGJCNI+0brH0AUgrCP1YS3yDbip/NCEGRGDgFIKuF2cvprRHcQ==",
-            "archive_size": 160965675,
-            "unpacked_size": 316925261,
+            "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.352.tgz",
+            "integrity": "sha512-4sZOb2EB3hO+gFIhOHinJ2QpwdlwivA5XnTbGJycJeL8fDZxI+EmzWfc3D7Gb/CGhlvzbXCsc9apqBUigAaWWA==",
+            "archive_size": 162471024,
+            "unpacked_size": 319919357,
             "cli": true
           },
           {
@@ -1600,10 +1600,10 @@
           },
           {
             "path": "node_modules/@modelcontextprotocol/sdk",
-            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz",
-            "integrity": "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==",
-            "archive_size": 616330,
-            "unpacked_size": 4492221
+            "url": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.3.tgz",
+            "integrity": "sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==",
+            "archive_size": 620790,
+            "unpacked_size": 4514158
           },
           {
             "path": "node_modules/@opentelemetry/api",
