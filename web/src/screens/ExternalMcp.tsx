@@ -22,6 +22,18 @@ export default function ExternalMcp({ consent = false }: { consent?: boolean }) 
   const client = useClient()
   const { search } = useLocation()
   const requestId = new URLSearchParams(search).get('request') ?? ''
+  const [endpoint, setEndpoint] = useState('')
+  const [endpointError, setEndpointError] = useState('')
+  const [copyStatus, setCopyStatus] = useState('')
+  useEffect(() => {
+    if (consent) return
+    const abort = new AbortController()
+    setEndpoint(''); setEndpointError(''); setCopyStatus('')
+    void client.request<{ public_url: string }>('GET', '/api/settings', undefined, { signal: abort.signal }).then(settings => {
+      if (!abort.signal.aborted) setEndpoint(new URL('/mcp/external/hennery', settings.public_url).href)
+    }).catch(err => { if (!abort.signal.aborted) setEndpointError(messageOf(err)) })
+    return () => abort.abort()
+  }, [client, consent])
   const [pending, setPending] = useState<Pending | null>(null)
   const [grants, setGrants] = useState<Grant[]>([])
   const [after, setAfter] = useState<string | null>(null)
@@ -110,6 +122,15 @@ export default function ExternalMcp({ consent = false }: { consent?: boolean }) 
     <div className="brand-name">hennery</div>
     <h1>{consent ? 'Connect an external MCP client' : 'External MCP clients'}</h1>
     <p>Choose whether this client may inspect sessions, read conversations, or create and control agents within the selected scope. Permissions requested by agents still require your approval in Hennery.</p>
+    {!consent && <section aria-label="MCP server connection">
+      <label className="field"><span className="field-label">MCP server URL</span><input className="text-input" readOnly value={endpoint} /></label>
+      <p>Use this URL to connect ChatGPT, Claude, or another remote MCP client. Sign in with OAuth to choose its access.</p>
+      <button type="button" className="btn btn-ghost" disabled={!endpoint} onClick={() => {
+        void Promise.resolve().then(() => navigator.clipboard.writeText(endpoint)).then(() => setCopyStatus('URL copied.'), () => setCopyStatus('Copy unavailable. Select the URL above to copy it.'))
+      }}>Copy MCP server URL</button>
+      {copyStatus && <p role="status">{copyStatus}</p>}
+      {endpointError && <p role="alert">Could not load MCP server URL: {endpointError}</p>}
+    </section>}
     {error && <p role="alert">{error}</p>}
     {consent && !pending && !error && <p role="status">Loading request…</p>}
     {consent && pending && pending.request.request_id === requestId && <>

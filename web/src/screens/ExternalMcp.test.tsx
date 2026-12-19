@@ -217,3 +217,13 @@ it('capacity must be a whole number and clearing it does not leave a stray zero'
   expect(s.sent.at(-1)?.body).toMatchObject({ control_sessions: true, session_capacity: 64 })
   expect(s.sent.length).toBe(2)
 })
+
+it('shows the configured public MCP endpoint instead of the browser origin', async () => {
+  history.replaceState(null, '', '/external-mcp')
+  const s = stubServer({ 'GET /api/external-clients': json(200, []), 'GET /api/settings': json(200, { public_url: 'https://remote.example' }) })
+  render(<App fetchImpl={s.fetch} />)
+  const input = await screen.findByRole('textbox', { name: 'MCP server URL' })
+  await waitFor(() => expect(input).toHaveValue('https://remote.example/mcp/external/hennery'))
+  expect(input).toHaveAttribute('readonly')
+  expect(screen.getByRole('button', { name: 'Copy MCP server URL' })).toBeEnabled()
+})
