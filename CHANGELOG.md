@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+## 0.17.0
+
+- Show the public MCP endpoint in External MCP settings, with a copy button.
+- Let agents request push notifications when enabled for their hat. Existing mute and detail settings apply.
+- Deliver explicitly authorized external MCP session events through webhooks and experimental HTTP streams.
+
 - Preserve the requested ACP protocol after live configuration changes, including MCP configuration and subsequent resumes.
+
 ## 0.16.5
 
 - Give a Work ticket instructions for its next round: add to them or replace them, optionally starting a waiting or paused ticket. Workers receive them as `operator_instructions` and a working session picks them up at its next report.
