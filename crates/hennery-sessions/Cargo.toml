@@ -27,7 +27,7 @@ hex.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 reqwest.workspace = true
-standardwebhooks = "=1.0.1"
+standardwebhooks = "=1.4.2"
 subtle = "2"
 rusqlite.workspace = true
 serde.workspace = true
