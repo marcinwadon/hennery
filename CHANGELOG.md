@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.18.0
+
+- Redesign the web interface across sessions, Work, settings, and sign-in.
+- Show usage limits, session status counts, and what remains after session deletion.
+- Recover from failed worktree preparation without losing the first message.
+- Allow external MCP grants with no expiration.
+
 - Redesign the shell: a compact rail with one hat switch, five destinations and Recent sessions; configuration pages live under Settings (`/settings/…`, old addresses redirect); depth comes from shadows instead of borders.
 - Redesign the session list and Needs you: status tabs with the server's counts, a search and sort bar with a Filters popover, a "Needs you" box with the question in each row, hat sections with a box per project, a first-start checklist, and Needs you cards grouped by what they wait for. The list page sends tab counts and each hat's waiting count (`counts`, `hats_waiting`), on the list stream too.
 - Redesign the session view: a page head with a crumb (Sessions / hat / project), the title with its status and one line of facts; your words in a soft bubble, the agent's plain; tool runs as thin rows; the state bar (parked, closed, failed, host offline) above a one-box composer with text Stop and Send buttons and a `Context N%` meter; Details as a 312px panel. On a phone the session header is a compact bar and the list header holds search and Filters as icons.
