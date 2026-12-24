@@ -112,7 +112,7 @@ jobs:
     timeout-minutes: 60
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       HENNERY_WEB_REQUIRE: '1'
     steps:
@@ -146,6 +146,8 @@ jobs:
       run: |
         brew list openssl@3 > /dev/null 2>&1 || brew install openssl@3
         echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+    - name: Require macOS ARM64
+      run: test "$(uname -m)" = arm64
     - name: Native process, service, path and CLI smoke
       run: sh packaging/ci-macos-smoke.sh
     needs: checks
