@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.18.1
+
+- Update managed Claude ACP to 0.119.2 with Claude Agent SDK 0.3.358.
+- Update managed Codex ACP to 2.18.0 with Codex CLI 0.180.0.
+
 ## 0.18.0
 
 - Redesign the web interface across sessions, Work, settings, and sign-in.
