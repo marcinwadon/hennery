@@ -110,7 +110,7 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - id: context
@@ -168,7 +168,7 @@ jobs:
       with:
         toolchain: 1.98.1
         targets: ${{ matrix.target }}
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -261,7 +261,7 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -329,7 +329,7 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -380,7 +380,7 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -415,7 +415,7 @@ jobs:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
       with:
         github_access_token: ${{ github.token }}
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
