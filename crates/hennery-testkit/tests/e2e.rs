@@ -279,7 +279,10 @@ fn without_family_invalidations(events: &[EventDto]) -> Vec<&EventDto> {
 /// Redesign 2026-12 §11.8: with an adapter that reports its account and
 /// limits, `GET /api/usage/accounts` lists the account once with the hat
 /// and host that use it, and the hat's row names it; the host announces
-/// `unstable_quota`, so it is not among the hosts without it.
+/// `unstable_quota`, so it is not among the hosts without it. The host's
+/// agents are also read on connect (plan 2026-12-25), so the card can be
+/// there before the session: the hat's row names the session once its
+/// own, newer reading lands.
 #[tokio::test]
 async fn usage_per_account_lists_the_account_a_sessions_adapter_reports() {
     hennery_testkit::first_exec(env!("CARGO_BIN_EXE_hennery-fake-acp"));
@@ -299,9 +302,9 @@ async fn usage_per_account_lists_the_account_a_sessions_adapter_reports() {
     wait_host_connected(&c, &collector).await;
     let session = start_session(&c, &collector).await;
     let url = collector.url("/api/usage/accounts");
-    let usage: hennery_proto::usage::UsageAccounts = wait_for("the account report", || async {
+    let usage: hennery_proto::usage::UsageAccounts = wait_for("the session's account report", || async {
         let usage: hennery_proto::usage::UsageAccounts = c.get(&url).send().await.ok()?.json().await.ok()?;
-        (!usage.accounts.is_empty()).then_some(usage)
+        usage.hats.iter().any(|hat| hat.session_id.is_some()).then_some(usage)
     })
     .await;
     assert_eq!(usage.accounts.len(), 1);
@@ -314,7 +317,7 @@ async fn usage_per_account_lists_the_account_a_sessions_adapter_reports() {
     assert_eq!(account.hats.len(), 1);
     assert_eq!(account.hats[0].host_ids, ["host-1"]);
     assert_eq!(usage.hats.len(), 1);
-    assert_eq!(usage.hats[0].session_id, session);
+    assert_eq!(usage.hats[0].session_id.as_deref(), Some(session.as_str()));
     assert_eq!(usage.hats[0].account_id.as_deref(), Some("fake:me@example.com"));
     assert_eq!(usage.hats[0].hat_id, account.hats[0].hat_id);
     assert!(usage.hosts_without_quota.is_empty(), "{:?}", usage.hosts_without_quota);
@@ -793,10 +796,13 @@ async fn a_host_restart_mid_turn_parks_and_interrupts_without_respawning() {
     assert_eq!(synthesized[0].body["outcome"], "interrupted");
     assert!(turn_ends(&evs).is_empty(), "the dead host cannot have ended the turn");
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // The first connect also read the agent's limits with a disposable
+    // adapter (plan 2026-12-25); the reconnect within five minutes does
+    // not try that again, and the parked session's adapter is not respawned.
     assert_eq!(
         std::fs::read_to_string(&spawns).unwrap().lines().count(),
-        1,
-        "no eager re-spawn"
+        2,
+        "no eager re-spawn: the initial adapter and the limits probe at the first connect"
     );
     let (status, body) = post_json(&c, prompt_url, json!({ "content": text("again") })).await;
     assert_eq!(status, 202, "{body}");
@@ -828,8 +834,8 @@ async fn a_host_restart_mid_turn_parks_and_interrupts_without_respawning() {
     );
     assert_eq!(
         std::fs::read_to_string(&spawns).unwrap().lines().count(),
-        3,
-        "initial adapter, isolated catalog probe, and one operator resume"
+        4,
+        "initial adapter, limits probe at the first connect, isolated catalog probe, and one operator resume"
     );
 }
 
@@ -1767,6 +1773,10 @@ async fn wss_outage_renewal_and_collector_restart_keep_one_adapter_and_deliver_o
     let pid_file = dir.path().join("adapter-child.pid");
     let script = FakeScript {
         grandchild_pid_file: Some(pid_file.to_string_lossy().into()),
+        // A reconnected collector reads the agent's limits with a
+        // disposable adapter (plan 2026-12-25): the pid file is the
+        // session adapter's alone when the grandchild waits for a session.
+        grandchild_at_session: true,
         chunks: (1..=6).map(|n| format!("{n}.")).collect(),
         chunk_delay_ms: 250,
         ..asking(vec![hennery_testkit::FakeAsk::Permission])
@@ -1856,6 +1866,10 @@ async fn real_proxy_outage(kind: &str) {
     let pid_file = dir.path().join("adapter-child.pid");
     let script = FakeScript {
         grandchild_pid_file: Some(pid_file.to_string_lossy().into()),
+        // A reconnected collector reads the agent's limits with a
+        // disposable adapter (plan 2026-12-25): the pid file is the
+        // session adapter's alone when the grandchild waits for a session.
+        grandchild_at_session: true,
         chunks: (1..=6).map(|n| format!("{n}.")).collect(),
         chunk_delay_ms: 250,
         ..asking(vec![hennery_testkit::FakeAsk::Permission])

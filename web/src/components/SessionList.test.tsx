@@ -92,9 +92,11 @@ function server({ list = () => page([]), hats = HATS, hosts = HOSTS }: Options =
   return { fetch: fetch as unknown as typeof globalThis.fetch, calls, streams, of }
 }
 
-function width(desktop: boolean) {
+/** The viewport: a desktop (`true`), a phone (`'phone'`), or neither (the
+ *  layout-free default, `false`). */
+function width(desktop: boolean | 'phone') {
   window.matchMedia = ((query: string) => ({
-    matches: query === DESKTOP && desktop,
+    matches: desktop === 'phone' ? query === '(max-width: 767px)' : query === DESKTOP && desktop,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -1281,4 +1283,72 @@ it.each([true, false])('never restores an outside-hat deleted Recent after All h
   await waitFor(() => expect(s.of(STREAM).at(-1)?.searchParams.has('hat')).toBe(false))
   await waitFor(() => expect(within(recent).queryAllByRole('link')).toHaveLength(0))
   await waitFor(() => expect(localStorage.getItem('hennery.visitedSessions')).not.toContain(id))
+})
+
+// The phone's list (feat/phone-session-rows): rows carry their agent and
+// model; the host, the project path and the hat letter only where they tell
+// rows apart; headings count in few words.
+describe('on a phone', () => {
+  const project = (id: string, root: string, patch: Partial<SessionSummary> = {}) => Object.assign(summary(id, { title: id, cwd: `${root}/src`, model: 'claude-haiku-4-5-20251001', ...patch }), { project_root: root })
+  const metaOf = (region: HTMLElement, id: string) => region.querySelector(`[data-session-id="${id}"] .sess-meta`)?.textContent
+
+  it('names the host only in a project whose sessions sit on more than one host', async () => {
+    width('phone')
+    localStorage.setItem('hennery.subgroup', 'project')
+    const rows = [project('one', '/srv/repo'), project('two', '/srv/repo', { host_id: 'h2', activity: 'running' }), project('three', '/srv/other')]
+    const s = server({ list: () => page(rows), hosts: [...HOSTS, { host_id: 'h2', name: 'worker' } as HostItem] })
+    at('/sessions'); render(<App fetchImpl={s.fetch} />)
+    const region = await list()
+    await waitFor(() => expect(names(region)).toHaveLength(3))
+    expect(metaOf(region, 'one')).toBe('Claude · Haiku 4.5 · laptop')
+    expect(metaOf(region, 'two')).toBe('Claude · Haiku 4.5 · worker · Running')
+    expect(metaOf(region, 'three')).toBe('Claude · Haiku 4.5')
+    expect(region.querySelector('.srow')).toHaveClass('srow-phone')
+  })
+
+  it('shows a project path only when two projects share a name, truncated from its start, and counts in few words', async () => {
+    width('phone')
+    localStorage.setItem('hennery.subgroup', 'project')
+    const rows = [project('a', '/srv/alpha/parser', { activity: 'running' }), project('b', '/srv/beta/parser'), project('c', '/srv/other')]
+    const s = server({ list: () => page(rows) })
+    at('/sessions'); render(<App fetchImpl={s.fetch} />)
+    const region = await list()
+    await waitFor(() => expect(names(region)).toHaveLength(3))
+    const paths = [...region.querySelectorAll('.grp-path')]
+    expect(paths.map(el => el.getAttribute('title'))).toEqual(['/srv/alpha/parser', '/srv/beta/parser'])
+    expect(paths.map(el => el.textContent)).toEqual(['/srv/alpha/', '/srv/beta/'])
+    for (const el of paths) expect(el).toHaveClass('grp-path-end')
+    expect([...region.querySelectorAll('.project-summary')].map(el => el.textContent)).toEqual(['1 running · 1', '1', '1'])
+    expect(region.querySelector('.grp-count')).toHaveTextContent('1 running · 3')
+  })
+
+  it('counts the hat heading as "N running · N" and shows the hat letter only when the list is not grouped by hat', async () => {
+    width('phone')
+    const rows = [summary('a', { title: 'a', activity: 'running' }), summary('b', { title: 'b', hat_id: 'hat-b' })]
+    const s = server({ list: () => page(rows) })
+    at('/sessions'); render(<App fetchImpl={s.fetch} />)
+    const region = await list()
+    await waitFor(() => expect(names(region)).toHaveLength(2))
+    expect([...region.querySelectorAll('.grp-count')].map(el => el.textContent)).toEqual(['1 running · 1', '1'])
+    expect(region.querySelectorAll('.srow .ui-hat-letter')).toHaveLength(0)
+    const panel = await filters(region)
+    await userEvent.selectOptions(within(panel).getByRole('combobox', { name: 'Group' }), 'host')
+    await closeFilters(region)
+    await waitFor(() => expect(region.querySelectorAll('.srow .ui-hat-letter')).toHaveLength(2))
+    expect(region.querySelector('.grp-count')).toHaveTextContent('1 running · 2')
+  })
+
+  it('says a waiting count in the heading', async () => {
+    width('phone')
+    localStorage.setItem('hennery.subgroup', 'project')
+    const rows = [project('asks', '/srv/repo', { operator_attention: 1 }), project('calm', '/srv/repo')]
+    const s = server({ list: () => page(rows) })
+    at('/sessions'); render(<App fetchImpl={s.fetch} />)
+    const region = await list()
+    await waitFor(() => expect(names(region)).toHaveLength(2))
+    await userEvent.click(within(within(region).getByRole('group', { name: 'Status' })).getByRole('button', { name: 'Needs you 1' }))
+    await waitFor(() => expect(names(region)).toEqual(['asks']))
+    expect(region.querySelector('.project-summary')).toHaveTextContent('1 waiting · 1')
+    expect(within(region).getByLabelText('1 session needs you')).toBeInTheDocument()
+  })
 })

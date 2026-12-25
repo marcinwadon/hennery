@@ -128,7 +128,7 @@
 @media (min-width:768px) and (max-width:1023px) { .app:not(.app-collapsed) { grid-template-columns:224px minmax(0,1fr); } }
 /* Lists keep the hat switch above them on a phone only; the rail carries it elsewhere. */
 .list-hats { display:none; }
-.list-hats .hsw { padding:8px 16px; overflow-x:auto; scrollbar-width:none; }
+.list-hats .hsw { padding:4px 16px; overflow-x:auto; scrollbar-width:none; }
 .list-hats .hsw-b { min-width:44px; height:44px; }
 .list-hats .hsw:not(.hsw-pop) .hsw-b[aria-pressed="false"] b { top:4px; right:4px; border-color:var(--hn-bg); }
 /* A short window (a phone on its side) gives the page every pixel. */
@@ -330,32 +330,65 @@
 @media (max-width:767px) {
   .phone-head { display:flex; align-items:center; gap:12px; min-height:52px; padding:8px 16px; padding-top:calc(8px + env(safe-area-inset-top)); border-bottom:1px solid var(--hn-line); background:var(--hn-panel); }
   .phone-head h1 { margin:0; font:500 20px/1.2 var(--font-display); }
-  .s-bar { padding:0 16px 10px; gap:10px; }
+  .s-bar { padding:0 16px 6px; gap:6px; }
   .top-row { border-bottom:0; }
   .top-row .s-scroll { flex:1; min-width:0; border-bottom:1px solid var(--hn-line); }
   .top-row-actions .btn-primary { display:none; }
   .grp-host { display:none; }
   .ui-tab { min-height:44px; }
-  .s-list { gap:14px; padding:4px 16px 24px; }
-  /* Explicit cells: items pinned to row 1 would otherwise be placed before the auto-placed icon and title. */
-  .srow, .srow.sel { grid-template-columns:18px minmax(0,1fr) auto auto; gap:0 10px; padding:10px 12px; align-items:start; }
-  .srow.sel { grid-template-columns:18px 18px minmax(0,1fr) auto; }
+  .s-list { gap:14px; padding:2px 16px 24px; }
+  /* The phone's row (feat/phone-session-rows): two lines, ~52 px at rest.
+     Columns: the state icon, the title with the time, the family chip, the
+     menu; the agent line sits under the title. Explicit cells: items pinned
+     to row 1 would otherwise be placed before the auto-placed icon and title. */
+  .srow-phone, .srow-phone.sel { grid-template-columns:28px minmax(0,1fr) auto auto auto; gap:0; padding:7px 12px; align-items:start; }
+  .srow-phone.sel { grid-template-columns:28px 28px minmax(0,1fr) auto auto; }
+  /* The icon's column holds the 10 px to the title; a margin on the 18 px icon would overflow its track. */
+  .srow-phone .s-i { grid-column:1; grid-row:1; height:20px; justify-self:start; }
+  .srow-phone .s-t { grid-column:2; grid-row:1; display:flex; align-items:center; gap:8px; min-width:0; }
+  .srow-phone .s-t .sess { flex:1 1 auto; min-width:0; }
+  .srow-phone .sess-row1 { gap:6px; font:400 15px/20px var(--font-display); }
+  .srow-phone .unseen-dot { margin-inline-end:0; }
+  .srow-phone .sess-time { flex:none; font:400 12px/20px var(--font-body); color:var(--hn-fg-3); }
+  .srow-phone .sess-meta { grid-column:2; grid-row:2; display:flex; align-items:center; gap:0; min-width:0; font:400 12px/17px var(--font-body); color:var(--hn-fg-3); }
+  .srow-phone .sess-meta-agent { flex:none; font-weight:500; color:var(--hn-fg-2); }
+  .srow-phone .sess-meta-rest { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* " · " keeps its spaces where a line starts: the first one is not collapsed away. */
+  .srow-phone .sess-sep { white-space:pre; }
+  .srow-phone .sess-meta-state.s-ask { color:var(--st-wait-fg); font-weight:500; }
+  .srow-phone .sess-meta-state.row-status-fail { color:var(--st-fail-fg); }
+  .srow-phone .sess-meta .background-count { flex:none; margin-left:6px; font-size:11px; color:var(--hn-fg-3); white-space:nowrap; }
+  .srow-phone .sess-meta .background-count > span:first-child { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+  /* The family chip, "Why it failed" and the menu stand beside both lines: 44 px taps that borrow the row's padding rather than growing it. */
+  .srow-phone .sess-why { grid-column:4; grid-row:1 / span 2; align-self:center; min-height:44px; margin:-4px 0 -4px 8px; padding:0 2px; font-size:12px; }
+  .srow-phone .sess-reason { grid-column:2 / -1; grid-row:3; margin:4px 0 0; }
+  .srow-phone .sess-children { grid-column:3; grid-row:1 / span 2; align-self:center; min-height:44px; max-width:40vw; margin:-4px 0 -4px 8px; padding:0; background:transparent; }
+  .srow-phone .sess-children-pill { display:flex; align-items:center; gap:5px; max-width:100%; padding:3px 8px; border-radius:4px; background:var(--hn-sunken); }
+  .srow-phone .sess-children[aria-expanded="true"] { background:transparent; }
+  .srow-phone .sess-children[aria-expanded="true"] .sess-children-pill { background:var(--hn-accent-wash); color:var(--hn-accent-fg); }
+  .srow-phone .session-row-actions { grid-column:5; grid-row:1 / span 2; align-self:center; width:auto; margin:-4px -8px -4px 0; }
+  .srow-phone .session-menu-btn { width:44px; height:44px; }
+  .srow-phone.sel .srow-check { grid-column:1; grid-row:1 / span 2; align-self:stretch; justify-content:flex-start; width:40px; min-height:0; margin:-7px 0 -7px -12px; padding-left:12px; }
+  .srow-phone.sel .s-i { grid-column:2; }
+  .srow-phone.sel .s-t, .srow-phone.sel .sess-meta { grid-column:3; }
+  .srow-phone.sel .sess-children { grid-column:4; }
+  .srow-phone.sel .sess-why { grid-column:5; }
+  .srow-phone.sel .sess-reason { grid-column:3 / -1; }
   .srow small, .s-h, .s-a { display:none; }
-  .srow-check { grid-column:1; grid-row:1; align-self:center; }
-  .s-i { grid-column:1; grid-row:1; }
-  .s-t { grid-column:2; grid-row:1; }
-  .s-d { grid-column:2 / 4; grid-row:2; }
-  .s-l { grid-column:3; grid-row:1; }
-  .srow .session-row-actions { grid-column:4; grid-row:1; width:auto; }
-  .srow.sel .s-i { grid-column:2; }
-  .srow.sel .s-t { grid-column:3; }
-  .srow.sel .s-d { grid-column:3 / 5; }
-  .srow.sel .s-l { grid-column:4; }
-  .s-p .project-toggle { padding:7px 12px; min-height:44px; }
+  /* The project heading: one line; the path only when two projects share a name, its end in view. */
+  .s-p .project-toggle { padding:6px 12px; min-height:32px; }
+  .project-name { flex:0 1 auto; max-width:none; min-width:0; }
+  .project-toggle:has(.grp-path) .project-name { max-width:45%; }
+  .project-toggle .grp-path-end { flex:1 1 auto; direction:rtl; text-align:left; }
+  .project-summary { margin-left:auto; }
   .s-child { padding-left:24px; }
   .family-show-all { padding-left:40px; }
-  .family-show-all a, .sess-why, .sess-children { min-height:32px; }
-  .selb { bottom:calc(12px + env(safe-area-inset-bottom)); }
+  .family-show-all a { min-height:32px; }
+  /* The selection bar on one line: short labels (the full ones are the accessible names), 44 px taps. */
+  .selb { bottom:calc(12px + env(safe-area-inset-bottom)); max-width:calc(100% - 24px); gap:6px; padding:6px 6px 6px 12px; }
+  .selb strong { white-space:nowrap; }
+  .selb .btn { min-height:44px; }
+  .selb .selb-done { width:44px; }
   .first-start { padding:32px 16px; }
   .ny { padding:12px 16px 24px; }
   .nyc .btn { min-height:44px; }

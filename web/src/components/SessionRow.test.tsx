@@ -157,3 +157,88 @@ it('keeps the background counter beside the status when attention takes priority
   expect(screen.getByRole('img', { name: 'Waiting on you' })).toBeVisible()
   expect(screen.getByText('2 / 3 / 5')).toBeVisible()
 })
+
+// The phone's row (two lines, ~52 px): the title and the time on line one;
+// the agent, the model and only a state that says something on line two.
+// The desktop's DOM is the one above, untouched.
+describe('SessionRow on a phone', () => {
+  const phone = (patch: Partial<SessionSummary> = {}, extra: Partial<React.ComponentProps<typeof SessionRow>> = {}) =>
+    render(<SessionRow now={NOW} session={summary({ title: 'Fix the parser', model: 'claude-haiku-4-5-20251001', ...patch })} selected={false} phone {...extra} />)
+  const meta = (container: HTMLElement) => container.querySelector('.sess-meta')?.textContent
+
+  it('says the agent and the model on line two, and nothing of an idle session', () => {
+    const { container } = phone()
+    expect(meta(container)).toBe('Claude · Haiku 4.5')
+    expect(container.querySelector('.sess-meta-agent')).toHaveTextContent('Claude')
+    expect(container.querySelector('.sess-meta-model')).toHaveAttribute('title', 'claude-haiku-4-5-20251001')
+    expect(container.querySelector('.sess-agent')).toBeNull()
+    expect(container.querySelector('.sess-machine')).toBeNull()
+    expect(container.querySelector('.sess-where')).toBeNull()
+  })
+
+  it('names the agent alone when the model is unknown', () => {
+    const { container } = phone({ agent: 'grok', model: undefined })
+    expect(meta(container)).toBe('Grok')
+  })
+
+  it('adds a state only when it says something: running, waiting, starting, closed', () => {
+    expect(meta(phone({ activity: 'running' }).container)).toBe('Claude · Haiku 4.5 · Running')
+    expect(meta(phone({ lifecycle: 'starting', activity: undefined }).container)).toBe('Claude · Haiku 4.5 · Starting')
+    expect(meta(phone({ lifecycle: 'closed', activity: undefined }).container)).toBe('Claude · Haiku 4.5 · Closed')
+    const { container } = phone({ question_waits: true })
+    expect(meta(container)).toBe('Claude · Haiku 4.5 · Waiting on you')
+    expect(container.querySelector('.sess-meta .sess-meta-state')).toHaveClass('s-ask')
+  })
+
+  it('says nothing of a parked session beyond its pause icon: no sentence, no Resume', () => {
+    const { container } = phone({ lifecycle: 'parked', activity: undefined })
+    expect(screen.getByRole('img', { name: 'Parked' })).toBeInTheDocument()
+    expect(meta(container)).toBe('Claude · Haiku 4.5')
+    expect(screen.queryByText('Parked, resumes when you write')).not.toBeInTheDocument()
+    expect(screen.queryByText('Resume')).not.toBeInTheDocument()
+  })
+
+  it('says when the host is offline', () => {
+    const { container } = phone({ lifecycle: 'parked', activity: undefined, presumed_parked: true })
+    expect(meta(container)).toBe('Claude · Haiku 4.5 · Host offline')
+    expect(screen.queryByText('Resume')).not.toBeInTheDocument()
+  })
+
+  it('puts the host after the model only when it is given', () => {
+    expect(meta(phone({ activity: 'running' }, { hostName: 'laptop' }).container)).toBe('Claude · Haiku 4.5 · laptop · Running')
+  })
+
+  it('keeps the background counter and drops the word Background', () => {
+    const { container } = phone({ background: { active: 2, done: 3, all: 5, stale: false, items: [] } })
+    expect(screen.getByRole('img', { name: 'Background' })).toBeInTheDocument()
+    expect(within(container.querySelector<HTMLElement>('.sess-meta')!).getByText('2 / 3 / 5')).toBeInTheDocument()
+    expect(container.querySelector('.sess-meta-state')).toBeNull()
+  })
+
+  it('says Failed with "Why it failed" on line two, the reason under it on a tap', async () => {
+    const { container } = phone({ lifecycle: 'failed', activity: undefined, failure_reason: 'agent_not_logged_in' })
+    expect(container.querySelector('.sess-meta')?.textContent).toContain('Claude · Haiku 4.5 · Failed')
+    const why = screen.getByRole('button', { name: 'Why it failed' })
+    expect(screen.getByRole('link')).not.toContainElement(why)
+    expect(screen.queryByText('agent_not_logged_in')).not.toBeInTheDocument()
+    await userEvent.click(why)
+    expect(screen.getByText('agent_not_logged_in')).toBeInTheDocument()
+  })
+
+  it('shows a short time and keeps the unseen dot, the bold title and the hat letter on line one', () => {
+    const { container } = phone({ unseen: { event_id: 3 } }, { hat: { id: 'hat-a', name: 'Work', colour: '#112233' } as never })
+    expect(container.querySelector('.sess-time')?.textContent).toBe('15m')
+    const row1 = container.querySelector('.sess-row1')!
+    expect(within(row1 as HTMLElement).getByRole('img', { name: 'Unseen' })).toBeInTheDocument()
+    expect(container.querySelector('.sess')).toHaveClass('session-unseen')
+    expect(container.querySelector('.ui-hat-letter')).toHaveTextContent('W')
+    expect(container.querySelector('.srow')).toHaveClass('srow-phone')
+  })
+
+  it('keeps the family chip, the provisional name and the menu', () => {
+    const { container } = phone({ title: undefined }, { childrenCount: 2, childrenStatus: '1 running · 1 idle' })
+    expect(screen.getByRole('button', { name: '↳ 2 children' })).toHaveAttribute('aria-description', '1 running · 1 idle')
+    expect(screen.getByRole('button', { name: 'Session actions' })).toBeInTheDocument()
+    expect(container.querySelector('.sess-name bdi')).toHaveTextContent('app')
+  })
+})

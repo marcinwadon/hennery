@@ -122,27 +122,60 @@ reported_at: string, hats: Array<AccountHat>, };
 
 /**
  * Which account a hat's sessions of one agent use on one host (redesign
- * 2026-12 §8): read from the latest session of that hat, host and agent.
+ * 2026-12 §8): the newer of the host's own reading (usage on demand) and
+ * the latest session of that hat, host and agent.
  */
 export type HatAccount = { hat_id: string, host_id: string, agent: string,
 /**
- * An `AccountUsage.id`; absent when that session reported no account.
+ * An `AccountUsage.id`; absent when the reading named no account.
  */
-account_id?: string | undefined, session_id: string,
+account_id?: string | undefined,
 /**
- * When that session last reported, RFC 3339; absent when it never did.
+ * The session whose report this is; absent for the host's own reading.
+ */
+session_id?: string | undefined,
+/**
+ * When it was reported, RFC 3339; absent when it never was.
  */
 observed_at?: string | undefined, };
 
 /**
- * `GET /api/usage/accounts` (redesign 2026-12 §11.8).
+ * How one host's reading of one agent went (`POST
+ * /api/usage/accounts/refresh`, usage on demand).
+ */
+export type QuotaReadOutcome = "read" | "fresh" | "unsupported" | "failed";
+
+/**
+ * One host's reading of one agent, as a refresh answers it.
+ */
+export type QuotaRead = { host_id: string, agent: string, outcome: QuotaReadOutcome,
+/**
+ * Why it failed: `timeout`, `host_offline`, `busy`, `empty`,
+ * `adapter_failed`, `unknown_agent`.
+ */
+code?: string | undefined, };
+
+/**
+ * `GET /api/usage/accounts` and `POST /api/usage/accounts/refresh`
+ * (redesign 2026-12 §11.8; usage on demand).
  */
 export type UsageAccounts = { accounts: Array<AccountUsage>, hats: Array<HatAccount>,
 /**
  * Hosts whose version reports no account limits (no `unstable_quota`
  * capability), by id.
  */
-hosts_without_quota: Array<string>, generated_at: string, };
+hosts_without_quota: Array<string>, generated_at: string,
+/**
+ * What a refresh read, host by host and agent by agent; empty for a
+ * plain read.
+ */
+reads?: QuotaRead[] | undefined, };
+
+/**
+ * `POST /api/usage/accounts/refresh`: read every host's agents whose
+ * newest reading is older than `max_age_secs`; every one when absent.
+ */
+export type RefreshUsageRequest = { max_age_secs?: number | undefined, };
 
 export type HatSessionDefaults = { hat_id: string, agent: string, revision: number, config: SessionConfig, };
 
@@ -430,7 +463,7 @@ export type AcpProtocolPreference = "v1" | "v2" | "v2-v1";
  * collector never sends a frame that needs a capability to a host that
  * lacks it.
  */
-export type Capability = "workspaces" | "operator_workspaces" | "plugin_context" | "projects" | "work_github_read" | "images" | "files" | "park" | "idle_hold" | "cache_retention" | "idle_timeout" | "resolve_path" | "forget_session" | "mcp_servers" | "mcp_source_policy" | "mcp_native_sources" | "catalog_probe" | "catalog_probe_cancel" | "delegation_config" | "operator_resume" | "prompt_mailbox_snapshot" | "steering" | "skills" | "hook_sets" | "unstable_quota" | "workspace_prepare" | "agent_switch";
+export type Capability = "workspaces" | "operator_workspaces" | "plugin_context" | "projects" | "work_github_read" | "images" | "files" | "park" | "idle_hold" | "cache_retention" | "idle_timeout" | "resolve_path" | "forget_session" | "mcp_servers" | "mcp_source_policy" | "mcp_native_sources" | "catalog_probe" | "catalog_probe_cancel" | "delegation_config" | "operator_resume" | "prompt_mailbox_snapshot" | "steering" | "skills" | "hook_sets" | "unstable_quota" | "workspace_prepare" | "agent_switch" | "quota_read";
 
 /**
  * `hello.capabilities`. Deserialized leniently: a capability this build
@@ -918,7 +951,7 @@ workspace_roots: Array<string>, attached_sessions: Array<AttachedSession>, } | {
 /**
  * The list is fixed: the host was started with `--agent` commands.
  */
-fixed: boolean, agents: Array<AgentReport>, } | { "type": "projects", request_id: string, items: Array<Project>,
+fixed: boolean, agents: Array<AgentReport>, } | { "type": "quota_read", request_id: string, agent: string, report: QuotaReport, } | { "type": "projects", request_id: string, items: Array<Project>,
 /**
  * A bound cut the enumeration short: there may be more.
  */
@@ -1046,7 +1079,7 @@ content: unknown[], } | { "type": "cancel_turn", request_id: string, session_id:
  * downgrade of this session's own removal; other agents ignore it.
  * Absent when false.
  */
-fallback?: boolean, } | { "type": "skill_sync", revision: number, items: Array<SkillSyncItem>, } | { "type": "skill_archive", id: string, content_hash: string, data: string, } | { "type": "list_agents", request_id: string, } | { "type": "set_agent", request_id: string, agent: string, enabled: boolean, };
+fallback?: boolean, } | { "type": "skill_sync", revision: number, items: Array<SkillSyncItem>, } | { "type": "skill_archive", id: string, content_hash: string, data: string, } | { "type": "list_agents", request_id: string, } | { "type": "set_agent", request_id: string, agent: string, enabled: boolean, } | { "type": "read_quota", request_id: string, agent: string, };
 
 /**
  * `POST /api/sessions` (ACP core §9): `{host_id, agent, cwd, model?, mode?, axes?}`.

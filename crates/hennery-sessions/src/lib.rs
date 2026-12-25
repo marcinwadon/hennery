@@ -40,6 +40,7 @@ pub mod forget;
 pub mod hats;
 pub mod history;
 pub mod host_agents;
+pub mod host_quota;
 pub mod hosts;
 pub mod hub;
 pub mod idle_hold;
@@ -68,6 +69,7 @@ mod hook_sets_api;
 mod peer_messages;
 mod peers;
 pub mod push;
+pub mod quota_reads;
 mod redact;
 mod resolve;
 pub mod review;
@@ -142,6 +144,8 @@ pub struct AppState {
     /// The host removals with an attempt in flight (plan 9d B7).
     pub forgets: Arc<forget::InFlight>,
     pub catalogs: Arc<delegation_runtime::Catalogs>,
+    /// The limit reads in flight on hosts (usage on demand).
+    pub quota_reads: Arc<quota_reads::QuotaReads>,
     /// One notification reconciliation identity per collector, shared by workers.
     pub(crate) delegation_run: Arc<str>,
 }
@@ -174,6 +178,7 @@ impl AppState {
             sweep_interval: sweep::INTERVAL,
             forgets: Arc::new(forget::InFlight::default()),
             catalogs: Arc::default(),
+            quota_reads: Arc::default(),
             delegation_run: uuid::Uuid::now_v7().to_string().into(),
         }
     }

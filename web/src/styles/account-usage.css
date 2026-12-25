@@ -3,10 +3,10 @@
    arc, the bar and the number. */
 .l1 { --lv:#1a8f3c; } .l2 { --lv:#ad8200; } .l3 { --lv:#d95f00; } .l4 { --lv:#d0202a; }
 :root[data-theme="dark"] .l1 { --lv:#4fbf67; } :root[data-theme="dark"] .l2 { --lv:#f2c230; } :root[data-theme="dark"] .l3 { --lv:#f98a2e; } :root[data-theme="dark"] .l4 { --lv:#ff5a57; }
-.ring .track { stroke:var(--hn-control); }
-.ring .arc { stroke:var(--lv); }
-.ring.none .track { stroke:var(--hn-control-strong); stroke-width:2; stroke-dasharray:3 3; }
-.ring.old { opacity:.45; }
+.use-ring .track { stroke:var(--hn-control); }
+.use-ring .arc { stroke:var(--lv); }
+.use-ring.none .track { stroke:var(--hn-control-strong); stroke-width:2; stroke-dasharray:3 3; }
+.use-ring.old { opacity:.45; }
 .meter { display:block; height:6px; border-radius:var(--radius-full); background:var(--hn-control); overflow:hidden; }
 .meter > span { display:block; height:100%; border-radius:inherit; background:var(--lv, var(--hn-fg-2)); }
 .use-v { display:inline-flex; align-items:center; gap:3px; font:500 12px/16px var(--font-data); color:var(--hn-fg-1); }
@@ -25,9 +25,15 @@ a.use-dot:hover { background:var(--hn-hover); color:var(--hn-fg-1); }
 .use-h { display:flex; justify-content:space-between; gap:8px; color:var(--hn-fg-3); }
 .use-h strong { font:500 13px/16px var(--font-display); color:var(--hn-fg-1); }
 .use-hats { display:flex; flex-wrap:wrap; gap:2px 10px; color:var(--hn-fg-2); }
-.use-mini { display:grid; grid-template-columns:minmax(32px, auto) 1fr auto; align-items:center; gap:8px; color:var(--hn-fg-2); }
-.use-mini > span:first-child { white-space:nowrap; }
+.use-mini { display:grid; grid-template-columns:fit-content(7.5em) 1fr auto; align-items:center; gap:8px; color:var(--hn-fg-2); }
+/* The whole short name: as wide as it is, up to 7.5em, then wrapped, never cut mid-word; the bar keeps the rest. */
+.use-mini > span:first-child { min-width:32px; overflow-wrap:anywhere; }
 .use-mini .use-v { min-width:32px; justify-content:flex-end; }
+/* The credits: a line, no bar. Red only when they are the account's state and gone. */
+.use-bal { color:var(--hn-fg-2); }
+.use-bal.l4 { color:var(--lv); }
+p.use-bal { margin:0; font:400 13px/18px var(--font-body); }
+p.use-bal.l4 { font:500 13px/18px var(--font-data); }
 .use-f, .use-r { font-size:11px; line-height:14px; color:var(--hn-fg-3); }
 .use-go { align-self:flex-start; font:500 12px/16px var(--font-display); color:var(--hn-accent-fg); text-decoration:none; }
 .rail-collapsed .use { flex-direction:column; align-items:center; gap:6px; padding:20px 0 4px; }
@@ -36,7 +42,11 @@ a.use-dot:hover { background:var(--hn-hover); color:var(--hn-fg-1); }
 
 .meter.none { background:repeating-linear-gradient(90deg, var(--hn-line) 0 4px, transparent 4px 8px); }
 
-/* The page. */
+/* The page. The Refresh button keeps one width through "Refreshing…";
+   the status line under the head keeps its height, so nothing moves. */
+.use-refresh { min-width:6.5em; }
+.use-status { margin:-8px 0 0; min-height:18px; font:400 13px/18px var(--font-body); color:var(--hn-fg-3); }
+.use-status.fail { color:var(--st-fail-fg); }
 .use-card { display:flex; flex-direction:column; gap:16px; min-width:0; padding:16px 20px; }
 .use-card-h { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 16px; }
 .use-card-h h2 { margin:0; font:600 15px/20px var(--font-display); color:var(--hn-fg-1); }

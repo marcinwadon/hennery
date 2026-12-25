@@ -1,0 +1,84 @@
+{
+  "about": "Pools as codex-acp 2.18.0 reports them (quotaSnapshot in its dist/index.js), stored in the collector's snake_case: the plan pool `codex` with the window meters `primary` and `secondary`; the pool `credits` whose `balance` meter is what is left to spend (`remaining`, a unit, no window, percentage or limit; `status: exceeded` when the account has no credits) and whose `spend_cap` meter is a monthly limit (`used`, `limit`, `window: P1M`). `fullest` is what the ring shows and what orders the cards: the collector (crates/hennery-sessions/src/account_usage.rs) and the web (web/src/lib/accountUsage.ts) are tested against every case here.",
+  "cases": [
+    {
+      "name": "a week at 4% and no bought credits: 4, never full (a report of 2026-12-25)",
+      "pools": [
+        { "pool_id": "codex", "meters": [{ "meter_id": "primary", "label": "Weekly limit", "used_percent": 4, "window": "P7D", "resets_at": "2026-12-29T12:00:00Z" }] },
+        { "pool_id": "credits", "label": "Credits", "state": "exhausted", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" }] }
+      ],
+      "fullest": 4
+    },
+    {
+      "name": "a week at 4% and 120 credits left: 4",
+      "pools": [
+        { "pool_id": "codex", "meters": [{ "meter_id": "primary", "label": "Weekly limit", "used_percent": 4, "window": "P7D", "resets_at": "2026-12-29T12:00:00Z" }] },
+        { "pool_id": "credits", "label": "Credits", "state": "available", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 120 }] }
+      ],
+      "fullest": 4
+    },
+    {
+      "name": "a week reached and 120 credits left: full",
+      "pools": [
+        { "pool_id": "codex", "state": "exhausted", "meters": [{ "meter_id": "primary", "label": "Weekly limit", "used_percent": 100, "window": "P7D", "resets_at": "2026-12-29T12:00:00Z", "status": "exceeded" }] },
+        { "pool_id": "credits", "label": "Credits", "state": "available", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 120 }] }
+      ],
+      "fullest": 100
+    },
+    {
+      "name": "no plan limit and no credits: full",
+      "pools": [
+        { "pool_id": "credits", "label": "Credits", "state": "exhausted", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" }] }
+      ],
+      "fullest": 100
+    },
+    {
+      "name": "no plan limit and a balance of zero without a status: full",
+      "pools": [
+        { "pool_id": "credits", "label": "Credits", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 0 }] }
+      ],
+      "fullest": 100
+    },
+    {
+      "name": "no plan limit and 120 credits left: no reading",
+      "pools": [
+        { "pool_id": "credits", "label": "Credits", "state": "available", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 120 }] }
+      ],
+      "fullest": null
+    },
+    {
+      "name": "a monthly spend limit at 30 of 100 beside no credits: 30, a limit by its shape",
+      "pools": [
+        { "pool_id": "credits", "label": "Credits", "state": "exhausted", "meters": [
+          { "meter_id": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" },
+          { "meter_id": "spend_cap", "label": "Monthly spend limit", "window": "P1M", "unit": "USD", "used": 30, "limit": 100, "resets_at": "2027-01-01T00:00:00Z" }
+        ] }
+      ],
+      "fullest": 30
+    },
+    {
+      "name": "a spend limit reached: full",
+      "pools": [
+        { "pool_id": "credits", "label": "Credits", "state": "exhausted", "meters": [
+          { "meter_id": "spend_cap", "label": "Monthly spend limit", "window": "P1M", "unit": "USD", "used": 100, "limit": 100, "status": "exceeded" }
+        ] }
+      ],
+      "fullest": 100
+    },
+    {
+      "name": "a week reached without a reset time: full",
+      "pools": [
+        { "pool_id": "codex", "meters": [{ "meter_id": "primary", "label": "Weekly limit", "used_percent": 100, "window": "P7D", "status": "exceeded" }] }
+      ],
+      "fullest": 100
+    },
+    {
+      "name": "a plan without a reading beside no credits: no reading, the balance is not the state",
+      "pools": [
+        { "pool_id": "codex", "meters": [{ "meter_id": "primary", "label": "Weekly limit", "window": "P7D" }] },
+        { "pool_id": "credits", "label": "Credits", "state": "exhausted", "meters": [{ "meter_id": "balance", "unit": "credits", "remaining": 0, "status": "exceeded" }] }
+      ],
+      "fullest": null
+    }
+  ]
+}

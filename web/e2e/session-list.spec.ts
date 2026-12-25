@@ -47,7 +47,7 @@ for (const width of [1280, 390]) for (const count of [1, 100]) test(`${count} ch
     const chip = page.getByRole('button', { name: `↳ ${count} ${count === 1 ? 'child' : 'children'}`, exact: true })
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
     const rowHeight = (await page.locator('[data-session-id="parent"]').boundingBox())!.height
-    expect(rowHeight).toBeLessThanOrEqual(width === 1280 ? 64 : 100)
+    expect(rowHeight).toBeLessThanOrEqual(width === 1280 ? 64 : 56)
     const chipBox = (await chip.boundingBox())!
     const menuBox = (await page.locator('[data-session-id="parent"]').getByRole('button', { name: 'Session actions', exact: true }).boundingBox())!
     const rowBox = (await page.locator('[data-session-id="parent"]').boundingBox())!
@@ -79,18 +79,26 @@ for (const width of [1280, 390]) for (const count of [1, 100]) test(`${count} ch
       expect(await page.evaluate(() => localStorage.getItem('hennery.group'))).toBe(grouping)
     }
     await page.getByRole('combobox', { name: 'Group by', exact: true }).selectOption('project')
-    await expect(page.locator('.grp-path')).toHaveAttribute('title', '/srv/project')
+    // A phone shows a project's path only when another project shares its name.
+    if (width === 1280) await expect(page.locator('.grp-path')).toHaveAttribute('title', '/srv/project'); else { await expect(page.locator('.project-name')).toHaveText('project'); await expect(page.locator('.grp-path')).toHaveCount(0) }
     await expect(links.locator('.sess-name')).toHaveText(visible)
     await page.getByRole('combobox', { name: 'Group by', exact: true }).selectOption('none')
     await expect(page.locator('.project-toggle')).toHaveCount(0)
     await closeFilters()
-    const host = page.locator('[data-session-id="parent"] .sess-machine > bdi')
-    const model = page.locator('[data-session-id="parent"] .sess-agent > bdi')
-    await expect(host).toHaveAttribute('title', hostname)
-    await expect(model).toHaveAttribute('title', base.model!)
-    await expect(model).toHaveText('Claude')
-    await expect(page.locator('[data-session-id="parent"] .sess-agent small')).toHaveText('Haiku 4.5')
-    if (width === 1280) expect(await host.evaluate(el => { const css = getComputedStyle(el); return css.whiteSpace === 'nowrap' && css.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth })).toBe(true)
+    if (width === 1280) {
+      const host = page.locator('[data-session-id="parent"] .sess-machine > bdi')
+      const model = page.locator('[data-session-id="parent"] .sess-agent > bdi')
+      await expect(host).toHaveAttribute('title', hostname)
+      await expect(model).toHaveAttribute('title', base.model!)
+      await expect(model).toHaveText('Claude')
+      await expect(page.locator('[data-session-id="parent"] .sess-agent small')).toHaveText('Haiku 4.5')
+      expect(await host.evaluate(el => { const css = getComputedStyle(el); return css.whiteSpace === 'nowrap' && css.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth })).toBe(true)
+    } else {
+      // One host in the box: the phone's agent line leaves it out.
+      await expect(page.locator('[data-session-id="parent"] .sess-meta')).toHaveText('Claude · Haiku 4.5 · Waiting on children')
+      await expect(page.locator('[data-session-id="parent"] .sess-meta-model')).toHaveAttribute('title', base.model!)
+      await expect(page.locator('[data-session-id="parent"] .sess-machine')).toHaveCount(0)
+    }
     await filters()
     await page.getByRole('switch', { name: 'Hide closed', exact: true }).click()
     await expect(page.getByText(`↳ ${count + 1} children`, { exact: true })).toBeVisible()

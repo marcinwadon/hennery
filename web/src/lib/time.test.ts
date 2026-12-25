@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { relTime, clockTime, bucketOf, BUCKET_ORDER, BUCKET_LABEL } from './time'
+import { relTime, relTimeShort, clockTime, bucketOf, BUCKET_ORDER, BUCKET_LABEL } from './time'
 
 describe('relTime', () => {
   beforeEach(() => vi.useFakeTimers().setSystemTime(new Date('2026-06-09T12:00:00Z')))
@@ -11,6 +11,23 @@ describe('relTime', () => {
   it('empty -> empty', () => expect(relTime('')).toBe(''))
   it('counts from the `now` it is given', () =>
     expect(relTime('2026-06-09T11:45:00Z', Date.parse('2026-06-09T13:45:00Z'))).toBe('2h ago'))
+})
+describe('relTimeShort', () => {
+  const now = Date.parse('2026-06-09T12:00:00Z')
+  it('says now under a minute', () => {
+    expect(relTimeShort('2026-06-09T11:59:58Z', now)).toBe('now')
+    expect(relTimeShort('2026-06-09T11:59:01Z', now)).toBe('now')
+  })
+  it('minutes, hours and days without "ago"', () => {
+    expect(relTimeShort('2026-06-09T11:45:00Z', now)).toBe('15m')
+    expect(relTimeShort('2026-06-09T11:00:00Z', now)).toBe('1h')
+    expect(relTimeShort('2026-06-09T06:00:00Z', now)).toBe('6h')
+    expect(relTimeShort('2026-06-07T06:00:00Z', now)).toBe('2d')
+  })
+  it('empty or unparseable -> empty', () => {
+    expect(relTimeShort('', now)).toBe('')
+    expect(relTimeShort('not a time', now)).toBe('')
+  })
 })
 describe('clockTime', () => {
   it('empty -> empty', () => expect(clockTime('')).toBe(''))
