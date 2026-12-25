@@ -33,14 +33,44 @@ export function accountTitle(account: AccountUsage): string {
   return label || `${agentName(account.agent)} ${account.account.plan ?? ''}`.trim()
 }
 
-/** The percentage a meter stands at: an exceeded meter without one counts as full. */
+/** The percentage a limit meter stands at: its own, else used of limit; an exceeded meter without one counts as full. */
 export function percentOf(meter: QuotaMeter): number | null {
   if (meter.used_percent != null && isFinite(meter.used_percent)) return Math.min(meter.used_percent, 999)
-  if (meter.status === 'exceeded') return 100
   if (meter.used != null && meter.limit != null && meter.limit > 0) return Math.min(meter.used / meter.limit * 100, 999)
+  if (meter.status === 'exceeded') return 100
   return null
 }
-export function exceeded(meter: QuotaMeter): boolean { return meter.status === 'exceeded' || (meter.used_percent ?? 0) >= 100 }
+export function exceeded(meter: QuotaMeter): boolean { return meter.status === 'exceeded' || (percentOf(meter) ?? 0) >= 100 }
+
+/** Whether a meter is a balance: what the account has left to spend, not a limit (codex-acp's `credits` pool: `{meterId: "balance", unit: "credits", remaining}`, `status: "exceeded"` when there are none). Known by its shape, an amount remaining with no window, percentage or limit, never by the agent's name; a spend cap (`used`, `limit`) is a limit. */
+export function isBalance(meter: QuotaMeter): boolean {
+  return meter.remaining != null && meter.window == null && meter.used_percent == null && meter.limit == null
+}
+
+export interface Balance { pool: QuotaPool; meter: QuotaMeter; remaining: number; unit: string; /** Nothing is left: the adapter says so, or the amount is zero. */ exhausted: boolean; /** The line the cards show: "Credits: 120 left". */ line: string; /** The same inside a sentence: "120 credits left". */ words: string }
+
+const amount = new Intl.NumberFormat('en', { maximumFractionDigits: 2 })
+/** The account's balance, when it reports one. */
+export function balance(account: AccountUsage): Balance | null {
+  for (const pool of account.pools) for (const meter of pool.meters) {
+    if (!isBalance(meter) || meter.remaining == null || !isFinite(meter.remaining)) continue
+    const remaining = Math.max(0, meter.remaining)
+    const unit = meter.unit ?? pool.label ?? meter.label ?? 'balance'
+    const n = amount.format(remaining)
+    return { pool, meter, remaining, unit, exhausted: meter.status === 'exceeded' || remaining === 0, line: `${unit[0].toLocaleUpperCase()}${unit.slice(1)}: ${n} left`, words: `${n} ${unit} left` }
+  }
+  return null
+}
+
+/** Whether the account reports a limit at all, read or not: with one, its balance is never the account's state. */
+export function hasLimit(account: AccountUsage): boolean { return account.pools.some(p => p.meters.some(m => !isBalance(m))) }
+
+/** The balance the cards show: one with something left; one that is gone only when the account has no other limit, where it is the account's state. */
+export function shownBalance(account: AccountUsage): Balance | null {
+  const b = balance(account)
+  if (!b) return null
+  return !b.exhausted || !hasLimit(account) ? b : null
+}
 
 /** An ISO 8601 duration as the window's word: `PT5H` is "5 hours", `P7D` "Week", `P1M` "Month". */
 export function windowWord(window: string | undefined, short = false): string | null {
@@ -75,12 +105,13 @@ export function renewed(meter: QuotaMeter, now: number): boolean {
   return !isNaN(t) && t < now
 }
 
-/** Every meter of an account that has a reading, as the page shows them: the plan's windows first, then the per-model weeks, then the rest; each named by its window ("5 hours", "Week, all models", "Week, Opus"). A meter whose reset has passed is kept, with no reading. */
+/** Every limit of an account that has a reading, as the page shows them: the plan's windows first, then the per-model weeks, then the rest; each named by its window ("5 hours", "Week, all models", "Week, Opus"). A meter whose reset has passed is kept, with no reading. A balance is no limit and is not here (`balance`). */
 export function meters(account: AccountUsage, now: number = Date.now()): Meter[] {
   const pools = account.pools
   const modelWeeks = pools.filter(p => /^seven_day_/.test(p.pool_id) || / weekly$/i.test(p.label ?? ''))
   const out: Meter[] = []
   for (const pool of pools) for (const meter of pool.meters) {
+    if (isBalance(meter)) continue
     const stale = renewed(meter, now)
     const percent = stale ? null : percentOf(meter)
     if (percent === null && !stale) continue
@@ -88,20 +119,37 @@ export function meters(account: AccountUsage, now: number = Date.now()): Meter[]
     const model = modelWeeks.includes(pool) ? (pool.label ?? pool.pool_id).replace(/\s+weekly$/i, '').replace(/^seven_day_/, '') : null
     const base = word ?? meter.label ?? meter.meter_id
     const name = model ? `${word ?? 'Week'}, ${model[0].toLocaleUpperCase()}${model.slice(1)}` : word === 'Week' && modelWeeks.length > 0 && pool.pool_id === 'plan' ? 'Week, all models' : pools.length > 1 && !modelWeeks.includes(pool) && pool.pool_id !== 'plan' && pool.label ? `${pool.label}, ${base[0].toLocaleLowerCase()}${base.slice(1)}` : base
-    const short = model ? `${windowWord(meter.window, true) ?? 'Week'} ${model[0].toLocaleUpperCase()}${model.slice(1)}` : windowWord(meter.window, true) ?? (meter.label ?? meter.meter_id).slice(0, 6)
+    const short = model ? `${windowWord(meter.window, true) ?? 'Week'} ${model[0].toLocaleUpperCase()}${model.slice(1)}` : windowWord(meter.window, true) ?? meter.label ?? meter.meter_id
     const limit = meter.label ?? limitWord(word) ?? meter.meter_id
     out.push({ pool, meter, name, short, limit, percent, level: percent === null ? null : level(percent), exceeded: !stale && exceeded(meter), resetsAt: meter.resets_at ?? null, renewed: stale })
   }
   return out
 }
 
-/** The meter the ring shows: an exceeded one first (the soonest to reset), else the fullest. A meter past its reset never is. */
+/** The limit the ring shows: an exceeded one first (the soonest to reset), else the fullest. A meter past its reset never is. */
 export function headline(account: AccountUsage, now: number = Date.now()): Meter | null {
   const all = meters(account, now).filter(m => !m.renewed)
   const over = all.filter(m => m.exceeded).sort((a, b) => (a.resetsAt ?? '').localeCompare(b.resetsAt ?? ''))
   if (over.length) return over[0]
   return all.reduce<Meter | null>((best, m) => (best === null || (m.percent ?? 0) > (best.percent ?? 0) ? m : best), null)
 }
+
+export interface RingView { /** How full, 100 when full; null with nothing to show. */ percent: number | null; level: Level | null; /** A limit is reached, or the credits are gone. */ full: boolean; /** The words under the ring: "62%", the reset time, "Full", "Empty", "—". */ value: string }
+
+/** What the ring shows: the headline limit; for an account with no limit but its credits, those, full and red when they are gone; else nothing. */
+export function ring(account: AccountUsage, now: number = Date.now()): RingView {
+  const head = headline(account, now)
+  if (head) {
+    if (head.exceeded) { const when = resetWhen(head.resetsAt, now); return { percent: 100, level: 4, full: true, value: when ? when.replace(/^today /, '') : 'Full' } }
+    const percent = head.percent ?? 0
+    return { percent, level: level(percent), full: false, value: `${Math.round(percent)}%` }
+  }
+  if (balance(account)?.exhausted && !hasLimit(account)) return { percent: 100, level: 4, full: true, value: 'Empty' }
+  return { percent: null, level: null, full: false, value: '—' }
+}
+
+/** How full the account is, as the collector's `fullest` orders the cards (`crates/hennery-sessions/src/account_usage.rs`); both are tested against `crates/hennery-sessions/tests/fixtures/quota_cases.json`. */
+export function fullest(account: AccountUsage, now: number = Date.now()): number | null { return ring(account, now).percent }
 
 const DAY = 86_400_000
 function dayStart(ms: number): number { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() }
@@ -146,23 +194,34 @@ export function byAgent(accounts: AccountUsage[]): { agent: string; name: string
   return groups.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** What a ring says to a screen reader: the account, the headline reading, the hats that use it. */
+/** What a ring says to a screen reader: the account, the headline reading, the credits left, the hats that use it. */
 export function tileLabel(account: AccountUsage, hatNames: string[], now: number = Date.now()): string {
   const head = headline(account, now)
   const who = hatNames.length ? ` ${hatNames.join(', ')}` : ''
   const title = accountTitle(account)
-  if (!head) return meters(account, now).some(m => m.renewed) ? `${title}, limit renewed, no new report yet.${who}` : `${title}, no usage reported.${who}`
+  const b = shownBalance(account)
+  const credits = b && !b.exhausted ? `, ${b.words}` : ''
+  if (!head) {
+    if (b?.exhausted) return `${title}, no credits left.${who}`
+    if (meters(account, now).some(m => m.renewed)) return `${title}, limit renewed, no new report yet${credits}.${who}`
+    return b ? `${title}, ${b.words}, no other limit reported.${who}` : `${title}, no usage reported.${who}`
+  }
   const old = isOld(account.reported_at, now) ? `, reported ${reportedAgo(account.reported_at, now)}` : ''
-  if (head.exceeded) return `${title}, limit reached, works again ${resetShort(head.resetsAt, now)}${old}.${who}`
-  return `${title}, ${Math.round(head.percent ?? 0)}% of ${head.limit} used${old}.${who}`
+  const when = resetWhen(head.resetsAt, now)
+  if (head.exceeded) return `${title}, limit reached, ${when ? `works again ${when.replace(/^today /, '')}` : 'no reset time reported'}${credits}${old}.${who}`
+  return `${title}, ${Math.round(head.percent ?? 0)}% of ${head.limit} used${credits}${old}.${who}`
 }
 
-/** The warning a card shows when a meter is at 90% or past its limit, naming the hats whose work may stop. */
+/** The warning a card shows when a limit is at 90% or reached, or the credits of an account with no other limit are gone, naming the hats whose work may stop. With credits left, work goes on with them, so it never says it waits; without a reset time it names none. */
 export function warning(account: AccountUsage, hatNames: string[], now: number = Date.now()): string | null {
   const head = headline(account, now)
-  if (!head || (head.level ?? 0) < 4) return null
-  const who = hatNames.length === 0 ? 'New work' : hatNames.length === 1 ? `New work in ${hatNames[0]}` : `New work in ${hatNames.slice(0, -1).join(', ')} and ${hatNames[hatNames.length - 1]}`
-  const when = resetWhen(head.resetsAt, now)
-  if (head.exceeded) return `The ${head.limit} is reached. ${who} waits${when ? ` until ${when.replace(/^today /, '')}` : ''}.`
-  return `Close to the ${head.limit}. ${who} may stop${when ? ` before ${when.replace(/^today /, '')}` : ''}.`
+  const b = shownBalance(account)
+  const work = hatNames.length === 0 ? 'new work' : hatNames.length === 1 ? `new work in ${hatNames[0]}` : `new work in ${hatNames.slice(0, -1).join(', ')} and ${hatNames[hatNames.length - 1]}`
+  const who = `N${work.slice(1)}`
+  if (!head) return b?.exhausted ? `No credits left. ${who} waits.` : null
+  if ((head.level ?? 0) < 4) return null
+  const when = resetWhen(head.resetsAt, now)?.replace(/^today /, '')
+  const credits = b && !b.exhausted ? `goes on with the credits, ${amount.format(b.remaining)} left` : null
+  if (head.exceeded) return credits ? `The ${head.limit} is reached${when ? ` until ${when}` : ''}. ${who} ${credits}.` : `The ${head.limit} is reached. ${who} waits${when ? ` until ${when}` : ''}.`
+  return credits ? `Close to the ${head.limit}${when ? `, which resets ${when}` : ''}. Past it, ${work} ${credits}.` : `Close to the ${head.limit}. ${who} may stop${when ? ` before ${when}` : ''}.`
 }

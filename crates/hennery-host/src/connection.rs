@@ -453,6 +453,7 @@ async fn handshake(
                 Capability::UnstableQuota,
                 Capability::WorkspacePrepare,
                 Capability::AgentSwitch,
+                Capability::QuotaRead,
             ]),
             mcp_isolation: announce.mcp_isolation,
             runtime_profiles: announce.runtime_profiles,
@@ -1300,6 +1301,42 @@ fn handle(
                     message: refused.message,
                 }),
             }
+        }
+        // An agent's account and limits, read now with no session (usage
+        // on demand): only an agent the roster launches, with the same
+        // program and home every hat gets, so the reading is every hat's.
+        CollectorFrame::ReadQuota { request_id, agent } => {
+            let Some(command) = cfg.roster.command(&agent) else {
+                uplink.reply(HostFrame::Error {
+                    request_id,
+                    code: "unknown_agent".into(),
+                    message: "the agent is off or not installed on this host".into(),
+                });
+                return Ok(());
+            };
+            let (reads, profile, uplink) = (probes.quota.clone(), cfg.profile(&agent), uplink.clone());
+            let cwd = cfg.home.clone().unwrap_or_else(|| cfg.data_dir.clone());
+            tokio::spawn(async move {
+                match reads.read(&agent, command, profile, cwd).await {
+                    Ok(report) => uplink.reply(HostFrame::QuotaRead {
+                        request_id,
+                        agent,
+                        report,
+                    }),
+                    Err(code) => uplink.reply(HostFrame::Error {
+                        request_id,
+                        code: code.into(),
+                        message: match code {
+                            "busy" => "the host is reading limits already",
+                            "timeout" => "the adapter did not answer in time",
+                            "quota_unsupported" => "the adapter reports no limits",
+                            "empty" => "the adapter reported no account and no limit",
+                            _ => "the adapter failed",
+                        }
+                        .into(),
+                    }),
+                }
+            });
         }
         CollectorFrame::ForgetSession {
             request_id,

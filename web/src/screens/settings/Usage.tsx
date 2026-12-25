@@ -1,30 +1,97 @@
 // Usage (redesign 2026-12 §8, `Usage`): how much of each plan is used, one
 // card per account with its meters and reset times, closest to the limit
-// first; then which account each hat uses on each host, read from the last
-// session of each. The numbers are the provider's own readings.
-import { accountUsage } from '../../api/usage'
+// first; then which account each hat uses on each host. The readings come
+// from the hosts' agents, asked on demand (plan 2026-12-25): when the page
+// opens with data older than `OPEN_MAX_AGE_SECS`, and on Refresh; or from
+// the last session of each hat on a host of 0.19.0 or earlier. The numbers are the
+// provider's own readings.
+import { useEffect, useRef, useState } from 'react'
+import { accountUsage, announceAccountUsage, refreshAccountUsage } from '../../api/usage'
+import { messageOf } from '../../api/errors'
 import { useClient } from '../../app-client'
 import { useSessionScope } from '../../components/SessionScope'
 import { Button, HatChip } from '../../components/ui'
-import type { AccountUsage, HatAccount, HatItem, HostItem, UsageAccounts } from '../../generated/protocol'
+import type { AccountUsage, HatAccount, HatItem, HostItem, QuotaRead, UsageAccounts } from '../../generated/protocol'
 import { useResource } from '../../hooks/useResource'
-import { accountTitle, agentName, meters, planWord, reportedAgo, resetWhen, warning } from '../../lib/accountUsage'
+import { accountTitle, agentName, meters, planWord, reportedAgo, resetWhen, shownBalance, warning } from '../../lib/accountUsage'
 import { safeColour } from '../../lib/manage'
 import { Text, visible } from '../../lib/text'
 import { Callout, SettingsPage } from './shared'
 import '../../styles/account-usage.css'
 
 const LEAD = 'How much of each plan is used. Hats signed in to the same account share one limit. Closest to the limit first.'
+/** Opening the page reads again from the hosts when the data is older than this. */
+export const OPEN_MAX_AGE_SECS = 15 * 60
+/** While a refresh runs, what the hosts have answered so far is fetched this often. */
+export const POLL_MS = 3000
+
+/** The failed reads as one sentence: "Could not read Codex on neura-dev." */
+export function failuresLine(reads: QuotaRead[], hostName: (id: string) => string): string | null {
+  const failed = reads.filter(r => r.outcome === 'failed').map(r => `${agentName(r.agent)} on ${hostName(r.host_id)}`)
+  if (failed.length === 0) return null
+  const list = failed.length === 1 ? failed[0] : `${failed.slice(0, -1).join(', ')} and ${failed[failed.length - 1]}`
+  return `Could not read ${list}.`
+}
 
 export default function Usage({ now = Date.now() }: { now?: number }) {
   const client = useClient(), scope = useSessionScope()
   const usage = useResource(() => accountUsage(client), [client])
+  const [refreshing, setRefreshing] = useState(false)
+  const [reads, setReads] = useState<QuotaRead[]>([])
+  const [refreshError, setRefreshError] = useState<string | null>(null)
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  // The time of what is on screen: an older answer never lands over a newer one.
+  const shown = useRef('')
+  useEffect(() => { if (usage.data && usage.data.generated_at > shown.current) shown.current = usage.data.generated_at }, [usage.data])
+  const accept = (fresh: UsageAccounts) => {
+    if (fresh.generated_at < shown.current) return
+    shown.current = fresh.generated_at
+    usage.set(fresh)
+    announceAccountUsage(fresh)
+  }
   const hats = scope?.hats ?? null, hosts = scope?.hosts ?? null
   const hostName = (id: string) => visible(hosts?.find(h => h.host_id === id)?.name ?? id)
   const hatOf = (id: string) => hats?.find(h => h.id === id)
-  return <SettingsPage title="Usage" lead={LEAD} action={<Button small variant="ghost" onClick={usage.reload}>Refresh</Button>}>
+  const refresh = async (maxAgeSecs?: number) => {
+    setRefreshing(true)
+    setRefreshError(null)
+    try {
+      const fresh = await refreshAccountUsage(client, maxAgeSecs)
+      if (!live.current) return
+      accept(fresh)
+      setReads(fresh.reads ?? [])
+    } catch (err) {
+      if (live.current) setRefreshError(messageOf(err))
+    } finally {
+      if (live.current) setRefreshing(false)
+    }
+  }
+  // Opening the page: once what the collector holds is on screen (or
+  // failed to come), whatever is older than a quarter of an hour is read
+  // again, so the stored answer never lands over the fresh one.
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || (!usage.data && !usage.error)) return
+    opened.current = true
+    void refresh(OPEN_MAX_AGE_SECS)
+  }, [usage.data, usage.error]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A slow host holds the refresh's answer; meanwhile what the other hosts
+  // have answered is shown as it comes.
+  useEffect(() => {
+    if (!refreshing) return
+    const poll = setInterval(() => {
+      accountUsage(client).then(got => { if (live.current) accept(got) }, () => {})
+    }, POLL_MS)
+    return () => clearInterval(poll)
+  }, [refreshing]) // eslint-disable-line react-hooks/exhaustive-deps
+  const failures = failuresLine(reads, hostName)
+  const status = refreshing ? 'Reading the limits from the hosts…' : refreshError ? `The limits could not be read now. ${refreshError}` : failures
+  const action = <Button small variant="ghost" className="use-refresh" onClick={() => void refresh()} disabled={refreshing} aria-busy={refreshing || undefined}>{refreshing ? 'Refreshing…' : 'Refresh'}</Button>
+  return <SettingsPage title="Usage" lead={LEAD} action={action}>
+    <p className={'use-status' + (!refreshing && status ? ' fail' : '')} role="status">{status}</p>
     {usage.error && <Callout kind="fail" role="alert"><Text>{`Usage could not be read. ${usage.error}`}</Text></Callout>}
-    {!usage.data && !usage.error && <p role="status">Loading usage…</p>}
+    {!usage.data && !usage.error && <p>Loading usage…</p>}
     {usage.data && <Accounts usage={usage.data} hats={hats} hosts={hosts} hostName={hostName} hatOf={hatOf} now={now} />}
   </SettingsPage>
 }
@@ -32,7 +99,7 @@ export default function Usage({ now = Date.now() }: { now?: number }) {
 function Accounts({ usage, hats, hosts, hostName, hatOf, now }: { usage: UsageAccounts; hats: HatItem[] | null; hosts: HostItem[] | null; hostName: (id: string) => string; hatOf: (id: string) => HatItem | undefined; now: number }) {
   const older = usage.hosts_without_quota.filter(id => hosts?.some(h => h.host_id === id && h.connected) ?? true).map(hostName)
   return <>
-    {usage.accounts.length === 0 && <Callout>No account has reported its limits yet. They appear after a session's first turn on a host that reports them.</Callout>}
+    {usage.accounts.length === 0 && <Callout>No account has reported its limits yet. They are read from the agents of each connected host that reports them; on a host of Hennery 0.19.0 or earlier, after a session's first turn.</Callout>}
     {usage.accounts.map(account => <Card key={account.id} account={account} hatOf={hatOf} hostName={hostName} now={now} />)}
     {older.length > 0 && <Callout>{older.length === 1 ? `${older[0]} runs an older host and reports no limits.` : `${older.slice(0, -1).join(', ')} and ${older[older.length - 1]} run older hosts and report no limits.`}</Callout>}
     <HatTable usage={usage} hats={hats} hostName={hostName} />
@@ -44,10 +111,11 @@ function Card({ account, hatOf, hostName, now }: { account: AccountUsage; hatOf:
   const rows = meters(account, now)
   const names = account.hats.map(h => visible(hatOf(h.hat_id)?.name ?? 'Unknown hat'))
   const warn = warning(account, names, now)
+  const credits = shownBalance(account)
   return <section className="ui-group use-card" aria-label={title}>
     <div className="use-card-h"><h2>{title}{account.account.email && <small>{account.account.email}</small>}</h2><span>Reported {reportedAgo(account.reported_at, now)}</span></div>
     {warn && <Callout kind="fail">{warn}</Callout>}
-    {rows.length === 0 && <p className="use-none">No limit read yet. The first one comes with the next turn.</p>}
+    {rows.length === 0 && !credits && <p className="use-none">No limit read yet. Refresh asks the host again.</p>}
     {rows.length > 0 && <div className="use-grid">{rows.map(m => {
       const pct = Math.round(m.percent ?? 0), when = resetWhen(m.resetsAt, now)
       if (m.renewed) return <span key={`${m.pool.pool_id}/${m.meter.meter_id}`} className="use-m">
@@ -61,6 +129,7 @@ function Card({ account, hatOf, hostName, now }: { account: AccountUsage; hatOf:
         {when && <span className="use-r">{m.exceeded ? 'Works again' : 'Resets'} {when}</span>}
       </span>
     })}</div>}
+    {credits && <p className={'use-bal' + (credits.exhausted ? ' use-v l4' : '')}>{credits.exhausted ? 'No credits left' : credits.line}</p>}
     {account.hats.length > 0 && <div className="use-hats-foot">{account.hats.map(h => { const hat = hatOf(h.hat_id); return <span key={h.hat_id} className="ui-row-desc"><HatChip colour={safeColour(hat?.colour ?? '')}>{visible(hat?.name ?? 'Unknown hat')}</HatChip><span>on {h.host_ids.map(hostName).join(', ')}</span></span> })}</div>}
   </section>
 }
@@ -71,17 +140,17 @@ function HatTable({ usage, hats, hostName }: { usage: UsageAccounts; hats: HatIt
   const account = (id: string | undefined) => usage.accounts.find(a => a.id === id)
   const cell = (row: HatAccount | undefined) => {
     const a = row ? account(row.account_id) : undefined
-    if (!row) return <span className="use-none">No session yet</span>
+    if (!row) return <span className="use-none">No reading yet</span>
     if (!a) return <span className="use-none">Not signed in</span>
     return a.account.email ? `${planWord(a)}, ${a.account.email}` : planWord(a)
   }
   const hatRows = (hats ?? []).map(hat => ({ hat, hosts: [...new Set(usage.hats.filter(r => r.hat_id === hat.id).map(r => r.host_id))].sort((a, b) => hostName(a).localeCompare(hostName(b))) }))
   return <section className="use-table-sec" aria-labelledby="use-table-h">
-    <div className="ui-group-head"><h2 id="use-table-h">Which account each hat uses</h2><p>Read from the last session of each hat on each host. To change it, sign in to another account on that host.</p></div>
+    <div className="ui-group-head"><h2 id="use-table-h">Which account each hat uses</h2><p>Read from each host's agents, or from the last session of the hat there. To change it, sign in to another account on that host.</p></div>
     <div className="use-table-wrap"><table className="tbl" aria-label="Accounts by hat">
       <thead><tr><th scope="col">Hat</th><th scope="col">Host</th>{agents.map(a => <th key={a} scope="col">{agentName(a)}</th>)}</tr></thead>
       <tbody>{hatRows.flatMap(({ hat, hosts }) => hosts.length === 0
-        ? [<tr key={hat.id}><th scope="row"><HatChip colour={safeColour(hat.colour)}>{visible(hat.name)}</HatChip></th><td className="use-none" colSpan={agents.length + 1}>No session yet</td></tr>]
+        ? [<tr key={hat.id}><th scope="row"><HatChip colour={safeColour(hat.colour)}>{visible(hat.name)}</HatChip></th><td className="use-none" colSpan={agents.length + 1}>No reading yet</td></tr>]
         : hosts.map((host, i) => <tr key={`${hat.id}/${host}`}><th scope="row">{i === 0 && <HatChip colour={safeColour(hat.colour)}>{visible(hat.name)}</HatChip>}</th><td>{hostName(host)}</td>{agents.map(a => <td key={a}>{cell(usage.hats.find(r => r.hat_id === hat.id && r.host_id === host && r.agent === a))}</td>)}</tr>))}</tbody>
     </table></div>
   </section>

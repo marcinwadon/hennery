@@ -359,24 +359,68 @@ pub struct AccountUsage {
 }
 
 /// Which account a hat's sessions of one agent use on one host (redesign
-/// 2026-12 §8): read from the latest session of that hat, host and agent.
+/// 2026-12 §8): the newer of the host's own reading (usage on demand) and
+/// the latest session of that hat, host and agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct HatAccount {
     pub hat_id: String,
     pub host_id: String,
     pub agent: String,
-    /// An `AccountUsage.id`; absent when that session reported no account.
+    /// An `AccountUsage.id`; absent when the reading named no account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "string | undefined", optional)]
     pub account_id: Option<String>,
-    pub session_id: String,
-    /// When that session last reported, RFC 3339; absent when it never did.
+    /// The session whose report this is; absent for the host's own reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "string | undefined", optional)]
+    pub session_id: Option<String>,
+    /// When it was reported, RFC 3339; absent when it never was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "string | undefined", optional)]
     pub observed_at: Option<String>,
 }
 
-/// `GET /api/usage/accounts` (redesign 2026-12 §11.8).
+/// How one host's reading of one agent went (`POST
+/// /api/usage/accounts/refresh`, usage on demand).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaReadOutcome {
+    /// A new reading was stored.
+    Read,
+    /// Not read: the last reading is younger than asked, or than the
+    /// minimum interval between reads.
+    Fresh,
+    /// The adapter reports no limits; nothing to read, nothing to show.
+    Unsupported,
+    /// The read failed (`code`); the last reading, if any, stands.
+    Failed,
+}
+
+/// One host's reading of one agent, as a refresh answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct QuotaRead {
+    pub host_id: String,
+    pub agent: String,
+    pub outcome: QuotaReadOutcome,
+    /// Why it failed: `timeout`, `host_offline`, `busy`, `empty`,
+    /// `adapter_failed`, `unknown_agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "string | undefined", optional)]
+    pub code: Option<String>,
+}
+
+/// `POST /api/usage/accounts/refresh`: read every host's agents whose
+/// newest reading is older than `max_age_secs`; every one when absent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshUsageRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number | undefined", optional)]
+    pub max_age_secs: Option<u64>,
+}
+
+/// `GET /api/usage/accounts` and `POST /api/usage/accounts/refresh`
+/// (redesign 2026-12 §11.8; usage on demand).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct UsageAccounts {
     pub accounts: Vec<AccountUsage>,
@@ -385,6 +429,11 @@ pub struct UsageAccounts {
     /// capability), by id.
     pub hosts_without_quota: Vec<String>,
     pub generated_at: String,
+    /// What a refresh read, host by host and agent by agent; empty for a
+    /// plain read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(type = "QuotaRead[] | undefined", optional)]
+    pub reads: Vec<QuotaRead>,
 }
 
 #[cfg(test)]

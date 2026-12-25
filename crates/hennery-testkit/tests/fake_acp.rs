@@ -137,15 +137,28 @@ impl Drop for KillGroupOnDrop {
 
 #[test]
 fn grandchild_pid_file_records_a_live_process_in_the_adapters_group() {
+    grandchild_pid_file_records_a_live_process(false);
+}
+
+/// With `grandchild_at_session`, the grandchild comes with the first
+/// session, not at start: a probe that only initializes leaves the pid
+/// file alone.
+#[test]
+fn grandchild_at_session_waits_for_the_first_session() {
+    grandchild_pid_file_records_a_live_process(true);
+}
+
+fn grandchild_pid_file_records_a_live_process(at_session: bool) {
     use std::os::unix::process::CommandExt;
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("grandchild.pid");
     let script = serde_json::to_string(&hennery_testkit::FakeScript {
         grandchild_pid_file: Some(pid_file.to_string_lossy().into_owned()),
+        grandchild_at_session: at_session,
         ..Default::default()
     })
     .unwrap();
-    let child = KillGroupOnDrop(
+    let mut child = KillGroupOnDrop(
         Command::new(env!("CARGO_BIN_EXE_hennery-fake-acp"))
             .env(hennery_testkit::SCRIPT_ENV, script)
             .stdin(Stdio::piped())
@@ -154,6 +167,17 @@ fn grandchild_pid_file_records_a_live_process_in_the_adapters_group() {
             .spawn()
             .unwrap(),
     );
+    if at_session {
+        let mut stdin = child.0.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.0.stdout.take().unwrap());
+        let requests = session_requests();
+        initialize_then_send(&mut stdin, &mut stdout, &requests[..1]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!pid_file.exists(), "a grandchild before any session");
+        writeln!(stdin, "{}", requests[1]).unwrap();
+        // The adapter keeps running while the pid is checked below.
+        std::mem::forget(stdin);
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let pid: i32 = loop {
         if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.parse().ok()) {

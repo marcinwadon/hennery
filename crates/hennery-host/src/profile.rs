@@ -144,6 +144,29 @@ impl Profile {
             Self::Codex | Self::Generic => None,
         }
     }
+
+    /// `session_meta` for the session a limits read opens (plan
+    /// 2026-12-25): Claude's is started with no settings sources, so the
+    /// operator's hooks (SessionStart among them) do not run for a read
+    /// that comes often, and nothing of theirs shapes the one answer
+    /// wanted of it, the account and its limits. Verified on
+    /// claude-agent-acp 0.119.2: the limits come the same.
+    pub fn quota_probe_meta(self) -> Option<Map<String, Value>> {
+        let mut meta = self.session_meta();
+        if let (Self::Claude | Self::ClaudeOwnCli, Some(meta)) = (self, meta.as_mut()) {
+            let options = meta
+                .entry("claudeCode")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .expect("static meta is an object")
+                .entry("options")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .expect("static meta is an object");
+            options.insert("settingSources".into(), Value::Array(Vec::new()));
+        }
+        meta
+    }
 }
 
 /// Why a start or resume is refused before anything is spawned (plan 8c,

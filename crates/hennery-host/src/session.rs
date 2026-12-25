@@ -681,6 +681,10 @@ struct Question {
 /// How long the adapter has to answer `auth/status` or `quota/status`
 /// (Claude's reads its usage through a live session, itself bounded at 5 s).
 const QUOTA_READ_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a quota read outside a session waits for the account an
+/// adapter pushes after answering `auth/status` with `unknown`
+/// (codex-acp: within milliseconds).
+const AUTH_PUSH_WAIT: Duration = Duration::from_millis(1500);
 
 /// The `Inbound::Quota` of a pushed account or limit change
 /// (`quota/status_update`, `auth/status_update`, and the adapters' older
@@ -2429,44 +2433,7 @@ impl Actor {
         }
         let conn = conn.clone();
         let task = tokio::spawn(async move {
-            let read = async |method: &str| {
-                let request = UntypedMessage::new(method, serde_json::json!({})).expect("an empty object serializes");
-                match tokio::time::timeout(QUOTA_READ_TIMEOUT, conn.send_request(request).block_task()).await {
-                    Ok(Ok(value)) => Some(value),
-                    Ok(Err(err)) => {
-                        tracing::debug!(%method, error = %err, "the adapter did not answer");
-                        None
-                    }
-                    Err(_) => {
-                        tracing::debug!(%method, "the adapter did not answer in time");
-                        None
-                    }
-                }
-            };
-            let account = if auth {
-                read("auth/status").await.and_then(|v| crate::quota::account(&v))
-            } else {
-                None
-            };
-            let pools = if quota {
-                read("quota/status").await.and_then(|v| crate::quota::pools(&v))
-            } else {
-                None
-            };
-            // Grok (stage 4b): its billing as one plan meter, and who is
-            // signed in; an answer of another shape is no reading.
-            let (account, pools) = if billing && account.is_none() && pools.is_none() {
-                let info = read("_x.ai/auth/info").await;
-                match read("_x.ai/billing")
-                    .await
-                    .and_then(|b| crate::quota::grok_report(&b, info.as_ref()))
-                {
-                    Some((account, pools)) => (account, Some(pools)),
-                    None => (None, None),
-                }
-            } else {
-                (account, pools)
-            };
+            let (account, pools) = read_quota_parts(&conn, quota, auth, billing).await;
             if account.is_some() || pools.is_some() {
                 let _ = inbound.send(Inbound::Quota { account, pools });
             }
@@ -3076,6 +3043,224 @@ async fn negotiate(
     }
 }
 
+/// The account and limits an adapter answers now (redesign 2026-12 §11.8):
+/// `auth/status` and `quota/status`, each only if advertised; for Grok
+/// (stage 4b), when those gave nothing, `_x.ai/auth/info` and
+/// `_x.ai/billing` as one plan meter and who is signed in, an answer of
+/// another shape being no reading. `None` is a part not read; `Some(None)`
+/// an account the adapter has none of. Each read is bounded.
+async fn read_quota_parts(
+    conn: &ConnectionTo,
+    quota: bool,
+    auth: bool,
+    billing: bool,
+) -> (
+    Option<Option<hennery_proto::usage::AgentAccount>>,
+    Option<Vec<hennery_proto::usage::QuotaPool>>,
+) {
+    let read = async |method: &str| {
+        let request = UntypedMessage::new(method, serde_json::json!({})).expect("an empty object serializes");
+        match tokio::time::timeout(QUOTA_READ_TIMEOUT, conn.send_request(request).block_task()).await {
+            Ok(Ok(value)) => Some(value),
+            Ok(Err(err)) => {
+                tracing::debug!(%method, error = %err, "the adapter did not answer");
+                None
+            }
+            Err(_) => {
+                tracing::debug!(%method, "the adapter did not answer in time");
+                None
+            }
+        }
+    };
+    let account = if auth {
+        read("auth/status").await.and_then(|v| crate::quota::account(&v))
+    } else {
+        None
+    };
+    let pools = if quota {
+        read("quota/status").await.and_then(|v| crate::quota::pools(&v))
+    } else {
+        None
+    };
+    if billing && account.is_none() && pools.is_none() {
+        let info = read("_x.ai/auth/info").await;
+        match read("_x.ai/billing")
+            .await
+            .and_then(|b| crate::quota::grok_report(&b, info.as_ref()))
+        {
+            Some((account, pools)) => (account, Some(pools)),
+            None => (None, None),
+        }
+    } else {
+        (account, pools)
+    }
+}
+
+/// A disposable adapter's connection (`probe_catalog`, `probe_quota_read`):
+/// the ACP client task, the connection once it is up, the adapter's
+/// `session/update`s, and the sender whose drop ends the task. Requests
+/// from the adapter are refused (`method_not_found`), never shown to an
+/// operator.
+async fn disposable_connection(
+    io: crate::adapter::AdapterIo,
+    name: &'static str,
+) -> anyhow::Result<(
+    AcpTask,
+    ConnectionTo,
+    mpsc::UnboundedReceiver<Inbound>,
+    oneshot::Sender<()>,
+)> {
+    let (updates_tx, updates) = mpsc::unbounded_channel::<Inbound>();
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let transport = ByteStreams::new(io.stdin.compat_write(), io.stdout.compat());
+    let acp = AcpTask(tokio::spawn(async move {
+        let _ = agent_client_protocol::Builder::new(Client)
+            .name(name)
+            .on_receive_notification(
+                async move |msg: UntypedMessage, _cx| {
+                    // Session updates, and pushed account or limit changes
+                    // (`quota_push`): a quota read takes the account
+                    // codex-acp pushes after an `unknown` status.
+                    if msg.method == "session/update" {
+                        let _ = updates_tx.send(Inbound::Update(msg.params));
+                    } else if let Some(push) = quota_push(&msg.method, &msg.params) {
+                        let _ = updates_tx.send(push);
+                    }
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_request(
+                async move |msg: UntypedMessage, responder: Responder<Value>, _cx| {
+                    responder.respond_with_error(agent_client_protocol::Error::method_not_found().data(msg.method))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .connect_with(
+                transport,
+                async move |conn: agent_client_protocol::ConnectionTo<Agent>| {
+                    let _ = ready_tx.send(ConnectionTo::new(conn, false, true));
+                    let _ = stop_rx.await;
+                    Ok(())
+                },
+            )
+            .await;
+    }));
+    let conn = ready_rx.await.map_err(|_| anyhow::anyhow!("transport unavailable"))?;
+    Ok((acp, conn, updates, stop_tx))
+}
+
+/// Read an agent's account and limits with a disposable adapter (usage on
+/// demand, 2026-12-25): no Hennery session, no prompt, nothing recorded,
+/// as `probe_catalog`. `initialize`, then the reads of `read_quota_parts`
+/// with no session (Codex answers them connection-wide); if that gave no
+/// limit and the adapter did not say it is signed out, `session/new` in
+/// `cwd` (no MCP servers, the profile's `_meta`) and the reads again
+/// (Claude's adapter reads its usage through a live session). An adapter
+/// that refuses the session for want of a sign-in is read as signed out:
+/// a report with no account and no limit. Limits without an account the
+/// adapter named are no reading either: `None` (not known) is not
+/// `Some(None)` (signed out, said in so many words). The errors are words:
+/// `quota_unsupported` (the adapter advertises no limits), `empty` (it
+/// answered with none), `no_account` (limits, but no word of whose),
+/// `quota read timed out`; anything else is the adapter's failure.
+pub(crate) async fn probe_quota_read(
+    command: &AgentCommand,
+    cwd: PathBuf,
+    profile: Profile,
+    bound: Duration,
+) -> anyhow::Result<hennery_proto::usage::QuotaReport> {
+    let (mut adapter, io) = Adapter::spawn(command, &cwd)?;
+    let result = tokio::time::timeout(bound, async {
+        let (_acp, conn, mut updates, _stop) = disposable_connection(io, "hennery-quota-probe").await?;
+        conn.send_request(InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_capabilities()))
+            .block_task()
+            .await
+            .map_err(|err| anyhow::anyhow!("initialize failed: {err}"))?;
+        let (quota, auth) = conn.quota_advertised();
+        let billing = conn.billing_advertised();
+        anyhow::ensure!(quota || auth || billing, "quota_unsupported");
+        let (mut account, mut pools) = read_quota_parts(&conn, quota, auth, billing).await;
+        // An adapter whose `auth/status` said nothing yet (codex-acp's
+        // `unknown`) pushes the account a moment later: taken from the
+        // pushes, for a bounded while, along with any limit it pushes.
+        if auth && account.is_none() {
+            let until = tokio::time::Instant::now() + AUTH_PUSH_WAIT;
+            while account.is_none()
+                && let Ok(Some(inbound)) = tokio::time::timeout_at(until, updates.recv()).await
+            {
+                if let Inbound::Quota {
+                    account: pushed_account,
+                    pools: pushed_pools,
+                } = inbound
+                {
+                    if pushed_account.is_some() {
+                        account = pushed_account;
+                    }
+                    if pushed_pools.as_ref().is_some_and(|p| !p.is_empty()) && pools.as_ref().is_none_or(Vec::is_empty) {
+                        pools = pushed_pools;
+                    }
+                }
+            }
+        }
+        // Nothing yet of the limits, or of the account an adapter can name:
+        // Claude's adapter has them only once a session exists, so one is
+        // opened (never prompted, and without the operator's settings and
+        // hooks: `Profile::quota_probe_meta`) and both read again.
+        let wanting = pools.as_ref().is_none_or(Vec::is_empty) || (auth && account.is_none());
+        if wanting && account != Some(None) {
+            let session = conn
+                .send_request(NewSessionRequest::new(cwd.clone()).meta(profile.quota_probe_meta()))
+                .block_task()
+                .await;
+            match session {
+                Ok(_) => {
+                    let (again_account, again_pools) = read_quota_parts(&conn, quota, auth, billing).await;
+                    if again_account.is_some() {
+                        account = again_account;
+                    }
+                    if again_pools.is_some() {
+                        pools = again_pools;
+                    }
+                }
+                Err(err) if StartError::acp(err.clone(), false).is_auth_required() => {
+                    account = Some(None);
+                    pools = Some(Vec::new());
+                }
+                Err(err) => tracing::debug!(error = %err, "session/new for a quota read failed; keeping what was read before it"),
+            }
+        }
+        // An adapter that died while it was asked answered nothing it
+        // can be held to, whatever came before: a failure, not a reading.
+        // It is still connected here, so a live one has not been told to
+        // go; a part it did not answer gets its exit a moment to show.
+        let incomplete = (quota && pools.is_none()) || (auth && account.is_none()) || (billing && pools.is_none());
+        let grace = if incomplete { Duration::from_millis(50) } else { Duration::ZERO };
+        anyhow::ensure!(adapter.exited_within(grace).await.is_none(), "the adapter exited");
+        let answered = account.is_some() || pools.as_ref().is_some_and(|p| !p.is_empty());
+        anyhow::ensure!(answered, "empty");
+        // Whose limits these are was never said: not a reading, and not
+        // a sign-out, which only `Some(None)` is.
+        let Some(account) = account else {
+            anyhow::bail!("no_account");
+        };
+        let report = hennery_proto::usage::QuotaReport {
+            account,
+            pools: pools.unwrap_or_default(),
+            observed_at: crate::quota::now(),
+        };
+        anyhow::ensure!(report.valid(), "empty");
+        Ok(report)
+    })
+    .await;
+    adapter.terminate(Duration::from_millis(250)).await;
+    match result {
+        Ok(result) => result,
+        Err(_) => Err(anyhow::anyhow!("quota read timed out")),
+    }
+}
+
 /// Discover a runtime's actual initial catalog using a disposable adapter.
 /// No user session, MCP entries, prompt, registry entry or outbox is created.
 /// Questions asked by startup hooks are refused, never sent to an operator.
@@ -3087,39 +3272,7 @@ pub(crate) async fn probe_catalog(
 ) -> anyhow::Result<Indexed> {
     let (mut adapter, io) = Adapter::spawn(command, &cwd)?;
     let result = tokio::time::timeout(bound, async {
-        let (updates_tx, mut updates) = mpsc::unbounded_channel::<Inbound>();
-        let (ready_tx, ready_rx) = oneshot::channel();
-        let (_stop_tx, stop_rx) = oneshot::channel::<()>();
-        let transport = ByteStreams::new(io.stdin.compat_write(), io.stdout.compat());
-        let _acp = AcpTask(tokio::spawn(async move {
-            let _ = agent_client_protocol::Builder::new(Client)
-                .name("hennery-catalog-probe")
-                .on_receive_notification(
-                    async move |msg: UntypedMessage, _cx| {
-                        if msg.method == "session/update" {
-                            let _ = updates_tx.send(Inbound::Update(msg.params));
-                        }
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_request(
-                    async move |msg: UntypedMessage, responder: Responder<Value>, _cx| {
-                        responder.respond_with_error(agent_client_protocol::Error::method_not_found().data(msg.method))
-                    },
-                    agent_client_protocol::on_receive_request!(),
-                )
-                .connect_with(
-                    transport,
-                    async move |conn: agent_client_protocol::ConnectionTo<Agent>| {
-                        let _ = ready_tx.send(ConnectionTo::new(conn, false, true));
-                        let _ = stop_rx.await;
-                        Ok(())
-                    },
-                )
-                .await;
-        }));
-        let conn = ready_rx
+        let (_acp, conn, mut updates, _stop) = disposable_connection(io, "hennery-catalog-probe")
             .await
             .map_err(|_| anyhow::anyhow!("catalog transport unavailable"))?;
         let mut replay = Replay::default();

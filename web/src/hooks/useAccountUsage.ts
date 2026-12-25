@@ -1,9 +1,10 @@
 // The accounts' limits for the rail (redesign 2026-12 §8): read on mount,
 // then every minute while the page is visible, and again when it becomes
-// visible. An error keeps the last reading. `enabled` false reads nothing
-// (the gateway has no sessions, so no accounts).
+// visible; and whatever the Usage page read (`announceAccountUsage`), so
+// the rail shows the same data. An error keeps the last reading. `enabled`
+// false reads nothing (the gateway has no sessions, so no accounts).
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { accountUsage } from '../api/usage'
+import { accountUsage, onAccountUsage } from '../api/usage'
 import { useClient } from '../app-client'
 import type { UsageAccounts } from '../generated/protocol'
 
@@ -24,7 +25,8 @@ export function useAccountUsage(enabled = true): { data: UsageAccounts | null; r
     const interval = window.setInterval(() => void read(), USAGE_POLL_MS)
     const visible = () => { if (!document.hidden) void read() }
     document.addEventListener('visibilitychange', visible)
-    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', visible) }
+    const announced = onAccountUsage(setData)
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', visible); announced() }
   }, [enabled, read])
   return { data, reload: () => void read() }
 }

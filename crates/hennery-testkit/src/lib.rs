@@ -46,6 +46,13 @@ pub struct FakeScript {
     /// host) in the adapter's process group and write its pid to this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grandchild_pid_file: Option<String>,
+    /// Spawn the grandchild at the first `session/new` or `session/load`
+    /// instead of at startup: a probe that opens no session (the host's
+    /// limits read of an adapter that answers connection-wide, or of one
+    /// without limits) then spawns none and the file stays the session
+    /// adapter's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grandchild_at_session: bool,
     /// Test the documented process-group boundary by calling setsid in the child.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grandchild_detached: bool,
@@ -310,6 +317,22 @@ pub struct FakeScript {
     /// with this `{state, accounts}`; with `None`, as `quota_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_status: Option<serde_json::Value>,
+    /// Answer `quota/status` with `{"pools": []}` until a `session/new` or
+    /// `session/load` succeeded on this connection, as Claude's adapter,
+    /// which reads its usage through a live session (usage on demand).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quota_needs_session: bool,
+    /// Wait this long before answering `quota/status`: a slow adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_delay_ms: Option<u64>,
+    /// After answering `auth/status`, push this as an `auth/status_update`
+    /// notification a moment later: codex-acp's way, whose answer is
+    /// `{"state":"unknown"}` until the update.
+    #[serde(default)]
+    pub auth_push: Option<serde_json::Value>,
+    /// Exit instead of answering `quota/status`: an adapter that crashes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quota_exit: bool,
 }
 
 /// What the fake answers `_codex/hooks/list` and `_codex/hooks/trust` with.
@@ -453,6 +476,7 @@ impl Default for FakeScript {
             stderr_lines: Vec::new(),
             stdout_lines: Vec::new(),
             grandchild_pid_file: None,
+            grandchild_at_session: false,
             grandchild_detached: false,
             replay: Vec::new(),
             load_error: None,
@@ -506,6 +530,10 @@ impl Default for FakeScript {
             quota_status: None,
             quota_update: None,
             auth_status: None,
+            quota_needs_session: false,
+            quota_delay_ms: None,
+            auth_push: None,
+            quota_exit: false,
         }
     }
 }

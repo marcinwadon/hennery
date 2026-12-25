@@ -29,25 +29,25 @@ describe('the rail\'s usage rings', () => {
     expect(within(section).getAllByText(/^(Claude|Codex)$/).map(e => e.textContent)).toEqual(['Claude', 'Codex'])
     const max = within(section).getByRole('link', { name: 'Claude Max, 62% of 5-hour limit used. Acme, Private' })
     expect(max).toHaveClass('cur'); expect(max).toHaveAttribute('href', '/settings/usage')
-    expect(max.querySelector('.ring')).toHaveClass('l2')
+    expect(max.querySelector('.use-ring')).toHaveClass('l2')
     expect(max.querySelector('.arc')?.getAttribute('stroke-dasharray')).toBe('42.8 69.1')
     expect(max.querySelectorAll('.use-c i')).toHaveLength(2)
     const team = within(section).getByRole('link', { name: 'Claude Team, 91% of 5-hour limit used. Robot' })
-    expect(team).not.toHaveClass('cur'); expect(team.querySelector('.ring')).toHaveClass('l4'); expect(team).toHaveTextContent('91%')
+    expect(team).not.toHaveClass('cur'); expect(team.querySelector('.use-ring')).toHaveClass('l4'); expect(team).toHaveTextContent('91%')
   })
   it('shows a dashed ring with no reading, a faded one for an old report, the reset time once a limit is reached, and +N past three hats', () => {
     render(<UsageTiles usage={USAGE} hats={HATS} hosts={null} hat="" now={NOW} />)
     const none = screen.getByRole('link', { name: 'ChatGPT Pro, no usage reported.' })
-    expect(none.querySelector('.ring')).toHaveClass('none'); expect(none).toHaveTextContent('—'); expect(none.querySelector('.arc')).toBeNull()
+    expect(none.querySelector('.use-ring')).toHaveClass('none'); expect(none).toHaveTextContent('—'); expect(none.querySelector('.arc')).toBeNull()
     const old = screen.getByRole('link', { name: 'ChatGPT Plus, 44% of weekly limit used, reported 3 h ago. Acme, Private, Robot, Club' })
-    expect(old.querySelector('.ring')).toHaveClass('old')
+    expect(old.querySelector('.use-ring')).toHaveClass('old')
     expect(old.querySelectorAll('.use-c i')).toHaveLength(2); expect(old.querySelector('.use-c b')).toHaveTextContent('+2')
     const over = screen.getByRole('link', { name: /^Claude Pro, limit reached, works again / })
     expect(over).not.toHaveTextContent('%'); expect(over.querySelector('.arc')?.getAttribute('stroke-dasharray')).toBe('69.1 69.1')
     expect(screen.queryByRole('link', { name: /cur/ })).toBeNull()
     // A limit whose reset has passed: a dashed ring, not red, not "works again" at a past time.
     const stale = screen.getByRole('link', { name: 'Claude Stale, limit renewed, no new report yet.' })
-    expect(stale.querySelector('.ring')).toHaveClass('none'); expect(stale.querySelector('.ring')).not.toHaveClass('l4'); expect(stale).toHaveTextContent('—')
+    expect(stale.querySelector('.use-ring')).toHaveClass('none'); expect(stale.querySelector('.use-ring')).not.toHaveClass('l4'); expect(stale).toHaveTextContent('—')
     fireEvent.mouseEnter(stale)
     const card = screen.getByRole('dialog', { name: 'Claude Stale' })
     expect(within(card).getByText('Renewed')).toBeVisible(); expect(within(card).queryByRole('meter')).toBeNull()
@@ -81,6 +81,41 @@ describe('the rail\'s usage rings', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     act(() => { max.focus() })
     expect(await screen.findByRole('dialog', { name: 'Claude Max' })).toBeVisible()
+  })
+  it('shows a balance as a line in the card, never as a ring or a meter', async () => {
+    // A report of 2026-12-25: Codex at 4% of the week with no bought
+    // credits, as codex-acp 2.18.0 reports it.
+    const gone = { pool_id: 'credits', label: 'Credits', state: 'exhausted', meters: [{ meter_id: 'balance', unit: 'credits', remaining: 0, status: 'exceeded' }] }
+    const week = { pool_id: 'codex', meters: [{ meter_id: 'primary', label: 'Weekly limit', used_percent: 4, window: 'P7D', resets_at: at(72) }] }
+    const usage: UsageAccounts = { ...USAGE, accounts: [
+      account({ id: 'codex:a', agent: 'codex', account: { label: 'ChatGPT Plus' }, pools: [week, gone], hats: [{ hat_id: 'acme', host_ids: ['dev'] }] }),
+      account({ id: 'codex:b', agent: 'codex', account: { label: 'ChatGPT Pro' }, pools: [{ ...week, meters: [{ ...week.meters[0], used_percent: 100, status: 'exceeded' }] }, { ...gone, state: 'available', meters: [{ meter_id: 'balance', unit: 'credits', remaining: 120 }] }], hats: [] }),
+      account({ id: 'codex:c', agent: 'codex', account: { label: 'ChatGPT Team' }, pools: [gone], hats: [] }),
+    ] }
+    render(<UsageTiles usage={usage} hats={HATS} hosts={null} hat="" now={NOW} />)
+    const plus = screen.getByRole('link', { name: 'ChatGPT Plus, 4% of Weekly limit used. Acme' })
+    expect(plus.querySelector('.use-ring')).toHaveClass('l1'); expect(plus).toHaveTextContent('4%')
+    fireEvent.mouseEnter(plus)
+    const card = await screen.findByRole('dialog', { name: 'ChatGPT Plus' })
+    expect(within(card).getAllByRole('meter').map(m => [m.getAttribute('aria-label'), m.getAttribute('aria-valuenow')])).toEqual([['Weekly limit', '4']])
+    expect(card).not.toHaveTextContent(/balanc|credits/i)
+    fireEvent.keyDown(card, { key: 'Escape' })
+    // Credits left beside a reached limit: the ring is full, the card has the line.
+    const pro = screen.getByRole('link', { name: /^ChatGPT Pro, limit reached, works again \w.*, 120 credits left\.$/ })
+    expect(pro.querySelector('.use-ring')).toHaveClass('l4')
+    fireEvent.mouseEnter(pro)
+    const proCard = await screen.findByRole('dialog', { name: 'ChatGPT Pro' })
+    expect(within(proCard).getByText('Full')).toBeVisible()
+    expect(within(proCard).getByText('Credits: 120 left')).toBeVisible()
+    expect(within(proCard).queryByRole('meter', { name: /balance|credits/i })).toBeNull()
+    fireEvent.keyDown(proCard, { key: 'Escape' })
+    // No limit and no credits: the account's state, red and in words.
+    const team = screen.getByRole('link', { name: 'ChatGPT Team, no credits left.' })
+    expect(team.querySelector('.use-ring')).toHaveClass('l4'); expect(team).toHaveTextContent('Empty'); expect(team).not.toHaveTextContent('—')
+    fireEvent.mouseEnter(team)
+    const teamCard = await screen.findByRole('dialog', { name: 'ChatGPT Team' })
+    expect(within(teamCard).getByText('No credits left')).toBeVisible()
+    expect(within(teamCard).queryByRole('meter')).toBeNull()
   })
   it('renders nothing without accounts', () => {
     const { container } = render(<UsageTiles usage={{ ...USAGE, accounts: [] }} hats={HATS} hosts={null} hat="" now={NOW} />)

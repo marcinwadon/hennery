@@ -3,12 +3,16 @@
 //! card per account, the hats that bill it, and which account each hat's
 //! sessions of each agent use on each host.
 use crate::AppState;
+use crate::host_quota::HostQuotaRow;
 use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use hennery_kernel::hosts::HostRecord;
+use hennery_kernel::json::ApiJson;
 use hennery_proto::frames::Capability;
-use hennery_proto::usage::{AccountHat, AccountUsage, AgentAccount, HatAccount, QuotaPool, QuotaReport, UsageAccounts};
+use hennery_proto::usage::{
+    AccountHat, AccountUsage, AgentAccount, HatAccount, QuotaPool, QuotaReport, RefreshUsageRequest, UsageAccounts,
+};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -65,53 +69,131 @@ pub fn renewed(meter: &hennery_proto::usage::QuotaMeter, now: Option<OffsetDateT
     }
 }
 
-/// The fullest meter of some pools, in percent: an exceeded meter counts
-/// as full; one whose reset has passed does not count. `None` when no
-/// meter has a current percentage.
-fn fullest(pools: &[QuotaPool], now: Option<OffsetDateTime>) -> Option<f64> {
-    pools
-        .iter()
-        .flat_map(|p| p.meters.iter())
-        .filter(|m| !renewed(m, now))
-        .filter_map(|m| {
-            let exceeded = m.status.as_deref() == Some("exceeded");
-            m.used_percent
-                .map(|p| if exceeded { p.max(100.0) } else { p })
-                .or(exceeded.then_some(100.0))
-        })
-        .fold(None, |best: Option<f64>, p| Some(best.map_or(p, |b| b.max(p))))
+/// Whether a meter is a balance: what the account has left to spend, not
+/// a limit (codex-acp's `credits` pool: `{meterId: "balance", unit:
+/// "credits", remaining}`, `status: "exceeded"` when there are none).
+/// Known by its shape, an amount remaining with no window, percentage or
+/// limit, never by the agent's name; a spend cap (`used`, `limit`) is a
+/// limit.
+pub fn is_balance(meter: &hennery_proto::usage::QuotaMeter) -> bool {
+    meter.remaining.is_some() && meter.window.is_none() && meter.used_percent.is_none() && meter.limit.is_none()
 }
 
-/// The answer, from the rows newest first: the latest row of each hat,
-/// host and agent names that hat's account; each account's card is its
-/// newest row; cards are closest to a limit first, then by label.
-pub fn compose(rows: &[QuotaRow], hosts: &[HostRecord], generated_at: String) -> UsageAccounts {
+/// Whether a balance is gone: the adapter says so, or nothing remains.
+fn exhausted(meter: &hennery_proto::usage::QuotaMeter) -> bool {
+    meter.status.as_deref() == Some("exceeded") || meter.remaining == Some(0.0)
+}
+
+/// The percentage a limit meter stands at: its own, else `used / limit`;
+/// an exceeded meter counts as full. The same as the web's `percentOf`.
+fn percent(meter: &hennery_proto::usage::QuotaMeter) -> Option<f64> {
+    let exceeded = meter.status.as_deref() == Some("exceeded");
+    let read = meter.used_percent.or_else(|| match (meter.used, meter.limit) {
+        (Some(used), Some(limit)) if limit > 0.0 => Some(used / limit * 100.0),
+        _ => None,
+    });
+    read.map(|p| if exceeded { p.max(100.0) } else { p.min(999.0) })
+        .or(exceeded.then_some(100.0))
+}
+
+/// The fullest limit of some pools, in percent, as the web's `fullest`
+/// (`web/src/lib/accountUsage.ts`) has it, tested against the same cases
+/// (`tests/fixtures/quota_cases.json`): the highest current percentage of
+/// a limit meter, an exceeded one as full, one past its reset not at all.
+/// A balance is no limit: with none, an account whose balance is gone is
+/// full. `None` when nothing says where the account stands.
+fn fullest(pools: &[QuotaPool], now: Option<OffsetDateTime>) -> Option<f64> {
+    let meters = || pools.iter().flat_map(|p| p.meters.iter());
+    let best = meters()
+        .filter(|m| !is_balance(m) && !renewed(m, now))
+        .filter_map(percent)
+        .fold(None, |best: Option<f64>, p| Some(best.map_or(p, |b| b.max(p))));
+    if best.is_some() || meters().any(|m| !is_balance(m)) {
+        return best;
+    }
+    meters().any(exhausted).then_some(100.0)
+}
+
+/// One reading, from a session (`QuotaRow`) or from a host asked outside
+/// any session (`HostQuotaRow`): the latter has no session and, as a
+/// host's login is per agent and not per hat, stands for every hat.
+struct Reading<'a> {
+    hat_id: Option<&'a str>,
+    host_id: &'a str,
+    agent: &'a str,
+    session_id: Option<&'a str>,
+    account_key: Option<&'a str>,
+    report: &'a QuotaReport,
+    reported_at: &'a str,
+}
+
+/// The answer, from both kinds of rows: the newest reading of each hat,
+/// host and agent names that hat's account, whatever its source; each
+/// account's card is its newest reading; cards are closest to a limit
+/// first, then by label. `hat_ids` are the hats a host's reading stands
+/// for. `reads` is what the last refresh found, for the caller to fill.
+pub fn compose(
+    rows: &[QuotaRow],
+    host_rows: &[HostQuotaRow],
+    hat_ids: &[String],
+    hosts: &[HostRecord],
+    generated_at: String,
+) -> UsageAccounts {
+    let mut readings: Vec<Reading> = rows
+        .iter()
+        .map(|row| Reading {
+            hat_id: Some(&row.hat_id),
+            host_id: &row.host_id,
+            agent: &row.agent,
+            session_id: Some(&row.session_id),
+            account_key: row.account_key.as_deref(),
+            report: &row.report,
+            reported_at: &row.reported_at,
+        })
+        .chain(host_rows.iter().map(|row| Reading {
+            hat_id: None,
+            host_id: &row.host_id,
+            agent: &row.agent,
+            session_id: None,
+            account_key: row.account_key.as_deref(),
+            report: &row.report,
+            reported_at: &row.reported_at,
+        }))
+        .collect();
+    // Newest first; stamps have one width, so text order is time order.
+    readings.sort_by(|a, b| b.reported_at.cmp(a.reported_at));
     let mut hats: Vec<HatAccount> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for row in rows {
-        if !seen.insert((row.hat_id.clone(), row.host_id.clone(), row.agent.clone())) {
-            continue;
+    for reading in &readings {
+        let for_hats: Vec<&str> = match reading.hat_id {
+            Some(hat) => vec![hat],
+            None => hat_ids.iter().map(String::as_str).collect(),
+        };
+        for hat_id in for_hats {
+            if !seen.insert((hat_id, reading.host_id, reading.agent)) {
+                continue;
+            }
+            hats.push(HatAccount {
+                hat_id: hat_id.to_string(),
+                host_id: reading.host_id.to_string(),
+                agent: reading.agent.to_string(),
+                account_id: reading.account_key.map(str::to_string),
+                session_id: reading.session_id.map(str::to_string),
+                observed_at: Some(reading.reported_at.to_string()),
+            });
         }
-        hats.push(HatAccount {
-            hat_id: row.hat_id.clone(),
-            host_id: row.host_id.clone(),
-            agent: row.agent.clone(),
-            account_id: row.account_key.clone(),
-            session_id: row.session_id.clone(),
-            observed_at: Some(row.reported_at.clone()),
-        });
     }
     let mut accounts: BTreeMap<&str, AccountUsage> = BTreeMap::new();
-    for row in rows {
-        let (Some(key), Some(account)) = (row.account_key.as_deref(), row.report.account.as_ref()) else {
+    for reading in &readings {
+        let (Some(key), Some(account)) = (reading.account_key, reading.report.account.as_ref()) else {
             continue;
         };
         accounts.entry(key).or_insert_with(|| AccountUsage {
             id: key.to_string(),
-            agent: row.agent.clone(),
+            agent: reading.agent.to_string(),
             account: account.clone(),
-            pools: row.report.pools.clone(),
-            reported_at: row.reported_at.clone(),
+            pools: reading.report.pools.clone(),
+            reported_at: reading.reported_at.to_string(),
             hats: Vec::new(),
         });
     }
@@ -152,17 +234,55 @@ pub fn compose(rows: &[QuotaRow], hosts: &[HostRecord], generated_at: String) ->
         hats,
         hosts_without_quota,
         generated_at,
+        reads: Vec::new(),
     }
+}
+
+/// The hats a host's reading stands for: every hat that is not frozen for
+/// its purge.
+pub fn hat_ids(hosts: &hennery_kernel::hosts::Hosts) -> anyhow::Result<Vec<String>> {
+    Ok(hosts
+        .hats()?
+        .into_iter()
+        .filter(|hat| !hat.purging)
+        .map(|hat| hat.id)
+        .collect())
+}
+
+/// The answer as it stands: both kinds of rows from the store, composed.
+/// A host's own readings go with the host: a revoked one's are left out.
+pub fn current(state: &AppState) -> anyhow::Result<UsageAccounts> {
+    let hosts = state.hosts.list()?;
+    let hat_ids = hat_ids(&state.hosts)?;
+    let rows = state.store.quota_rows()?;
+    let host_rows: Vec<HostQuotaRow> = state
+        .store
+        .host_quota_rows()?
+        .into_iter()
+        .filter(|row| hosts.iter().any(|h| h.id == row.host_id && h.revoked_at.is_none()))
+        .collect();
+    Ok(compose(&rows, &host_rows, &hat_ids, &hosts, crate::store::now()))
 }
 
 /// `GET /api/usage/accounts`.
 pub async fn accounts(State(state): State<AppState>) -> Response {
-    let hosts = match state.hosts.list() {
-        Ok(hosts) => hosts,
-        Err(err) => return crate::api::internal(err),
-    };
-    match state.store.quota_rows() {
-        Ok(rows) => Json(compose(&rows, &hosts, crate::store::now())).into_response(),
+    match current(&state) {
+        Ok(usage) => Json(usage).into_response(),
+        Err(err) => crate::api::internal(err),
+    }
+}
+
+/// `POST /api/usage/accounts/refresh`: read the limits from the hosts
+/// (`QuotaReads::refresh`), except readings younger than `max_age_secs`,
+/// then answer as `accounts` does with what each read came to in `reads`.
+pub async fn refresh(State(state): State<AppState>, ApiJson(req): ApiJson<RefreshUsageRequest>) -> Response {
+    let max_age = req.max_age_secs.map(std::time::Duration::from_secs);
+    let reads = state.quota_reads.refresh(&state, max_age, None).await;
+    match current(&state) {
+        Ok(mut usage) => {
+            usage.reads = reads;
+            Json(usage).into_response()
+        }
         Err(err) => crate::api::internal(err),
     }
 }
@@ -257,7 +377,7 @@ mod tests {
                 "1",
             ),
         ];
-        let usage = compose(&rows, &[], "now".into());
+        let usage = compose(&rows, &[], &[], &[], "now".into());
         let ids: Vec<&str> = usage.accounts.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["claude:me@example.com|acme", "claude:me@example.com"]);
         assert_eq!(usage.accounts[0].hats[0].hat_id, "hat-b");
@@ -318,7 +438,7 @@ mod tests {
                 "2026-12-22T14:20:00Z",
             ),
         ];
-        let usage = compose(&rows, &[], "2026-12-22T15:00:00Z".into());
+        let usage = compose(&rows, &[], &[], &[], "2026-12-22T15:00:00Z".into());
         let labels: Vec<&str> = usage.accounts.iter().map(|a| a.account.label.as_str()).collect();
         assert_eq!(labels, ["Half", "Stale"]);
     }
@@ -373,7 +493,7 @@ mod tests {
                 "2026-12-22T10:00:00Z",
             ),
         ];
-        let usage = compose(&rows, &[], "now".into());
+        let usage = compose(&rows, &[], &[], &[], "now".into());
         let ids: Vec<&str> = usage.accounts.iter().map(|a| a.id.as_str()).collect();
         // Claude Team's 99% is the fullest, even though no hat uses it now.
         assert_eq!(
@@ -418,6 +538,146 @@ mod tests {
         assert_eq!(usage.generated_at, "now");
     }
 
+    fn host_row(host: &str, agent: &str, report: QuotaReport, at: &str) -> HostQuotaRow {
+        HostQuotaRow {
+            host_id: host.into(),
+            agent: agent.into(),
+            account_key: account_key(agent, report.account.as_ref()),
+            report,
+            reported_at: at.into(),
+        }
+    }
+
+    /// A host's reading outside a session stands for every hat and has no
+    /// session; against a session's row of the same hat, host and agent
+    /// the newer wins, whatever its source.
+    #[test]
+    fn a_hosts_reading_stands_for_every_hat_and_the_newer_source_wins() {
+        let hats = ["hat-a".to_string(), "hat-b".to_string()];
+        let rows = [
+            // Newer than the host's reading of Claude on dev-box: it wins for hat-a.
+            row(
+                "s2",
+                "hat-a",
+                "dev-box",
+                "claude",
+                report("Claude Max", Some("me@example.com"), Some(62.0)),
+                "2026-12-25T10:05:00.000Z",
+            ),
+            // Older than the host's reading of Codex on dev-box: superseded.
+            row(
+                "s1",
+                "hat-b",
+                "dev-box",
+                "codex",
+                report("ChatGPT Plus", None, Some(90.0)),
+                "2026-12-25T10:01:00.000Z",
+            ),
+        ];
+        let host_rows = [
+            host_row(
+                "dev-box",
+                "claude",
+                report("Claude Max", Some("me@example.com"), Some(40.0)),
+                "2026-12-25T10:03:00.000Z",
+            ),
+            host_row(
+                "dev-box",
+                "codex",
+                report("ChatGPT Plus", None, Some(12.0)),
+                "2026-12-25T10:04:00.000Z",
+            ),
+            // Nobody is signed in to Grok on studio: a reading with no account.
+            host_row(
+                "studio",
+                "grok",
+                QuotaReport {
+                    observed_at: "t".into(),
+                    ..Default::default()
+                },
+                "2026-12-25T10:02:00.000Z",
+            ),
+        ];
+        let usage = compose(&rows, &host_rows, &hats, &[], "now".into());
+        type Row<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, Option<&'a str>, &'a str);
+        let table: Vec<Row> = usage
+            .hats
+            .iter()
+            .map(|h| {
+                (
+                    h.hat_id.as_str(),
+                    h.host_id.as_str(),
+                    h.agent.as_str(),
+                    h.account_id.as_deref(),
+                    h.session_id.as_deref(),
+                    h.observed_at.as_deref().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            table,
+            [
+                (
+                    "hat-a",
+                    "dev-box",
+                    "claude",
+                    Some("claude:me@example.com"),
+                    Some("s2"),
+                    "2026-12-25T10:05:00.000Z"
+                ),
+                (
+                    "hat-a",
+                    "dev-box",
+                    "codex",
+                    Some("codex:ChatGPT Plus"),
+                    None,
+                    "2026-12-25T10:04:00.000Z"
+                ),
+                ("hat-a", "studio", "grok", None, None, "2026-12-25T10:02:00.000Z"),
+                (
+                    "hat-b",
+                    "dev-box",
+                    "claude",
+                    Some("claude:me@example.com"),
+                    None,
+                    "2026-12-25T10:03:00.000Z"
+                ),
+                (
+                    "hat-b",
+                    "dev-box",
+                    "codex",
+                    Some("codex:ChatGPT Plus"),
+                    None,
+                    "2026-12-25T10:04:00.000Z"
+                ),
+                ("hat-b", "studio", "grok", None, None, "2026-12-25T10:02:00.000Z"),
+            ]
+        );
+        // Each card is the newest reading of its account, from either source.
+        let cards: Vec<(&str, Option<f64>, &str)> = usage
+            .accounts
+            .iter()
+            .map(|a| (a.id.as_str(), a.pools[0].meters[0].used_percent, a.reported_at.as_str()))
+            .collect();
+        assert_eq!(
+            cards,
+            [
+                ("claude:me@example.com", Some(62.0), "2026-12-25T10:05:00.000Z"),
+                ("codex:ChatGPT Plus", Some(12.0), "2026-12-25T10:04:00.000Z"),
+            ]
+        );
+        let hats_of: Vec<Vec<&str>> = usage
+            .accounts
+            .iter()
+            .map(|a| a.hats.iter().map(|h| h.hat_id.as_str()).collect())
+            .collect();
+        assert_eq!(hats_of, [vec!["hat-a", "hat-b"], vec!["hat-a", "hat-b"]]);
+        // Without hats a host's reading still makes its card.
+        let alone = compose(&[], &host_rows[..1], &[], &[], "now".into());
+        assert_eq!(alone.accounts.len(), 1);
+        assert!(alone.hats.is_empty());
+    }
+
     #[test]
     fn an_exceeded_meter_without_a_percentage_counts_as_full() {
         let mut exceeded = report("A", None, None);
@@ -428,7 +688,83 @@ mod tests {
             row("s1", "h", "x", "claude", report("Low", Some("a@x"), Some(10.0)), "2"),
             row("s2", "h", "y", "claude", exceeded, "1"),
         ];
-        let usage = compose(&rows, &[], "now".into());
+        let usage = compose(&rows, &[], &[], &[], "now".into());
         assert_eq!(usage.accounts[0].account.label, "A");
+    }
+
+    /// The cases the web's `fullest` is tested against too
+    /// (`web/src/lib/accountUsage.test.ts`), in codex-acp 2.18.0's shape:
+    /// a balance (what is left to spend, by its shape) is not a limit.
+    #[test]
+    fn the_fullest_reading_agrees_with_the_web_on_codex_shaped_pools() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            pools: Vec<QuotaPool>,
+            fullest: Option<f64>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            cases: Vec<Case>,
+        }
+        let cases: Cases = serde_json::from_str(include_str!("../tests/fixtures/quota_cases.json")).unwrap();
+        assert!(cases.cases.len() >= 10);
+        for case in cases.cases {
+            assert_eq!(fullest(&case.pools, None), case.fullest, "{}", case.name);
+        }
+    }
+
+    /// A report of 2026-12-25: Codex at 4% of the week with no bought
+    /// credits was ordered first, as if full.
+    #[test]
+    fn a_balance_is_not_a_limit_and_does_not_order_the_cards() {
+        let codex = QuotaReport {
+            account: Some(AgentAccount {
+                label: "ChatGPT Plus".into(),
+                ..Default::default()
+            }),
+            pools: vec![
+                QuotaPool {
+                    pool_id: "codex".into(),
+                    meters: vec![QuotaMeter {
+                        meter_id: "primary".into(),
+                        label: Some("Weekly limit".into()),
+                        used_percent: Some(4.0),
+                        window: Some("P7D".into()),
+                        resets_at: Some("2026-12-29T12:00:00Z".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                QuotaPool {
+                    pool_id: "credits".into(),
+                    label: Some("Credits".into()),
+                    state: Some("exhausted".into()),
+                    meters: vec![QuotaMeter {
+                        meter_id: "balance".into(),
+                        unit: Some("credits".into()),
+                        remaining: Some(0.0),
+                        status: Some("exceeded".into()),
+                        ..Default::default()
+                    }],
+                },
+            ],
+            observed_at: "t".into(),
+        };
+        assert_eq!(fullest(&codex.pools, None), Some(4.0));
+        let rows = [
+            row(
+                "s1",
+                "h",
+                "x",
+                "claude",
+                report("Claude Max", Some("a@x"), Some(10.0)),
+                "2",
+            ),
+            row("s2", "h", "y", "codex", codex, "1"),
+        ];
+        let usage = compose(&rows, &[], &[], &[], "now".into());
+        let labels: Vec<&str> = usage.accounts.iter().map(|a| a.account.label.as_str()).collect();
+        assert_eq!(labels, ["Claude Max", "ChatGPT Plus"]);
     }
 }
