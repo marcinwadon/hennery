@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.0
+
 - Turn agents on and off per host in Settings (`PUT /api/hosts/{id}/agents/{agent}`, the owner only, stepped up): the host takes the agent's name and the switch, nothing else, and reports where every agent stands (`agents` frames, capability `agent_switch`; the host list carries `agents`, `agents_fixed` and `agents_reported_at`). Claude and Codex stay on; a host started with `--agent` commands has a fixed list. Turning an agent off keeps new sessions and resumes from using it there; running sessions go on.
 - Pin Grok Build (1.0.116) as a program a host installs when it is turned on: downloaded from its npm platform package, checked against the pinned digest before and after decompression, run once, and kept beside the managed set; a failed download leaves the host as it was. A Hennery update that pins a newer version downloads it in the background after the host starts, while the installed one keeps running. `--use-cli grok=<path>` keeps working.
 - Add `hennery host login <agent>` (claude, codex, grok): the agent's own sign-in, in a terminal, with the program the host uses; Hennery sees none of it. Doctor and the session footer point at it.
