@@ -45,39 +45,8 @@ async fn main() -> agent_client_protocol::Result<()> {
     if let Ok(config) = std::env::var("CODEX_CONFIG") {
         log_line(&script, serde_json::json!({ "env": { "CODEX_CONFIG": config } }));
     }
-    if let Some(path) = &script.grandchild_pid_file {
-        // Detached from our stdio so it cannot hold the ACP pipes open; it
-        // stays in our process group, like an agent CLI's own subprocess.
-        // Never waited on by design: it must outlive us unless the host kills
-        // the whole group.
-        let mut command = std::process::Command::new("sleep");
-        command.arg("600");
-        let detach = script.grandchild_detached;
-        use std::os::unix::process::CommandExt;
-        // SAFETY: signal and setsid are async-signal-safe. Ignoring TERM in
-        // pre-exec makes the child ready before spawn returns; a shell trap
-        // after exec would race a successful probe's immediate termination.
-        unsafe {
-            command.pre_exec(move || {
-                libc::signal(libc::SIGTERM, libc::SIG_IGN);
-                if detach && libc::setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        #[allow(clippy::zombie_processes)]
-        let child = command
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn grandchild");
-        std::fs::write(path, child.id().to_string()).expect("write grandchild pid");
-        // SAFETY: reading our own process group has no side effects.
-        let group = unsafe { libc::getpgrp() };
-        std::fs::write(std::path::Path::new(path).with_extension("group"), group.to_string())
-            .expect("write adapter group");
+    if !script.grandchild_at_session {
+        spawn_grandchild(&script);
     }
 
     let steering = script.steering_outcome.is_some();
@@ -108,6 +77,8 @@ async fn main() -> agent_client_protocol::Result<()> {
     // The latest `session/new` or `session/load`'s `mcpServers`, as JSON, for
     // `echo_servers`.
     let servers: Arc<Mutex<String>> = Arc::default();
+    // A session was made or loaded on this connection (`quota_needs_session`).
+    let session_open = Arc::new(AtomicBool::new(false));
     Agent
         .v1()
         .name("hennery-fake-acp")
@@ -174,8 +145,12 @@ async fn main() -> agent_client_protocol::Result<()> {
                 let script = script.clone();
                 let announced = announced.clone();
                 let servers = servers.clone();
+                let session_open = session_open.clone();
                 async move |req: NewSessionRequest, responder, cx| {
                     log_session(&script, "session/new", &req);
+                    if script.grandchild_at_session {
+                        spawn_grandchild(&script);
+                    }
                     *servers.lock().unwrap() = serde_json::to_string(&req.mcp_servers).unwrap();
                     for line in &script.stdout_lines {
                         write_stdout_line(line);
@@ -185,6 +160,9 @@ async fn main() -> agent_client_protocol::Result<()> {
                         .new_session_error_until
                         .as_deref()
                         .is_some_and(|path| std::path::Path::new(path).exists());
+                    if script.new_session_error.filter(|_| !gated).is_none() {
+                        session_open.store(true, Ordering::SeqCst);
+                    }
                     match script.new_session_error.filter(|_| !gated) {
                         Some(code) => {
                             let message = if script.new_session_error_echoes {
@@ -217,9 +195,14 @@ async fn main() -> agent_client_protocol::Result<()> {
                 let announced = announced.clone();
                 let forms = forms.clone();
                 let servers = servers.clone();
+                let session_open = session_open.clone();
                 async move |req: LoadSessionRequest, responder, cx| {
                     log_session(&script, "session/load", &req);
+                    if script.grandchild_at_session {
+                        spawn_grandchild(&script);
+                    }
                     *servers.lock().unwrap() = serde_json::to_string(&req.mcp_servers).unwrap();
+                    session_open.store(true, Ordering::SeqCst);
                     // Owned locals: the captured fields sit behind `&mut
                     // self` (this handler is called via a shared/mut
                     // reference, reused for every `session/load`), so
@@ -628,12 +611,35 @@ async fn main() -> agent_client_protocol::Result<()> {
                     && let Some(answer) = script.quota_status.clone()
                 {
                     log_session(&script, req.method(), req.params());
+                    if script.quota_exit {
+                        crash().await;
+                    }
+                    // Nothing before a session, as Claude's adapter
+                    // (`quota_needs_session`); slowly, if scripted so.
+                    let answer = if script.quota_needs_session && !session_open.load(Ordering::SeqCst) {
+                        serde_json::json!({"pools": []})
+                    } else {
+                        answer
+                    };
+                    if let Some(delay) = script.quota_delay_ms {
+                        return cx.spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                            responder.respond(answer)
+                        });
+                    }
                     return responder.respond(answer);
                 }
                 if req.method() == "auth/status"
                     && let Some(answer) = script.auth_status.clone()
                 {
                     log_session(&script, req.method(), req.params());
+                    if let Some(push) = script.auth_push.clone() {
+                        let cx2 = cx.clone();
+                        cx.spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            cx2.send_notification(UntypedMessage::new("auth/status_update", push)?)
+                        })?;
+                    }
                     return responder.respond(answer);
                 }
                 if req.method() != "_session/steering" || !steering {
@@ -966,6 +972,52 @@ fn write_stdout_line(line: &str) {
 
 /// One `session_log` line: the request as parsed, so an entry the schema
 /// could not take is missing from it, as from a real adapter's view.
+/// A long-lived `sleep` child (a grandchild of the host) in the adapter's
+/// process group, its pid in `grandchild_pid_file`: at startup, or with
+/// `grandchild_at_session` when the first session opens, so that a probe
+/// which opens no session leaves the file to the session's adapter.
+fn spawn_grandchild(script: &FakeScript) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let Some(path) = &script.grandchild_pid_file else {
+        return;
+    };
+    ONCE.call_once(|| spawn_grandchild_now(script, path));
+}
+
+fn spawn_grandchild_now(script: &FakeScript, path: &str) {
+    // Detached from our stdio so it cannot hold the ACP pipes open; it
+    // stays in our process group, like an agent CLI's own subprocess.
+    // Never waited on by design: it must outlive us unless the host kills
+    // the whole group.
+    let mut command = std::process::Command::new("sleep");
+    command.arg("600");
+    let detach = script.grandchild_detached;
+    use std::os::unix::process::CommandExt;
+    // SAFETY: signal and setsid are async-signal-safe. Ignoring TERM in
+    // pre-exec makes the child ready before spawn returns; a shell trap
+    // after exec would race a successful probe's immediate termination.
+    unsafe {
+        command.pre_exec(move || {
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            if detach && libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    #[allow(clippy::zombie_processes)]
+    let child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn grandchild");
+    std::fs::write(path, child.id().to_string()).expect("write grandchild pid");
+    // SAFETY: reading our own process group has no side effects.
+    let group = unsafe { libc::getpgrp() };
+    std::fs::write(std::path::Path::new(path).with_extension("group"), group.to_string()).expect("write adapter group");
+}
+
 fn log_session(script: &FakeScript, method: &str, params: &impl serde::Serialize) {
     log_line(script, serde_json::json!({ "method": method, "params": params }));
 }

@@ -112,7 +112,7 @@ pub(crate) fn tools(identity: &ExternalIdentity) -> Vec<Value> {
         ),
         (
             "session_usage",
-            "Read runtime-reported token, cache, context and cost usage for this session. Unknown usage is not estimated; no family data is exposed.",
+            "Read runtime-reported token, cache, context and cost usage for this session. Unknown usage is not estimated; no family data is exposed. The account's plan limits are in usage_limits, not here.",
             json!({"session_id":id}),
             vec!["session_id"],
             false,

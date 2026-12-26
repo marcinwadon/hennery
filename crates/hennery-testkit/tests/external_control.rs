@@ -1174,7 +1174,7 @@ async fn discovery_advertises_the_complete_tool_surface_and_withheld_scopes_stay
         }
     };
     let all = list(h.token.clone()).await;
-    assert_eq!(all.len(), 31);
+    assert_eq!(all.len(), 32);
     for name in [
         "session_pending",
         "session_answer",
@@ -1184,6 +1184,7 @@ async fn discovery_advertises_the_complete_tool_surface_and_withheld_scopes_stay
         "operation_cancel",
         "session_queue_update",
         "session_usage",
+        "usage_limits",
         "session_update",
         "session_clone",
         "session_archive",
@@ -1200,6 +1201,7 @@ async fn discovery_advertises_the_complete_tool_surface_and_withheld_scopes_stay
     let names = list(metadata.clone()).await;
     assert!(names.contains("runtime_catalog"));
     assert!(names.contains("session_usage"));
+    assert!(names.contains("usage_limits"));
     assert!(!names.contains("session_answer"));
     assert!(!names.contains("session_pending"));
     assert!(!names.contains("attachment_get"));

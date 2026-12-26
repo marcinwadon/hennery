@@ -10,6 +10,17 @@ export function relTime(iso: string, now: number = Date.now()): string {
   const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`
   return `${Math.floor(h / 24)}d ago`
 }
+/** The phone's terse form of `relTime`: "now" under a minute, then "15m",
+ *  "1h", "6h", "2d". The long form belongs in the title. */
+export function relTimeShort(iso: string, now: number = Date.now()): string {
+  if (!iso) return ''
+  const s = Math.floor((now - new Date(iso).getTime()) / 1000)
+  if (isNaN(s)) return ''
+  if (s < 60) return 'now'
+  const m = Math.floor(s / 60); if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60); if (h < 24) return `${h}h`
+  return `${Math.floor(h / 24)}d`
+}
 // One formatter for every call: `toLocaleTimeString` builds a new one each
 // time, which a transcript of a thousand items pays a thousand times.
 let clock: Intl.DateTimeFormat | undefined

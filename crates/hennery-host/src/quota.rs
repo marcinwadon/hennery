@@ -83,9 +83,15 @@ pub fn pools(value: &Value) -> Option<Vec<QuotaPool>> {
 /// The account of an `auth/status` answer or an `auth/status_update`
 /// (`{state, accounts: [{label, email?, organization?, active?, _meta?}]}`):
 /// the active account, else the first. `Some(None)` is an answer that
-/// names no account (not signed in, unknown); `None` is not an answer.
+/// says nobody is signed in; `None` is not an answer: a shape that is
+/// not the method's, or the state `unknown`, which codex-acp gives
+/// before it has looked (its `auth/status_update` follows with the
+/// answer) and which says nothing of the account.
 pub fn account(value: &Value) -> Option<Option<AgentAccount>> {
     let state = value.get("state")?.as_str()?;
+    if state == "unknown" {
+        return None;
+    }
     if state != "authenticated" {
         return Some(None);
     }
@@ -377,7 +383,8 @@ mod tests {
         assert_eq!(account.organization.as_deref(), Some("Acme"));
         assert_eq!(account.plan.as_deref(), Some("max"));
         assert_eq!(self::account(&json!({"state":"unauthenticated"})), Some(None));
-        assert_eq!(self::account(&json!({"state":"unknown"})), Some(None));
+        // Unknown says nothing: not signed out.
+        assert_eq!(self::account(&json!({"state":"unknown"})), None);
         assert_eq!(self::account(&json!({"nope":1})), None);
         let legacy = legacy_account(&json!({"authStatus":{"kind":"claude_ai","label":"Claude Team","account":{"email":"t@example.com","plan":"team"}}}))
             .unwrap()

@@ -221,6 +221,7 @@ Grant management displays the full saved selection and explicit future access.
 | `workspace_list(host_id)` | Explicitly granted roots, no arbitrary browsing. |
 | `session_list(after?, limit?, filters?)` | Scoped metadata, at most 50 rows, ID continuation cursor. |
 | `session_get(session_id)` | One authorized metadata record; missing and out-of-scope both report not_found. |
+| `usage_limits(hat_id?, host_id?, agent?, max_age_secs?)` | The agents' plan limits on the granted hosts, for choosing an agent and a host before `session_create` (added 2026-12-26). One entry per account (agent, plan, limit meters with `used_percent`, `status`, `resets_at` and `renewed`, a renewed meter with no percentage and its old one as `last_used_percent`, balances apart, `reported_at` and its age, the source as `host` or `session` without a session id) with the places that bill it, so a shared limit counts once; one entry per place, a host's agent with the `hat_ids` it stands for (a sign-in is the host's and the agent's; a hat whose reading differs gets its own entry), with the agent's switch, launchability and sign-in from the host's report, the host's connection, and what a refresh of it came to; one entry per host. Only the client's hats and hosts appear, in the places and in `used_by` alike; an account used from no granted place is not listed. The account `id` is a keyed hash, stable on one collector; no e-mail, organization, label or provider id goes out. Reading takes metadata consent; `max_age_secs` (30 to 86400) reads hosts whose newest reading is older, which runs an adapter there and takes session control, waits at most 10 s, and marks a read still running `pending`: it ends on its own and the next call has its result. Missing data is `unknown` or `never_reported`, never 0. |
 
 Session metadata tools require metadata permission. Reads do not acknowledge unseen or
 needs-you state. Transcript access requires its separate scope. Tools for
@@ -420,7 +421,7 @@ through Hennery's operator UI; no approval tool is provided.
 ## Additional tools and bounds
 
 The operator authorized this remaining tool set on 2026-11-03. With full consent,
-discovery advertises 31 tools. These extend the
+discovery advertises 32 tools. These extend the
 same explicit metadata, transcript and control grants; old read-only grants
 remain read-only. No tool can answer an agent permission request.
 
@@ -433,7 +434,7 @@ remain read-only. No tool can answer an agent permission request.
 | `session_queue` | This client's active operations for a session, 50 per page; 512-byte text previews require transcript consent and report truncation. |
 | `session_queue_update` | Edit a still-queued own prompt's text, retaining its FIFO position and original request-key digest; refuses after an auto-resume handoff. |
 | `operation_cancel` | Withdraw a still-queued, unhanded own command for an existing authorized session; running work or a handed auto-resume cannot be recalled. |
-| `session_usage` | Session-only runtime token/cache/context/reported-cost data; unknown values stay unknown, without family totals. |
+| `session_usage` | Session-only runtime token/cache/context/reported-cost data; unknown values stay unknown, without family totals. The account's plan limits are `usage_limits`'s (read tools). |
 | `session_update` | Title override/reset, sidebar pin and idle hold; never hat reassignment. |
 | `session_clone` | Fresh standalone session using the source's reported settings snapshotted at admission; no history, native identity or family inheritance. |
 | `attachment_upload_begin` | Reserve an upload with declared MIME, size and SHA-256. |

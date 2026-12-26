@@ -152,11 +152,21 @@ export default function SessionList({ screen = false }: { screen?: boolean }) {
   const untouched = hat === '' && !list.searching && scope.status === 'all' && !scope.host && !scope.lifecycle && !scope.onlyUnread
   const firstStart = !list.loading && !list.error && list.all.size === 0 && untouched && hosts !== undefined && hosts !== null
   // Hat letters beside titles, and a heading per section, only when the
-  // list spans hats (or is sectioned by host).
+  // list spans hats (or is sectioned by host). A phone drops the letter
+  // under a hat's own heading.
   const mixed = hat === '' || group === 'host'
-  const hatOf = (s: SessionSummary) => hat === '' ? hats?.find(h => h.id === s.hat_id) : undefined
-  const row = (s: SessionSummary, bulk: { selectionFor: (s: SessionSummary) => RowSelection | undefined }, extra: Partial<ComponentProps<typeof SessionRow>> = {}) =>
-    <SessionRow key={s.session_id} session={s} selected={s.session_id === selectedId} selection={bulk.selectionFor(s)} hostName={hostNames.get(s.host_id)} hat={hatOf(s)} now={now} {...extra} />
+  const hatOf = (s: SessionSummary) => hat === '' && (!phone || group !== 'hat') ? hats?.find(h => h.id === s.hat_id) : undefined
+  // A phone names a row's host only where its box spans hosts.
+  const hostOf = (s: SessionSummary, hosts: readonly string[]) => !phone || hosts.length > 1 ? hostNames.get(s.host_id) : undefined
+  // A phone shows a project's path only when another project shares its name.
+  const sharedNames = new Set<string>()
+  if (phone) {
+    const seen = new Set<string>()
+    for (const g of allGroups) for (const project of g.projects) if (project.path !== null) { const label = projectLabel(project.path); if (seen.has(label)) sharedNames.add(label); seen.add(label) }
+  }
+  const boxedHosts = [...new Set(boxedRows.map(s => s.host_id))]
+  const row = (s: SessionSummary, bulk: { selectionFor: (s: SessionSummary) => RowSelection | undefined }, hosts: readonly string[], extra: Partial<ComponentProps<typeof SessionRow>> = {}) =>
+    <SessionRow key={s.session_id} session={s} selected={s.session_id === selectedId} selection={bulk.selectionFor(s)} hostName={hostOf(s, hosts)} hat={hatOf(s)} now={now} phone={phone} {...extra} />
   return <SessionListActions sessions={list.all} hosts={scope.hosts} onRemoved={list.remove}><SessionBulkActions enabled={pathname === '/sessions'} scopeKey={selectionScope} sessions={list.all} hosts={scope.hosts} visibleIds={visibleIds}>{bulk => <section className={'slist overview' + (screen ? ' slist-screen' : '')} aria-label="Session list" onKeyDown={moveListFocus}>
     <header className="overview-head phone-head"><h1 tabIndex={-1}>Sessions</h1>{phone && <div className="phone-head-actions">
       <button type="button" className="btn btn-ghost btn-icon" aria-label="Find sessions" aria-pressed={finding} onClick={() => setFinding(open => !open)}><Icon name="magnifying-glass" size={20} /></button>
@@ -172,17 +182,25 @@ export default function SessionList({ screen = false }: { screen?: boolean }) {
     {list.error && <p role="alert" className="form-error list-note"><bdi>{list.error}</bdi></p>}
     {!list.loading && (list.stream === 'reconnecting' || list.resynced) && <p className="list-note" role="status">{list.stream === 'reconnecting' ? 'Reconnecting…' : 'Resynced'}</p>}
     {list.loading ? <p className="list-note" role="status">Loading…</p> : firstStart ? <FirstSteps hosts={hosts.length} /> : !groups.length && !boxedRows.length ? <p className="list-note">{list.searching ? 'No matches' : 'No sessions'}</p> : <AttentionPreviews><div className="s-list">
-    {boxedRows.length > 0 && <section aria-labelledby="s-needs-you"><h2 id="s-needs-you" className="s-g s-g-wait">Needs you <span className="s-n">{boxedRows.length}</span></h2><div className="s-box s-ny">{boxedRows.map(s => row(s, bulk))}</div></section>}
+    {boxedRows.length > 0 && <section aria-labelledby="s-needs-you"><h2 id="s-needs-you" className="s-g s-g-wait">Needs you <span className="s-n">{boxedRows.length}</span></h2><div className="s-box s-ny">{boxedRows.map(s => row(s, bulk, boxedHosts))}</div></section>}
     {groups.map(g => {
       const sectionHat = group === 'hat' ? hats?.find(h => h.id === g.id) : undefined
       const name = group === 'hat' ? sectionHat?.name ?? 'Unknown hat' : hostNames.get(g.id) ?? 'Unknown host'
       return <Section key={g.id} hat={sectionHat} label={name}>
-      {mixed && <h2 className="s-g grp-head">{sectionHat ? <span className="ui-hat grp-title"><span className="ui-hat-swatch" aria-hidden="true" /><bdi>{name}</bdi></span> : <span className="grp-title"><Icon name="computer-desktop" size={14} /><bdi>{name}</bdi></span>}<span className="grp-count s-n">{[g.waiting && `${g.waiting} need you`, g.running && `${g.running} running`, `${g.count} total${list.hasMore ? ' shown' : ''}`].filter(Boolean).join(' · ')}</span></h2>}
+      {mixed && <h2 className="s-g grp-head">{sectionHat ? <span className="ui-hat grp-title"><span className="ui-hat-swatch" aria-hidden="true" /><bdi>{name}</bdi></span> : <span className="grp-title"><Icon name="computer-desktop" size={14} /><bdi>{name}</bdi></span>}<span className="grp-count s-n">{(phone ? [g.waiting && `${g.waiting} waiting`, g.running && `${g.running} running`, `${g.count}${list.hasMore ? ' shown' : ''}`] : [g.waiting && `${g.waiting} need you`, g.running && `${g.running} running`, `${g.count} total${list.hasMore ? ' shown' : ''}`]).filter(Boolean).join(' · ')}</span></h2>}
       {g.projects.map(project => <div className="s-box project-group" key={project.id}>
         {project.path !== null && <h3 className="s-p project-heading"><button type="button" className="project-toggle" disabled={bulk.busy} aria-expanded={!collapsedProjects.has(project.id)} onClick={() => toggleProject(project.id)}>
-          <Icon name="folder" size={14} /><bdi className="project-name">{projectLabel(project.path)}</bdi><bdi className="grp-path t-mono" title={project.path}>{basename(project.path) ? project.path.slice(0, -basename(project.path).length) : project.path}</bdi>
-          {project.waiting > 0 && <span className="project-waiting" aria-label={`${project.waiting} ${project.waiting === 1 ? 'session needs' : 'sessions need'} you`}>{project.waiting} {project.waiting === 1 ? 'needs' : 'need'} you</span>}
-          <span className="project-summary s-n">{project.running > 0 && `${project.running} running · `}{project.count}{list.hasMore ? ' shown' : ''} {project.count === 1 ? 'session' : 'sessions'}</span><span className="grp-host" title={project.hosts.map(id => hostNames.get(id) ?? 'Unknown host').join(', ')}><bdi>{project.hosts.map(id => hostNames.get(id) ?? 'Unknown host').join(', ')}</bdi></span>
+          <Icon name="folder" size={14} /><bdi className="project-name">{projectLabel(project.path)}</bdi>
+          {phone
+            // The path, when shown, keeps its end in view: the text stays whole for a screen reader.
+            ? sharedNames.has(projectLabel(project.path)) && <span className="grp-path t-mono grp-path-end" title={project.path}><bdi>{basename(project.path) ? project.path.slice(0, -basename(project.path).length) : project.path}</bdi></span>
+            : <bdi className="grp-path t-mono" title={project.path}>{basename(project.path) ? project.path.slice(0, -basename(project.path).length) : project.path}</bdi>}
+          {phone
+            ? <span className="project-summary s-n">{project.waiting > 0 && <><span className="project-waiting" aria-label={`${project.waiting} ${project.waiting === 1 ? 'session needs' : 'sessions need'} you`}>{project.waiting} waiting</span>{' · '}</>}{project.running > 0 && `${project.running} running · `}{project.count}{list.hasMore ? ' shown' : ''}</span>
+            : <>
+              {project.waiting > 0 && <span className="project-waiting" aria-label={`${project.waiting} ${project.waiting === 1 ? 'session needs' : 'sessions need'} you`}>{project.waiting} {project.waiting === 1 ? 'needs' : 'need'} you</span>}
+              <span className="project-summary s-n">{project.running > 0 && `${project.running} running · `}{project.count}{list.hasMore ? ' shown' : ''} {project.count === 1 ? 'session' : 'sessions'}</span><span className="grp-host" title={project.hosts.map(id => hostNames.get(id) ?? 'Unknown host').join(', ')}><bdi>{project.hosts.map(id => hostNames.get(id) ?? 'Unknown host').join(', ')}</bdi></span>
+            </>}
         </button></h3>}
         {!collapsedProjects.has(project.id) && project.families.map(family => {
         const s = family.root, children = family.members.filter(child => child.family?.parent?.session_id === s.session_id)
@@ -197,8 +215,8 @@ export default function SessionList({ screen = false }: { screen?: boolean }) {
         const summary = states.filter(([count]) => count).slice(0, 3).map(([count, label]) => `${count} ${label}`).join(' · ') + (children.length < total && states.some(([count]) => count) ? ' shown' : '')
         const preview = childPreview(children, sort)
         return <Fragment key={s.session_id}>
-          {row(s, bulk, { childrenCount: total, childrenStatus: summary, expanded: expanded.has(s.session_id), onToggleChildren: toggleFamily })}
-          {expanded.has(s.session_id) && <>{preview.map(child => row(child, bulk, { indent: true }))}
+          {row(s, bulk, project.hosts, { childrenCount: total, childrenStatus: summary, expanded: expanded.has(s.session_id), onToggleChildren: toggleFamily })}
+          {expanded.has(s.session_id) && <>{preview.map(child => row(child, bulk, project.hosts, { indent: true }))}
             <p className="family-show-all"><Link to={`/sessions/${encodeURIComponent(s.session_id)}?family=1`}>Show all {total} {total === 1 ? 'child' : 'children'}</Link></p></>}
         </Fragment>
       })}

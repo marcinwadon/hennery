@@ -415,6 +415,8 @@ fn refusal_below(fence: &Fence, path: &Path, err: &std::io::Error) -> BrowseErro
 #[derive(Clone)]
 pub struct Probes {
     pub(crate) catalog: crate::delegation::CatalogProbes,
+    /// The reads of an agent's limits on demand (usage on demand).
+    pub(crate) quota: crate::quota_read::QuotaReads,
     lists: Arc<Semaphore>,
     browses: Arc<Semaphore>,
     pub(crate) github_admissions: Arc<Semaphore>,
@@ -466,6 +468,7 @@ impl Probes {
     pub fn with_capacity(limits: Limits, lists: usize, browses: usize) -> Self {
         Self {
             catalog: crate::delegation::CatalogProbes::default(),
+            quota: crate::quota_read::QuotaReads::default(),
             lists: Arc::new(Semaphore::new(lists)),
             browses: Arc::new(Semaphore::new(browses)),
             github_admissions: Arc::new(Semaphore::new(8)),

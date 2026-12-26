@@ -577,6 +577,7 @@ async fn serve(mut socket: WebSocket, state: AppState, nonce: [u8; 32], permit: 
             | HostFrame::FilesForgotten { .. }
             | HostFrame::WorkspaceResult { .. }
             | HostFrame::ResolvedPath { .. }
+            | HostFrame::QuotaRead { .. }
             | HostFrame::SessionForgotten { .. }) => {
                 state.hub.probe_reply(&host_id, conn_id, frame);
             }
@@ -633,6 +634,9 @@ async fn serve(mut socket: WebSocket, state: AppState, nonce: [u8; 32], permit: 
                         },
                     );
                 }
+                // The agents are known: read the limits that are stale,
+                // once per connection (usage on demand).
+                state.quota_reads.on_agents(&state, &host_id, conn_id);
             }
             HostFrame::Hello { .. } | HostFrame::Authenticate { .. } => {
                 tracing::warn!(%host_id, "ignoring repeated hello")

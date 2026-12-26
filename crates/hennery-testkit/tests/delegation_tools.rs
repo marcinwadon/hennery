@@ -158,13 +158,24 @@ async fn aborted_operator_refresh_cancels_the_real_http_probe_early() {
     let pid_file = root.path().join("refresh.pid");
     let command = AgentCommand {
         program: "sh".into(),
-        args: vec!["-c".into(), "echo $$ > \"$PROBE_PID_FILE\"; sleep 600 & wait".into()],
+        // Every launch appends its pid: the host also launches this command
+        // once to read the worker's limits after it connects (plan
+        // 2026-12-25), and that launch is not the probe under test.
+        args: vec!["-c".into(), "echo $$ >> \"$PROBE_PID_FILE\"; sleep 600 & wait".into()],
         env: vec![("PROBE_PID_FILE".into(), pid_file.display().to_string())],
     };
     let h = Harness::with_worker(script(), Some((command, Profile::Generic)), false).await;
     let client = h.client.clone();
     let path = format!("{}/api/hosts/{HOST}/runtime-catalog", h.url);
     let cwd = h.cwd.to_str().unwrap().to_owned();
+    let pids = |path: &std::path::Path| -> Vec<i32> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|raw| raw.trim().parse().ok())
+            .collect()
+    };
+    let before = pids(&pid_file).len();
     let refresh = tokio::spawn(async move {
         client
             .post(path)
@@ -173,24 +184,31 @@ async fn aborted_operator_refresh_cancels_the_real_http_probe_early() {
             .await
     });
     let pid: i32 = eventually("HTTP refresh started an adapter", async || {
-        std::fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|raw| raw.trim().parse().ok())
+        let all = pids(&pid_file);
+        (all.len() > before).then(|| all[all.len() - 1])
     })
     .await;
-    // SAFETY: this test owns the live probe. Reading its pgid has no side effects.
+    // SAFETY: this test owns the live probes. Reading their pgids has no side effects.
     let group = unsafe { libc::getpgid(pid) };
     assert!(group > 0);
-    struct Cleanup(i32);
+    let groups: Vec<i32> = pids(&pid_file)
+        .into_iter()
+        // SAFETY: as above; a launch already gone answers -1 and is skipped.
+        .map(|pid| unsafe { libc::getpgid(pid) })
+        .filter(|group| *group > 0)
+        .collect();
+    struct Cleanup(Vec<i32>);
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            // SAFETY: clean up the test-owned group even if this regression fails.
-            unsafe {
-                libc::killpg(self.0, libc::SIGKILL);
+            // SAFETY: clean up the test-owned groups even if this regression fails.
+            for group in &self.0 {
+                unsafe {
+                    libc::killpg(*group, libc::SIGKILL);
+                }
             }
         }
     }
-    let cleanup = Cleanup(group);
+    let cleanup = Cleanup(groups);
     refresh.abort();
     assert!(refresh.await.unwrap_err().is_cancelled());
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -204,7 +222,8 @@ async fn aborted_operator_refresh_cancels_the_real_http_probe_early() {
     })
     .await
     .expect("aborted HTTP refresh must cancel before its 30-second probe timeout");
-    std::mem::forget(cleanup);
+    // Dropping it also ends the limits read's launch, which no one awaits.
+    drop(cleanup);
     h.finish().await;
 }
 

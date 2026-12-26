@@ -48,7 +48,8 @@ for (const width of [1280, 1024, 390]) for (const theme of ['light', 'dark'] as 
     await page.goto(collector.origin + '/sessions')
     await expect(page.getByRole('heading', { name: 'Sessions', exact: true })).toBeVisible()
     await expect(page.locator('.project-toggle')).toHaveCount(2)
-    await expect(page.locator('.grp-path[title="/srv/projects/parser"]')).toHaveCount(1)
+    // A phone shows a project's path only when another project shares its name.
+    await expect(page.locator('.grp-path[title="/srv/projects/parser"]')).toHaveCount(width >= 768 ? 1 : 0)
     // The waiting worker sits in the "Needs you" box, out of its project.
     await expect(page.locator('.s-ny [data-session-id="worker"]')).toHaveCount(1)
     await expect(page.locator('.project-waiting')).toHaveCount(0)
@@ -82,8 +83,8 @@ for (const width of [1280, 1024, 390]) for (const theme of ['light', 'dark'] as 
       await capture(page, 'filters', width, theme)
       await closeFilters()
     }
-    await expect(page.locator('.grp-count')).toHaveText('4 running · 11 total')
-    await expect(page.locator('.project-summary').filter({ hasText: /^\d+ running · \d+ sessions$/ })).toHaveCount(2)
+    await expect(page.locator('.grp-count')).toHaveText(width >= 768 ? '4 running · 11 total' : '4 running · 11')
+    await expect(page.locator('.project-summary').filter({ hasText: width >= 768 ? /^\d+ running · \d+ sessions$/ : /^\d+ running · \d+$/ })).toHaveCount(2)
     const prefer = async (sort: string, group: string, subgroup: string) => {
       if (width < 768) await filters()
       await page.getByRole('combobox', { name: 'Sort', exact: true }).selectOption(sort)
@@ -96,7 +97,7 @@ for (const width of [1280, 1024, 390]) for (const theme of ['light', 'dark'] as 
     await expect(page.locator('.project-toggle')).toHaveCount(0)
     expect(await page.evaluate(() => ['hennery.group', 'hennery.subgroup', 'hennery.sort'].map(key => localStorage.getItem(key)))).toEqual(['host', 'none', 'started'])
     await prefer('started', 'hat', 'project')
-    const parser = page.locator('.project-toggle').filter({ has: page.locator('.grp-path[title="/srv/projects/parser"]') })
+    const parser = page.locator('.project-toggle').filter({ has: page.locator('.project-name', { hasText: /^parser$/ }) })
     await parser.click()
     await expect(parser).toHaveAttribute('aria-expanded', 'false')
     await expect(page.locator('[data-session-id="coordinator"]')).toHaveCount(0)

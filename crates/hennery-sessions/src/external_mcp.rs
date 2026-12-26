@@ -113,6 +113,7 @@ fn tools(identity: &ExternalIdentity) -> Vec<Value> {
     }
     tools.extend(crate::external_control::tools(identity));
     tools.extend(crate::external_tools::tools(identity));
+    tools.extend(crate::external_usage::tool(identity));
     tools.extend(crate::external_attachments::tools(identity));
     tools
 }
@@ -424,6 +425,8 @@ async fn endpoint(
                 crate::external_attachments::invoke(&state, &identity, &call.name, call.arguments).await
             } else if crate::external_tools::handles(&call.name) {
                 crate::external_tools::invoke(&state, &identity, &call.name, call.arguments).await
+            } else if crate::external_usage::handles(&call.name) {
+                crate::external_usage::invoke(&state, &identity, call.arguments).await
             } else if crate::external_control::is_control_tool(&call.name) {
                 crate::external_control::invoke(&state, &identity, &call.name, call.arguments).await
             } else {

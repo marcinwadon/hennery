@@ -843,6 +843,11 @@
           "const": "agent_switch",
           "description": "The owner turns agents on and off per host (redesign 2026-12 §9.1):\n`list_agents` and `set_agent` in, `agents` out.",
           "type": "string"
+        },
+        {
+          "const": "quota_read",
+          "description": "An agent's account and limits read on demand, with no session\n(usage on demand, 2026-12-25): `read_quota` in, `quota_read` out.\nA host of 0.19.0 or earlier announces nothing here and is sent no\n`read_quota`.",
+          "type": "string"
         }
       ]
     },
@@ -2095,6 +2100,27 @@
             "enabled"
           ],
           "type": "object"
+        },
+        {
+          "description": "Read an agent's account and limits on this host with no session\n(usage on demand): a disposable adapter, as `probe_catalog`, no\nprompt, nothing recorded. The agent only: the host's login for an\nagent is the same for every hat. Only to a host with `quota_read`;\nonly for an agent the host's `agents` report says is on and\nlaunchable. Answered by `quota_read` | `error` (`unknown_agent`: off\nor not installed; `busy`; `timeout`; `quota_unsupported`: the adapter\nadvertises no limits; `empty`: it answered with none; `no_account`:\nlimits, but no word of whose; `adapter_failed`).",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "request_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "read_quota",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "agent"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -2916,10 +2942,10 @@
       "type": "object"
     },
     "HatAccount": {
-      "description": "Which account a hat's sessions of one agent use on one host (redesign\n2026-12 §8): read from the latest session of that hat, host and agent.",
+      "description": "Which account a hat's sessions of one agent use on one host (redesign\n2026-12 §8): the newer of the host's own reading (usage on demand) and\nthe latest session of that hat, host and agent.",
       "properties": {
         "account_id": {
-          "description": "An `AccountUsage.id`; absent when that session reported no account.",
+          "description": "An `AccountUsage.id`; absent when the reading named no account.",
           "type": [
             "string",
             "null"
@@ -2935,21 +2961,24 @@
           "type": "string"
         },
         "observed_at": {
-          "description": "When that session last reported, RFC 3339; absent when it never did.",
+          "description": "When it was reported, RFC 3339; absent when it never was.",
           "type": [
             "string",
             "null"
           ]
         },
         "session_id": {
-          "type": "string"
+          "description": "The session whose report this is; absent for the host's own reading.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "hat_id",
         "host_id",
-        "agent",
-        "session_id"
+        "agent"
       ],
       "type": "object"
     },
@@ -3711,6 +3740,31 @@
             "type",
             "fixed",
             "agents"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The answer to `read_quota` (usage on demand): what the agent's\nadapter said of its account and limits on this host, read without a\nsession. The host runs one program and one agent home per agent for\nevery hat, so the reading is the host's for every hat. A probe\nreply: not outboxed. A read that gave nothing is an `error`, never\nan empty report.",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "report": {
+              "$ref": "#/$defs/QuotaReport"
+            },
+            "request_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "quota_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "agent",
+            "report"
           ],
           "type": "object"
         },
@@ -7013,6 +7067,58 @@
       ],
       "type": "object"
     },
+    "QuotaRead": {
+      "description": "One host's reading of one agent, as a refresh answers it.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "code": {
+          "description": "Why it failed: `timeout`, `host_offline`, `busy`, `empty`,\n`adapter_failed`, `unknown_agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/QuotaReadOutcome"
+        }
+      },
+      "required": [
+        "host_id",
+        "agent",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "QuotaReadOutcome": {
+      "description": "How one host's reading of one agent went (`POST\n/api/usage/accounts/refresh`, usage on demand).",
+      "oneOf": [
+        {
+          "const": "read",
+          "description": "A new reading was stored.",
+          "type": "string"
+        },
+        {
+          "const": "fresh",
+          "description": "Not read: the last reading is younger than asked, or than the\nminimum interval between reads.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported",
+          "description": "The adapter reports no limits; nothing to read, nothing to show.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The read failed (`code`); the last reading, if any, stands.",
+          "type": "string"
+        }
+      ]
+    },
     "QuotaReport": {
       "description": "What a session's adapter last said about its account and its limits\n(redesign 2026-12 §8, §11.8): the whole snapshot each time, so the\ncollector keeps the latest per session and nothing is merged.",
       "properties": {
@@ -7060,6 +7166,21 @@
         "path",
         "last_used_at"
       ],
+      "type": "object"
+    },
+    "RefreshUsageRequest": {
+      "additionalProperties": false,
+      "description": "`POST /api/usage/accounts/refresh`: read every host's agents whose\nnewest reading is older than `max_age_secs`; every one when absent.",
+      "properties": {
+        "max_age_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "RegisterPluginRequest": {
@@ -9429,7 +9550,7 @@
       "type": "object"
     },
     "UsageAccounts": {
-      "description": "`GET /api/usage/accounts` (redesign 2026-12 §11.8).",
+      "description": "`GET /api/usage/accounts` and `POST /api/usage/accounts/refresh`\n(redesign 2026-12 §11.8; usage on demand).",
       "properties": {
         "accounts": {
           "items": {
@@ -9450,6 +9571,13 @@
           "description": "Hosts whose version reports no account limits (no `unstable_quota`\ncapability), by id.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "reads": {
+          "description": "What a refresh read, host by host and agent by agent; empty for a\nplain read.",
+          "items": {
+            "$ref": "#/$defs/QuotaRead"
           },
           "type": "array"
         }

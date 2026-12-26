@@ -2196,6 +2196,9 @@ impl Store {
         // What each host last said of its agents (redesign 2026-12 §9.1):
         // a component of its own too.
         Self::migrate_host_agents(&mut conn)?;
+        // What a host said of an agent's limits outside a session (usage
+        // on demand): a component of its own as well.
+        Self::migrate_host_quota(&mut conn)?;
         let plugins = hennery_gateway::plugin::Control::for_core(path.as_deref(), &owner, conn.coordination());
         let checkpoints = path.map(|path| {
             Arc::new(Checkpoints {

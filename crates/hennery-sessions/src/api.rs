@@ -137,6 +137,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/settings/attachments", get(attachment_usage))
         .route("/api/usage/accounts", get(crate::account_usage::accounts))
+        .route("/api/usage/accounts/refresh", post(crate::account_usage::refresh))
         .route("/api/settings/host-removals", get(host_removals))
         .route(
             "/api/settings/host-removals/{id}",

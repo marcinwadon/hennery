@@ -7,6 +7,7 @@ import type { HostItem } from '../generated/protocol'
 import { useBulkClose } from '../hooks/useBulkClose'
 import { useSessionSelection } from '../hooks/useSessionSelection'
 import { useNow } from '../hooks/useNow'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { closeTargets, type BulkCloseTarget, type CloseRetryPlan } from '../lib/bulkClose'
 import { sessionPath, type RowSelection } from './SessionRow'
 import { Link } from '../router'
@@ -42,6 +43,8 @@ export default function SessionBulkActions({ enabled, scopeKey, sessions, hosts,
   const [preflightRetryAt, setPreflightRetryAt] = useState(0)
   useNow(bulk.retryAt || preflightRetryAt ? 1000 : 60_000)
   const region = useRef<HTMLDivElement>(null), selectButton = useRef<HTMLButtonElement>(null)
+  // A phone's bar keeps to one line: short labels, the full ones as the accessible names.
+  const phone = useMediaQuery('(max-width: 767px)')
   const closeButton = useRef<HTMLButtonElement>(null)
   const pending = useRef<AbortController | null>(null), liveScope = useRef(scopeKey), latest = useRef(sessions)
   liveScope.current = scopeKey; latest.current = sessions
@@ -149,8 +152,8 @@ export default function SessionBulkActions({ enabled, scopeKey, sessions, hosts,
     panel: enabled && <>
       {selecting && <div className="bulk-toolbar selb" role="group" aria-label="Selected session actions" ref={region} tabIndex={-1}>
         <strong role="status">{selection.targets.length} selected</strong>
-        <button ref={closeButton} type="button" className="btn btn-primary" disabled={busy || !selection.targets.length || !!cooldown} onClick={() => void prepare()}>Close selected</button>
-        <button type="button" className="btn btn-ghost" disabled={busy || !selection.targets.length} onClick={selection.clear}>Clear selection</button>
+        <button ref={closeButton} type="button" className="btn btn-primary" disabled={busy || !selection.targets.length || !!cooldown} aria-label="Close selected" onClick={() => void prepare()}>{phone ? 'Close' : 'Close selected'}</button>
+        <button type="button" className="btn btn-ghost" disabled={busy || !selection.targets.length} aria-label="Clear selection" onClick={selection.clear}>{phone ? 'Clear' : 'Clear selection'}</button>
         <button type="button" className="btn btn-ghost btn-icon selb-done" aria-label="Done" title="Done" disabled={busy} onClick={() => { selection.clear(); setSelecting(false); requestAnimationFrame(() => selectButton.current?.focus()) }}><Icon name="x-mark" size={16} /></button>
         {busy && <span role="status">{preparing ? 'Checking selection…' : 'Working… Leaving stops requests not yet sent.'}</span>}
       </div>}

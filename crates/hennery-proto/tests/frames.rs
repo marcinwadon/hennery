@@ -184,6 +184,10 @@ fn every_collector_frame_round_trips() {
         CollectorFrame::ForgetHat {
             hat_id: "hat-0123456789abcdef".into(),
         },
+        CollectorFrame::ReadQuota {
+            request_id: "r".into(),
+            agent: "codex".into(),
+        },
     ];
     for f in frames {
         let back: CollectorFrame = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
@@ -1209,5 +1213,40 @@ fn hook_delivery_is_optional_on_the_wire_and_acknowledged() {
         serde_json::from_str::<Capabilities>("[\"hook_sets\"]")
             .unwrap()
             .has(Capability::HookSets)
+    );
+}
+
+/// Usage on demand: `read_quota` is a probe that needs `quota_read`, and
+/// `quota_read` is its reply, named by the request; an older collector or
+/// host reads the capability as none of its own.
+#[test]
+fn read_quota_is_a_probe_with_its_own_capability_and_reply() {
+    use hennery_proto::frames::{Capabilities, Capability, HostFrame};
+    let frame = CollectorFrame::ReadQuota {
+        request_id: "r1".into(),
+        agent: "claude".into(),
+    };
+    assert_eq!(frame.probe_capability(), Ok(Some(Capability::QuotaRead)));
+    assert_eq!(
+        serde_json::to_value(&frame).unwrap(),
+        json!({"type": "read_quota", "request_id": "r1", "agent": "claude"})
+    );
+    let reply = HostFrame::QuotaRead {
+        request_id: "r1".into(),
+        agent: "claude".into(),
+        report: hennery_proto::usage::QuotaReport {
+            observed_at: "2026-12-25T10:00:00Z".into(),
+            ..Default::default()
+        },
+    };
+    assert_eq!(reply.probe_request_id(), Some("r1"));
+    let value = serde_json::to_value(&reply).unwrap();
+    assert_eq!(value["type"], "quota_read");
+    assert_eq!(value["report"]["observed_at"], "2026-12-25T10:00:00Z");
+    let caps: Capabilities = serde_json::from_value(json!(["quota_read", "unstable_quota"])).unwrap();
+    assert!(caps.has(Capability::QuotaRead));
+    assert_eq!(
+        serde_json::to_value(Capability::QuotaRead).unwrap(),
+        json!("quota_read")
     );
 }

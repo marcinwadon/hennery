@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountUsage } from '../generated/protocol'
-import { accountTitle, byAgent, headline, level, limitWord, meters, planWord, reportedAgo, resetShort, resetWhen, tileLabel, warning, windowWord } from './accountUsage'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { QuotaPool } from '../generated/protocol'
+import { accountTitle, byAgent, fullest, headline, level, limitWord, meters, planWord, reportedAgo, resetShort, resetWhen, ring, shownBalance, tileLabel, warning, windowWord } from './accountUsage'
+
+/** The cases the collector's `fullest` is tested against too, read from the repository at run time: a build of `web` alone (Nix) does not hold them, so this is no import. */
+const shared = JSON.parse(readFileSync(join(process.cwd(), '../crates/hennery-sessions/tests/fixtures/quota_cases.json'), 'utf8')) as { cases: { name: string; pools: QuotaPool[]; fullest: number | null }[] }
 
 const NOW = Date.parse('2026-12-22T15:00:00Z')
 const at = (hours: number) => new Date(NOW + hours * 3600_000).toISOString()
@@ -92,5 +98,73 @@ describe('usage per account', () => {
   it('groups accounts by agent, agents by name', () => {
     const groups = byAgent([account({ id: 'codex:x', agent: 'codex' }), account(), account({ id: 'claude:y' })])
     expect(groups.map(g => [g.name, g.accounts.length])).toEqual([['Claude', 2], ['Codex', 1]])
+  })
+  it('a reached limit without a reset time is said in words, never a dash', () => {
+    const over = account({ pools: [{ pool_id: 'plan', meters: [{ meter_id: 'five_hour', label: '5-hour limit', used_percent: 100, status: 'exceeded', window: 'PT5H' }] }] })
+    expect(ring(over, NOW)).toEqual({ percent: 100, level: 4, full: true, value: 'Full' })
+    expect(tileLabel(over, ['Robot'], NOW)).toBe('Claude Max, limit reached, no reset time reported. Robot')
+    expect(warning(over, [], NOW)).toBe('The 5-hour limit is reached. New work waits.')
+    expect(ring(account(), NOW)).toEqual({ percent: 62, level: 2, full: false, value: '62%' })
+    expect(ring(account({ pools: [] }), NOW)).toEqual({ percent: null, level: null, full: false, value: '—' })
+  })
+  it('never cuts a short name mid-word', () => {
+    const named = account({ pools: [{ pool_id: 'plan', meters: [{ meter_id: 'tokens_day', label: 'Daily tokens', used_percent: 10 }] }] })
+    expect(meters(named, NOW)[0].short).toBe('Daily tokens')
+  })
+})
+
+// A balance (codex-acp 2.18.0's `credits` pool) is what is left to spend,
+// not a limit: known by its shape, never by the agent's name.
+describe('a balance beside the limits', () => {
+  const codex = (pools: QuotaPool[]) => account({ id: 'codex:me@example.com', agent: 'codex', account: { label: 'ChatGPT Plus' }, pools })
+  const week = (percent: number, status?: string): QuotaPool => ({ pool_id: 'codex', meters: [{ meter_id: 'primary', label: 'Weekly limit', used_percent: percent, window: 'P7D', resets_at: at(72), ...(status ? { status } : {}) }] })
+  const credits = (remaining: number): QuotaPool => ({ pool_id: 'credits', label: 'Credits', state: remaining > 0 ? 'available' : 'exhausted', meters: [{ meter_id: 'balance', unit: 'credits', remaining, ...(remaining > 0 ? {} : { status: 'exceeded' }) }] })
+
+  it('agrees with the collector on every shared case', () => {
+    expect(shared.cases.length).toBeGreaterThanOrEqual(10)
+    for (const c of shared.cases) expect(fullest(codex(c.pools), NOW), c.name).toBe(c.fullest)
+  })
+  it("is no meter, no headline, no warning and not shown when gone: the report of 2026-12-25, 4% of the week with no bought credits", () => {
+    const a = codex([week(4), credits(0)])
+    expect(meters(a, NOW).map(m => [m.name, m.short, m.percent])).toEqual([['Week', 'Week', 4]])
+    expect(ring(a, NOW)).toEqual({ percent: 4, level: 1, full: false, value: '4%' })
+    expect(tileLabel(a, ['Neura'], NOW)).toBe('ChatGPT Plus, 4% of Weekly limit used. Neura')
+    expect(warning(a, ['Neura'], NOW)).toBeNull()
+    expect(shownBalance(a)).toBeNull()
+  })
+  it('is a line of text when something is left', () => {
+    const a = codex([week(4), credits(120)])
+    expect(meters(a, NOW)).toHaveLength(1)
+    expect(shownBalance(a)).toMatchObject({ remaining: 120, unit: 'credits', exhausted: false, line: 'Credits: 120 left' })
+    expect(tileLabel(a, [], NOW)).toBe('ChatGPT Plus, 4% of Weekly limit used, 120 credits left.')
+    expect(shownBalance(codex([{ pool_id: 'credits', meters: [{ meter_id: 'balance', unit: 'USD', remaining: 12.5 }] }]))?.line).toBe('USD: 12.5 left')
+  })
+  it('keeps a reached limit full, and the warning says work goes on with the credits', () => {
+    const a = codex([week(100, 'exceeded'), credits(120)])
+    expect(ring(a, NOW).full).toBe(true)
+    expect(meters(a, NOW)[0].exceeded).toBe(true)
+    const warn = warning(a, ['Neura'], NOW)
+    expect(warn).toMatch(/^The Weekly limit is reached until \w.*\. New work in Neura goes on with the credits, 120 left\.$/)
+    expect(warn).not.toContain('waits')
+    expect(warning(codex([week(95), credits(120)]), ['Neura'], NOW)).toMatch(/^Close to the Weekly limit, which resets \w.*\. Past it, new work in Neura goes on with the credits, 120 left\.$/)
+  })
+  it('is the account\'s state when there is no other limit', () => {
+    const gone = codex([credits(0)])
+    expect(meters(gone, NOW)).toEqual([])
+    expect(ring(gone, NOW)).toEqual({ percent: 100, level: 4, full: true, value: 'Empty' })
+    expect(tileLabel(gone, ['Neura'], NOW)).toBe('ChatGPT Plus, no credits left. Neura')
+    expect(warning(gone, ['Neura'], NOW)).toBe('No credits left. New work in Neura waits.')
+    expect(shownBalance(gone)?.exhausted).toBe(true)
+    const some = codex([credits(120)])
+    expect(ring(some, NOW)).toEqual({ percent: null, level: null, full: false, value: '—' })
+    expect(warning(some, [], NOW)).toBeNull()
+    expect(tileLabel(some, [], NOW)).toBe('ChatGPT Plus, 120 credits left, no other limit reported.')
+    expect(shownBalance(some)?.line).toBe('Credits: 120 left')
+  })
+  it('leaves a spend cap a limit, at used of limit', () => {
+    const a = codex([{ pool_id: 'credits', label: 'Credits', state: 'exhausted', meters: [{ meter_id: 'balance', unit: 'credits', remaining: 0, status: 'exceeded' }, { meter_id: 'spend_cap', label: 'Monthly spend limit', window: 'P1M', unit: 'USD', used: 30, limit: 100, resets_at: at(200) }] }])
+    expect(meters(a, NOW).map(m => [m.name, m.short, m.limit, m.percent])).toEqual([['Month', 'Month', 'Monthly spend limit', 30]])
+    expect(ring(a, NOW).percent).toBe(30)
+    expect(shownBalance(a)).toBeNull()
   })
 })

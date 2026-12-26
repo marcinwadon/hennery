@@ -21,6 +21,7 @@ let
       # extension so new migrations do not require a second manual allowlist.
       (lib.fileset.fileFilter (file: file.hasExt "sql") ../crates)
       ../crates/hennery-sessions/tests/fixtures/session_tool_contract.json
+      ../crates/hennery-sessions/tests/fixtures/quota_cases.json
       ../crates/hennery-memory/src/ui-client.mjs
       ../crates/hennery-memory/tests/ui-client.test.mjs
       ../crates/hennery-testkit/tests/fixtures/delegation-codex-acp-1.13.0.jsonl

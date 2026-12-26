@@ -66,7 +66,7 @@ async function fixtures(context: BrowserContext, screen: Screen) {
     if (path === '/api/capabilities') return json({ mode: 'full', features: ['sessions', 'hats', 'hosts', 'mcp_connections', 'session_defaults', 'web_push', 'skills', 'external_clients'], collector_version: '0.17.0', source_commit: null })
     if (path === '/api/hats') return json(HATS)
     if (path === '/api/hosts') return json(HOSTS)
-    if (path === '/api/usage/accounts') return json(screen === 'usage-empty' ? { accounts: [], hats: [], hosts_without_quota: ['dev', 'studio', 'robot-dev'], generated_at: iso(0) } : USAGE)
+    if (path === '/api/usage/accounts' || path === '/api/usage/accounts/refresh') return json(screen === 'usage-empty' ? { accounts: [], hats: [], hosts_without_quota: ['dev', 'studio', 'robot-dev'], generated_at: iso(0) } : USAGE)
     if (path === '/api/view/sessions') return json({ sessions: SESSIONS, epoch: 'fixture', revision: 1, waiting: 0, counts: { all: 3, waiting: 0, running: 1, hats: { acme: 3 } } })
     if (path === '/api/settings' && method === 'GET') return json({ public_url: 'https://hennery.example.com', contact: 'mailto:artur@example.com' })
     if (path === '/api/mcp/connections' || path === '/api/delegation/attention' || path === '/api/push/subscriptions') return json([])
