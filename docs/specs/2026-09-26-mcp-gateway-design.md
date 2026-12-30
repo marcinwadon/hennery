@@ -474,6 +474,12 @@ rejected — a grant that "refreshes fine and never works".)*
   parameter, the flow is retried once without it and
   `resource_param_accepted = false` is recorded on the connection (and used for
   exchange and refresh).
+- **Vendor refresh parameters (2026-12-30):** when the discovered issuer is
+  `https://accounts.google.com`, the consent URL also carries
+  `access_type=offline` and `prompt=consent`. Google issues a refresh token
+  only for offline access, and on a repeated Connect only after a fresh
+  consent; without them every Google grant needed a manual Reconnect an hour
+  after Connect. Other issuers receive only the standard parameters.
 - Flow state: in memory, keyed by `state`, single use, 15-minute TTL. The
   callback rejects an unknown `state` before touching storage and uses only
   values snapshotted when the flow started. *(G-8: a concurrent second authorize

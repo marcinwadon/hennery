@@ -435,6 +435,7 @@ pub(crate) async fn authorize(
             challenge: &challenge,
             scopes: &discovered.scopes,
             resource: resource_param.then_some(connection.url.as_str()),
+            issuer: &discovered.issuer,
         },
     );
     // `consent` is `https` (or loopback `http`): it is the authorization
