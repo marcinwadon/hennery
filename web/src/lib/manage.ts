@@ -31,6 +31,12 @@ export function purgeState(hat: HatItem, hosts: HostItem[], preview: PurgePrevie
 
 /** The default for new hosts, or the default hat of any host, revoked ones
  *  included: the server refuses to purge either. */
+/** Whether the hat may be used on the host: it has no host list, or the
+ *  host is on it. */
+export function hatAllowedOn(hat: HatItem, hostId: string): boolean {
+  return hat.allowed_host_ids === undefined || hat.allowed_host_ids.includes(hostId)
+}
+
 export function isDefault(hat: HatItem, hosts: HostItem[]): boolean {
   return hat.default_for_new_hosts || hosts.some((h) => h.default_hat_id === hat.id)
 }

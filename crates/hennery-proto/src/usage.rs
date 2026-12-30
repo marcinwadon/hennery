@@ -765,7 +765,8 @@ impl QuotaReport {
     }
 }
 
-/// A hat that uses an account, on which hosts (redesign 2026-12 §8).
+/// A hat that can use an account, on which hosts (redesign 2026-12 §8):
+/// `UsageAccounts.hosts` seen from the hat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct AccountHat {
     pub hat_id: String,
@@ -807,6 +808,29 @@ pub struct HatAccount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "string | undefined", optional)]
     pub observed_at: Option<String>,
+}
+
+/// The account an agent is signed in to on a host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct HostAgentAccount {
+    pub agent: String,
+    /// An `AccountUsage.id`; absent when nobody is signed in, as far as the
+    /// last reading says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "string | undefined", optional)]
+    pub account_id: Option<String>,
+}
+
+/// A host with the accounts its agents are signed in to, and the hats that
+/// use them there. A login belongs to the host, never to a hat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct HostAccounts {
+    pub host_id: String,
+    /// The hats a new session there can get: the host's default hat and
+    /// those its path rules name.
+    pub hat_ids: Vec<String>,
+    /// The agents with a reading, by agent id.
+    pub agents: Vec<HostAgentAccount>,
 }
 
 /// How one host's reading of one agent went (`POST
@@ -854,6 +878,9 @@ pub struct RefreshUsageRequest {
 pub struct UsageAccounts {
     pub accounts: Vec<AccountUsage>,
     pub hats: Vec<HatAccount>,
+    /// Every host not revoked, with the accounts signed in there.
+    #[serde(default)]
+    pub hosts: Vec<HostAccounts>,
     /// Hosts whose version reports no account limits (no `unstable_quota`
     /// capability), by id.
     pub hosts_without_quota: Vec<String>,

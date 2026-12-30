@@ -908,6 +908,26 @@ pub struct HatItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(type = "number | undefined", optional)]
     pub history_limit: Option<i64>,
+    /// The only hosts the hat may be used on (`PUT /api/hats/{id}/hosts`);
+    /// absent when it may be used on every host, the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "Array<string> | undefined", optional)]
+    pub allowed_host_ids: Option<Vec<String>>,
+}
+
+/// `PUT /api/hats/{id}/hosts`: the only hosts the hat may be used on, at
+/// least one, or `null` for every host. The field is required, so a body
+/// without it never lifts a limit. Step-up. 200 with the `HatItem`.
+///
+/// Its own codes: 400 `invalid` (no host, or an unknown or revoked one);
+/// 404 `not_found`; 409 `hat_in_use` (a host left out has the hat as its
+/// default or in its path rules, or new hosts get the hat: the message says
+/// where); 409 `hat_purging`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SetHatHostsRequest {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub host_ids: Option<Vec<String>>,
 }
 
 /// `GET/PUT /api/hats/{id}/history`: how many entries of one turn the

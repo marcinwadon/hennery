@@ -299,3 +299,60 @@ describe('MCP sources and deleting', () => {
     await waitFor(() => expect(sent(server, 'POST', '/api/hats/hat-b/purge')).toHaveLength(1))
   })
 })
+
+describe('the hosts a hat may be used on', () => {
+  const HOSTS = [host(), host({ host_id: 'host-2', name: 'studio' })]
+  const NO_RULES = json(200, set([]))
+  const base = { 'GET /api/hosts': json(200, HOSTS), 'GET /api/hosts/host-2/path-rules': NO_RULES }
+  const pressed = (form: HTMLElement, name: string) => within(form).getByRole('button', { name })
+
+  it('limits the hat to the ticked hosts after a step-up, and then offers only them for a folder', async () => {
+    let limited = false
+    const only = hat({ allowed_host_ids: ['host-2'] })
+    const server = open('/settings/hats/hat-b/edit', {
+      ...base,
+      'GET /api/hats': () => json(200, [PERSONAL, limited ? only : WORK]),
+      'PUT /api/hats/hat-b/hosts': [STEP_UP, () => { limited = true; return json(200, only) }],
+    })
+    const form = await screen.findByRole('form', { name: 'Hosts' })
+    expect(pressed(form, 'All hosts')).toHaveAttribute('aria-pressed', 'true')
+    expect(pressed(form, 'Save')).toBeDisabled()
+    await userEvent.click(pressed(form, 'Selected hosts'))
+    const laptop = within(form).getByRole('switch', { name: 'laptop' }), studio = within(form).getByRole('switch', { name: 'studio' })
+    expect(laptop).toBeChecked(); expect(studio).toBeChecked()
+    await userEvent.click(laptop); await userEvent.click(studio)
+    expect(within(form).getByText('Choose at least one host.')).toBeVisible()
+    expect(pressed(form, 'Save')).toBeDisabled()
+    await userEvent.click(studio)
+    await userEvent.click(pressed(form, 'Save'))
+    await stepUp()
+    expect(await within(form).findByRole('status')).toHaveTextContent('Saved.')
+    expect(sent(server, 'PUT', '/api/hats/hat-b/hosts').map(row => row.body)).toEqual([{ host_ids: ['host-2'] }, { host_ids: ['host-2'] }])
+    const folder = within(screen.getByRole('form', { name: 'Add folder' })).getByLabelText('Host')
+    expect(within(folder).getAllByRole('option').map(o => o.textContent)).toEqual(['studio'])
+    expect(screen.getByRole('switch', { name: 'For new hosts' })).toBeDisabled()
+  })
+  it('allows every host again', async () => {
+    const server = open('/settings/hats/hat-b/edit', { ...base, 'GET /api/hats': json(200, [PERSONAL, hat({ allowed_host_ids: ['host-2'] })]), 'PUT /api/hats/hat-b/hosts': json(200, WORK) })
+    const form = await screen.findByRole('form', { name: 'Hosts' })
+    expect(within(form).getByRole('switch', { name: 'laptop' })).not.toBeChecked()
+    await userEvent.click(pressed(form, 'All hosts'))
+    await userEvent.click(pressed(form, 'Save'))
+    await waitFor(() => expect(sent(server, 'PUT', '/api/hats/hat-b/hosts').map(row => row.body)).toEqual([{ host_ids: null }]))
+  })
+  it('says where the hat is still used when the server refuses, and keeps the choice', async () => {
+    open('/settings/hats/hat-b/edit', { ...base, 'PUT /api/hats/hat-b/hosts': json(409, { code: 'hat_in_use', message: 'the hat is still used on hosts you left out, change that first: 1 folder on laptop' }) })
+    const form = await screen.findByRole('form', { name: 'Hosts' })
+    await userEvent.click(pressed(form, 'Selected hosts'))
+    await userEvent.click(within(form).getByRole('switch', { name: 'laptop' }))
+    await userEvent.click(pressed(form, 'Save'))
+    expect(await within(form).findByRole('alert')).toHaveTextContent('1 folder on laptop')
+    expect(within(form).getByRole('switch', { name: 'laptop' })).not.toBeChecked()
+  })
+  it('cannot limit the hat new hosts start with', async () => {
+    open('/settings/hats/hat-a/edit', base)
+    const form = await screen.findByRole('form', { name: 'Hosts' })
+    expect(pressed(form, 'Selected hosts')).toBeDisabled()
+    expect(within(form).getByText(/New hosts start with this hat/)).toBeVisible()
+  })
+})

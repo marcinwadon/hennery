@@ -196,9 +196,35 @@ pools: Array<QuotaPool>,
 observed_at: string, };
 
 /**
- * A hat that uses an account, on which hosts (redesign 2026-12 §8).
+ * A hat that can use an account, on which hosts (redesign 2026-12 §8):
+ * `UsageAccounts.hosts` seen from the hat.
  */
 export type AccountHat = { hat_id: string, host_ids: Array<string>, };
+
+/**
+ * The account an agent is signed in to on a host.
+ */
+export type HostAgentAccount = { agent: string,
+/**
+ * An `AccountUsage.id`; absent when nobody is signed in, as far as the
+ * last reading says.
+ */
+account_id?: string | undefined, };
+
+/**
+ * A host with the accounts its agents are signed in to, and the hats that
+ * use them there. A login belongs to the host, never to a hat.
+ */
+export type HostAccounts = { host_id: string,
+/**
+ * The hats a new session there can get: the host's default hat and
+ * those its path rules name.
+ */
+hat_ids: Array<string>,
+/**
+ * The agents with a reading, by agent id.
+ */
+agents: Array<HostAgentAccount>, };
 
 /**
  * One account of one agent, as `GET /api/usage/accounts` lists it: the
@@ -258,6 +284,10 @@ code?: string | undefined, };
  * (redesign 2026-12 §11.8; usage on demand).
  */
 export type UsageAccounts = { accounts: Array<AccountUsage>, hats: Array<HatAccount>,
+/**
+ * Every host not revoked, with the accounts signed in there.
+ */
+hosts: Array<HostAccounts>,
 /**
  * Hosts whose version reports no account limits (no `unstable_quota`
  * capability), by id.
@@ -1812,7 +1842,12 @@ logo?: string | undefined,
  * hat's sessions (`PUT /api/hats/{id}/history`); absent without a
  * limit, the default.
  */
-history_limit?: number | undefined, };
+history_limit?: number | undefined,
+/**
+ * The only hosts the hat may be used on (`PUT /api/hats/{id}/hosts`);
+ * absent when it may be used on every host, the default.
+ */
+allowed_host_ids?: Array<string> | undefined, };
 
 /**
  * `GET/PUT /api/hats/{id}/history`: how many entries of one turn the
@@ -1821,6 +1856,18 @@ history_limit?: number | undefined, };
  * collector keeps every entry and serves any page asked for.
  */
 export type HatHistory = { entries_per_turn: number | null, };
+
+/**
+ * `PUT /api/hats/{id}/hosts`: the only hosts the hat may be used on, at
+ * least one, or `null` for every host. The field is required, so a body
+ * without it never lifts a limit. Step-up. 200 with the `HatItem`.
+ *
+ * Its own codes: 400 `invalid` (no host, or an unknown or revoked one);
+ * 404 `not_found`; 409 `hat_in_use` (a host left out has the hat as its
+ * default or in its path rules, or new hosts get the hat: the message says
+ * where); 409 `hat_purging`.
+ */
+export type SetHatHostsRequest = { host_ids: Array<string> | null, };
 
 /**
  * `GET /api/hats/{id}/purge` (kernel spec §5.5; plan 9c decision 11, A13):

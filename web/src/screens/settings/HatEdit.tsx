@@ -7,7 +7,7 @@
 // server asks.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiFailure, messageOf } from '../../api/errors'
-import { pathRules, purgeHat, purgePreview, replacePathRules, resolveHat, updateHat } from '../../api/manage'
+import { pathRules, purgeHat, purgePreview, replacePathRules, resolveHat, setHatHosts, updateHat } from '../../api/manage'
 import { useClient } from '../../app-client'
 import AgentSourcePolicies from '../../components/AgentSourcePolicies'
 import Dialog from '../../components/Dialog'
@@ -15,12 +15,12 @@ import SessionName from '../../components/SessionNames'
 import { Button, Icon, IconButton } from '../../components/ui'
 import type { HatItem, HatResolution, HostItem, PathRuleItem, PurgePreview, PurgeResult } from '../../generated/protocol'
 import { useResource } from '../../hooks/useResource'
-import { count, isDefault, purgeState, safeColour } from '../../lib/manage'
+import { count, hatAllowedOn, isDefault, purgeState, safeColour } from '../../lib/manage'
 import type { SourcePolicyPatch } from '../../lib/mcpSourcePolicy'
 import { Text, visible } from '../../lib/text'
 import { Link } from '../../router'
 import { ColourChoice } from './NewHatDialog'
-import { Callout, Group, Outcome, Row, SettingsPage, SwitchRow } from './shared'
+import { Callout, Group, Outcome, Row, Seg, SettingsPage, SwitchRow } from './shared'
 
 /** How long typing pauses before the tester asks the host. */
 export const TEST_DELAY_MS = 400
@@ -33,6 +33,7 @@ export default function HatEdit({ hat, hats, hosts, onChanged, onDeleted, onRelo
   const failed = () => { onReload(); setRulesVersion(n => n + 1); setFoldersRead(n => n + 1) }
   return <SettingsPage title="Name, colour and folders" lead="Changes apply to new sessions." crumb={{ to: `/settings/hats/${encodeURIComponent(hat.id)}`, label: visible(hat.name), here: 'Name, colour and folders' }}>
     <Look key={hat.id} hat={hat} hosts={hosts} onChanged={onChanged} />
+    <AllowedHosts key={`h-${hat.id}`} hat={hat} hosts={live} onChanged={onChanged} />
     <Folders key={`f-${hat.id}`} hat={hat} hats={hats} hosts={live} version={foldersRead} onSaved={() => setRulesVersion(n => n + 1)} />
     {live.length > 0 && <Tester key={`t-${hat.id}`} hat={hat} hats={hats} hosts={live} rules={rulesVersion} />}
     <Sources key={`s-${hat.id}`} hat={hat} hosts={hosts} onChanged={onChanged} />
@@ -61,8 +62,37 @@ function Look({ hat, hosts, onChanged }: { hat: HatItem; hosts: HostItem[]; onCh
   return <form onSubmit={save} aria-label="Look"><Group title="Look" foot={<Button variant="primary" type="submit" disabled={busy || clean || name.trim() === '' || hat.purging}>Save</Button>}>
     <Row title="Name"><input className="text-input sp-text" aria-label="Name" value={name} maxLength={64} required disabled={busy || hat.purging} onChange={e => setName(e.target.value)} /></Row>
     <Row title="Colour" hint="Used wherever this hat appears. Hennery keeps it readable."><ColourChoice value={colour} onChange={setColour} /></Row>
-    <SwitchRow title="For new hosts" hint={hat.default_for_new_hosts ? 'A host you add starts with this hat. Turn it on for another hat to change that.' : 'A host you add starts with this hat.'} checked={hat.default_for_new_hosts} disabled={busy || hat.purging || hat.default_for_new_hosts} onChange={on => { if (on) void change({ default_for_new_hosts: true }, 'New hosts start with this hat.') }} />
+    <SwitchRow title="For new hosts" hint={hat.default_for_new_hosts ? 'A host you add starts with this hat. Turn it on for another hat to change that.' : hat.allowed_host_ids ? 'Not for a hat limited to selected hosts.' : 'A host you add starts with this hat.'} checked={hat.default_for_new_hosts} disabled={busy || hat.purging || hat.default_for_new_hosts || !!hat.allowed_host_ids} onChange={on => { if (on) void change({ default_for_new_hosts: true }, 'New hosts start with this hat.') }} />
     {defaultOn.length > 0 && <Row title="Default on" hint="The hat of a session no folder rule covers, on these hosts."><span className="sp-value"><Text>{defaultOn.join(', ')}</Text></span></Row>}
+    {(error || notice) && <div className="ui-row"><Outcome error={error} notice={notice} /></div>}
+  </Group></form>
+}
+
+/** The hosts the hat may be used on: every host, or the ticked ones. Saved
+ *  as a whole; the server refuses to leave out a host that still uses the
+ *  hat, and says where. */
+function AllowedHosts({ hat, hosts, onChanged }: { hat: HatItem; hosts: HostItem[]; onChanged: (hat: HatItem) => void }) {
+  const client = useClient()
+  const saved = hat.allowed_host_ids ? hosts.filter(h => hatAllowedOn(hat, h.host_id)).map(h => h.host_id) : null
+  // What is chosen here and not saved yet; `undefined`: nothing.
+  const [draft, setDraft] = useState<string[] | null | undefined>(undefined)
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null)
+  const chosen = draft === undefined ? saved : draft
+  const clean = JSON.stringify(chosen && [...chosen].sort()) === JSON.stringify(saved && [...saved].sort())
+  const off = busy || hat.purging
+  const choose = (next: string[] | null) => { setDraft(next); setError(null); setNotice(null) }
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (clean || off || chosen?.length === 0) return
+    setBusy(true); setError(null); setNotice(null)
+    try { onChanged(await setHatHosts(client, hat.id, chosen)); setDraft(undefined); setNotice('Saved.') } catch (err) { setError(messageOf(err)) } finally { setBusy(false) }
+  }
+  return <form onSubmit={e => void save(e)} aria-label="Hosts"><Group title="Hosts" hint={`Where ${visible(hat.name)} may be used. On other hosts it cannot be the default hat or have folders, and its sessions do not start or resume.`} foot={<><Button variant="ghost" disabled={busy || clean} onClick={() => choose(saved)}>Cancel</Button><Button variant="primary" type="submit" disabled={off || clean || chosen?.length === 0}>Save</Button></>}>
+    <Row title="Use this hat on" hint={hat.default_for_new_hosts ? 'New hosts start with this hat, so it stays on all hosts. Make another hat the one for new hosts to limit it.' : undefined} className="sp-choice-row">
+      <Seg label="Use this hat on" value={chosen === null ? 'all' : 'some'} disabled={off || hosts.length === 0 || (hat.default_for_new_hosts && chosen === null)} onChange={value => choose(value === 'all' ? null : saved ?? hosts.map(h => h.host_id))} options={[{ value: 'all', label: 'All hosts' }, { value: 'some', label: 'Selected hosts' }]} />
+    </Row>
+    {chosen !== null && hosts.map(h => <SwitchRow key={h.host_id} title={visible(h.name)} checked={chosen.includes(h.host_id)} disabled={off} onChange={on => choose(on ? [...chosen, h.host_id] : chosen.filter(id => id !== h.host_id))} />)}
+    {chosen?.length === 0 && <div className="ui-row"><p className="sp-outcome">Choose at least one host.</p></div>}
     {(error || notice) && <div className="ui-row"><Outcome error={error} notice={notice} /></div>}
   </Group></form>
 }
@@ -74,7 +104,9 @@ function Folders({ hat, hats, hosts, version, onSaved }: { hat: HatItem; hats: H
   // Each host's set with its revision: a save replaces the set as read here,
   // and one changed from another page meanwhile is refused, not overwritten.
   const rules = useResource(async () => Promise.all(hosts.map(async host => { const read = await pathRules(client, host.host_id); return { host, rules: read.rules, revision: read.revision } })), [client, hosts.map(h => h.host_id).join(','), version])
-  const [path, setPath] = useState(''), [hostId, setHostId] = useState(hosts[0]?.host_id ?? '')
+  const allowed = hosts.filter(h => hatAllowedOn(hat, h.host_id))
+  const [path, setPath] = useState(''), [picked, setHostId] = useState('')
+  const hostId = (allowed.find(h => h.host_id === picked) ?? allowed[0])?.host_id ?? ''
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
   /** The host whose folders changed elsewhere since they were read. */
   const [changed, setChanged] = useState<HostItem | null>(null)
@@ -135,7 +167,7 @@ function Folders({ hat, hats, hosts, version, onSaved }: { hat: HatItem; hats: H
     </div>)}
     {hosts.length === 0 ? <Row title="Pair a host to give its folders this hat." /> : <form className="sp-row-form" onSubmit={e => void add(e)} aria-label="Add folder">
       <input id={`${ids}-folder`} className="text-input sp-mono" aria-label="Folder" placeholder="/home/me/projects/club" value={path} disabled={busy || !rules.data || hat.purging} onChange={e => setPath(e.target.value)} />
-      <select className="ui-select" aria-label="Host" value={hostId} disabled={busy || hat.purging} onChange={e => setHostId(e.target.value)}>{hosts.map(h => <option key={h.host_id} value={h.host_id}>{visible(h.name)}</option>)}</select>
+      <select className="ui-select" aria-label="Host" value={hostId} disabled={busy || hat.purging} onChange={e => setHostId(e.target.value)}>{allowed.map(h => <option key={h.host_id} value={h.host_id}>{visible(h.name)}</option>)}</select>
       <Button type="submit" disabled={busy || !rules.data || !path.trim() || hat.purging}><Icon name="plus" size={14} />Add folder</Button>
     </form>}
     {hosts.some(h => !h.connected) && <div className="ui-row"><p className="sp-outcome">Folders on an offline host can be changed only once it is connected: it resolves each path.</p></div>}

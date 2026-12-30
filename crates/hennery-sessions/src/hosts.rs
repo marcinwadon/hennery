@@ -179,6 +179,7 @@ async fn update_host(
     {
         Ok(HostChange::Done) => {}
         Ok(HostChange::NotFound) => return error(StatusCode::NOT_FOUND, "not_found", "no such host"),
+        Ok(HostChange::HatNotAllowed(hat)) => return crate::api::hat_not_allowed(&state, &hat, &host_id),
         Ok(HostChange::Invalid(why)) => return error(StatusCode::BAD_REQUEST, "invalid", why),
         Err(err) => return internal(err),
     }

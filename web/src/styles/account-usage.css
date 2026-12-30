@@ -1,5 +1,5 @@
 /* Usage per account (redesign 2026-12 §8): the rail's rings, their card,
-   the Usage page's meters and the hat table. The four levels colour the
+   the Usage page's meters and the host table. The four levels colour the
    arc, the bar and the number. */
 .l1 { --lv:#1a8f3c; } .l2 { --lv:#ad8200; } .l3 { --lv:#d95f00; } .l4 { --lv:#d0202a; }
 :root[data-theme="dark"] .l1 { --lv:#4fbf67; } :root[data-theme="dark"] .l2 { --lv:#f2c230; } :root[data-theme="dark"] .l3 { --lv:#f98a2e; } :root[data-theme="dark"] .l4 { --lv:#ff5a57; }
@@ -55,10 +55,24 @@ p.use-bal.l4 { font:500 13px/18px var(--font-data); }
 .use-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:16px 28px; }
 .use-m { display:flex; flex-direction:column; gap:3px; min-width:0; font:400 13px/18px var(--font-body); }
 .use-l { display:flex; justify-content:space-between; gap:8px; color:var(--hn-fg-2); }
-.use-hats-foot { display:flex; flex-wrap:wrap; gap:8px 24px; border-top:1px solid var(--hn-line); padding-top:12px; }
-.use-hats-foot > span { display:flex; gap:8px; align-items:center; }
+.use-hosts { display:flex; flex-direction:column; gap:8px; border-top:1px solid var(--hn-line); padding-top:12px; }
+.use-hosts h3 { margin:0; font:400 13px/18px var(--font-body); color:var(--hn-fg-3); }
+/* One column of host names, as wide as the longest up to 40%, the hats beside it. */
+.use-hosts ul { display:grid; grid-template-columns:fit-content(40%) 1fr; gap:8px 16px; margin:0; padding:0; list-style:none; }
+.use-hosts li { display:grid; grid-template-columns:subgrid; grid-column:1 / -1; align-items:center; }
+.use-host { font:500 13px/18px var(--font-body); color:var(--hn-fg-1); overflow-wrap:anywhere; }
+.use-host-hats { display:flex; flex-wrap:wrap; gap:4px 12px; }
 .use-none { color:var(--hn-fg-3); }
 p.use-none { margin:0; font:400 13px/18px var(--font-body); }
 .use-table-sec { display:flex; flex-direction:column; min-width:0; }
-/* The table scrolls sideways on a narrow screen; the page keeps its width. */
-.use-table-wrap { min-width:0; contain:inline-size; overflow-x:auto; border-radius:14px; background:var(--hn-surface); box-shadow:var(--shadow-card); }
+/* Two columns, whatever the number of agents: nothing scrolls sideways. */
+.use-table-wrap .tbl { min-width:0; }
+.use-table-wrap .tbl td { overflow-wrap:anywhere; }
+.use-table-wrap .tbl tbody:not(:last-child) tr:last-child > * { border-bottom:1px solid var(--hn-line); }
+.use-table-wrap .tbl tbody tr:not(.use-host-row) > * { padding-block:5px; }
+.use-table-wrap .tbl tbody .use-host-row > * { padding-bottom:5px; }
+.use-table-wrap .tbl tbody tr:last-child > * { padding-bottom:13px; }
+.use-table-wrap .tbl tbody tr:not(.use-host-row) th { width:6.5em; font:400 13px/18px var(--font-body); color:var(--hn-fg-2); }
+.use-table-wrap .tbl tr:not(:last-child):not(.use-host-row) > *, .use-table-wrap .tbl .use-host-row > * { border-bottom:0; }
+.use-host-row th > span { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; }
+.use-table-wrap { min-width:0; overflow:hidden; border-radius:14px; background:var(--hn-surface); box-shadow:var(--shadow-card); }

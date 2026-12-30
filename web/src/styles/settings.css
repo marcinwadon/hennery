@@ -116,3 +116,16 @@
   .sp-history-choice,.sp-history-custom { align-items:stretch; }
   .sp-history-custom .text-input { width:100%; }
 }
+
+/* The hat page's hosts: on a phone the choice goes under its label and
+   spans the row. */
+@media (max-width:767px) {
+  .sp-sec .sp-choice-row { flex-direction:column; align-items:stretch; gap:10px; }
+  .sp-sec .sp-choice-row .ui-row-text { flex:0 0 auto; }
+  .sp-sec .sp-choice-row .ui-row-end { margin-left:0; }
+  .sp-choice-row .ui-seg { flex:1; }
+  .sp-choice-row .ui-seg > button { min-height:44px; }
+  /* The colours wrap: in one line they made the page wider than a phone. */
+  .sp-sec .ui-row-end:has(.sp-swatches) { max-width:100%; }
+  .sp-sec .ui-row-end .sp-swatches { flex-wrap:wrap; }
+}

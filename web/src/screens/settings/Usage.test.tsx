@@ -27,6 +27,11 @@ const USAGE: UsageAccounts = {
     { hat_id: PERSONAL.id, host_id: 'host-1', agent: 'codex', account_id: 'codex:me@example.com', session_id: 's3', observed_at: at(-3) },
     { hat_id: WORK.id, host_id: 'host-2', agent: 'codex', session_id: 's4', observed_at: at(-1) },
   ],
+  hosts: [
+    { host_id: 'host-2', hat_ids: [WORK.id], agents: [{ agent: 'claude', account_id: 'claude:robot@example.com' }, { agent: 'codex' }, { agent: 'grok' }] },
+    { host_id: 'host-1', hat_ids: [PERSONAL.id, WORK.id], agents: [{ agent: 'claude', account_id: 'claude:me@example.com' }, { agent: 'codex', account_id: 'codex:me@example.com' }] },
+    { host_id: 'host-3', hat_ids: [PERSONAL.id], agents: [] },
+  ],
   hosts_without_quota: ['host-1'], generated_at: at(0),
 }
 /** The same data as the hosts answer a refresh: nothing read again. */
@@ -34,10 +39,10 @@ const FRESH: UsageAccounts = { ...USAGE, reads: [{ host_id: 'host-1', agent: 'cl
 const REFRESH = 'POST /api/usage/accounts/refresh'
 
 describe('the Usage page', () => {
-  it('shows a card per account, closest to the limit first, with the meters, the hats and the table of accounts by hat', async () => {
+  it('shows a card per account, closest to the limit first, with the meters, its hosts with their hats and the table of accounts by host', async () => {
     open('/settings/usage', { 'GET /api/usage/accounts': json(200, USAGE), [REFRESH]: json(200, FRESH) })
     expect(await screen.findByRole('heading', { name: 'Usage', level: 1 })).toBeVisible()
-    expect(screen.getByText('How much of each plan is used. Hats signed in to the same account share one limit. Closest to the limit first.')).toBeVisible()
+    expect(screen.getByText('How much of each plan is used. An account is signed in on a host, and the hats of that host share its limit. Closest to the limit first.')).toBeVisible()
     const cards = await screen.findAllByRole('region', { name: /^(Claude Team|Claude Max|ChatGPT Plus)$/ })
     expect(cards.map(c => c.getAttribute('aria-label'))).toEqual(['Claude Team', 'Claude Max', 'ChatGPT Plus'])
     const team = cards[0]
@@ -46,20 +51,26 @@ describe('the Usage page', () => {
     expect(within(team).getByText(/^Close to the 5-hour limit\. New work in Work may stop before /)).toBeVisible()
     expect(within(team).getAllByRole('meter').map(m => [m.getAttribute('aria-label'), m.getAttribute('aria-valuenow')])).toEqual([['5 hours', '91'], ['Week, all models', '58'], ['Week, Opus', '74']])
     expect(within(team).getAllByText(/^Resets /)).toHaveLength(3)
-    expect(within(team).getByText('Work')).toBeVisible(); expect(within(team).getByText('on laptop')).toBeVisible()
+    // Each host once, with the hats that can run there.
+    const hostsOf = (card: HTMLElement) => within(within(card).getByRole('list', { name: /^Hosts signed in to / })).getAllByRole('listitem').map(li => [...li.querySelectorAll('.use-host, .use-host-hats > *')].map(e => e.textContent))
+    expect(hostsOf(team)).toEqual([['host-2', 'Work']])
+    expect(hostsOf(cards[1])).toEqual([['laptop', 'Personal', 'Work']])
     expect(within(cards[1]).queryByText(/^Close to the /)).toBeNull()
     expect(within(cards[2]).getByText('Reported 3 h ago')).toBeVisible()
     // The host runs an older version: said once, by name.
     expect(screen.getByText('laptop runs an older host and reports no limits.')).toBeVisible()
-    const table = screen.getByRole('table', { name: 'Accounts by hat' })
-    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Hat', 'Host', 'Claude', 'Codex'])
-    const rows = within(table).getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell').map(c => c.textContent))
-    expect(rows).toEqual([
-      ['laptop', 'Max, me@example.com', 'Plus, me@example.com'],
-      ['host-2', 'No reading yet', 'Not signed in'],
-      ['laptop', 'Team, robot@example.com', 'No reading yet'],
+    const table = screen.getByRole('table', { name: 'Accounts by host' })
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Agent', 'Account'])
+    // A group per host with its hats, and a row in it for every agent seen anywhere.
+    const groups = within(table).getAllByRole('rowgroup').slice(1).map(g => [
+      [...g.querySelectorAll('.use-host, .use-host-hats > *')].map(e => e.textContent),
+      ...within(g).getAllByRole('row').slice(1).map(r => [...r.children].map(c => c.textContent)),
     ])
-    expect(within(table).getAllByRole('rowheader').map(h => h.textContent)).toEqual(['Personal', 'Work', ''])
+    expect(groups).toEqual([
+      [['host-2', 'Work'], ['Claude', 'Team, robot@example.com'], ['Codex', 'Not signed in'], ['Grok', 'Not signed in']],
+      [['host-3', 'Personal'], ['Claude', 'No reading yet'], ['Codex', 'No reading yet'], ['Grok', 'No reading yet']],
+      [['laptop', 'Personal', 'Work'], ['Claude', 'Max, me@example.com'], ['Codex', 'Plus, me@example.com'], ['Grok', 'No reading yet']],
+    ])
     // Nothing failed: once the read on opening is over, the status line is
     // empty and the button is at rest.
     expect(await screen.findByRole('button', { name: 'Refresh' })).toBeEnabled()
@@ -183,14 +194,15 @@ describe('the Usage page', () => {
     const team = screen.getByRole('region', { name: 'ChatGPT Team' })
     expect(within(team).queryByRole('meter')).toBeNull()
     expect(within(team).getByText('No credits left')).toBeVisible()
+    expect(within(team).getByRole('heading', { name: 'Not signed in on any host now' })).toBeVisible()
     expect(within(team).getByText('No credits left. New work in Work waits.')).toBeVisible()
     expect(team).not.toHaveTextContent(/^No limit read yet/)
   })
   it('says so when no account has reported, and when the read fails', async () => {
-    const empty = { ...USAGE, accounts: [], hats: [], hosts_without_quota: [] }
+    const empty = { ...USAGE, accounts: [], hats: [], hosts: [{ host_id: 'host-1', hat_ids: [PERSONAL.id], agents: [] }], hosts_without_quota: [] }
     open('/settings/usage', { 'GET /api/usage/accounts': json(200, empty), [REFRESH]: json(200, empty) })
     expect(await screen.findByText(/^No account has reported its limits yet/)).toBeVisible()
-    expect(screen.getByRole('table', { name: 'Accounts by hat' })).toBeVisible()
+    expect(screen.getByRole('table', { name: 'Accounts by host' })).toBeVisible()
     expect(screen.getAllByText('No reading yet')).toHaveLength(2)
     expect(screen.queryByRole('region', { name: 'Usage by account' })).toBeNull()
   })

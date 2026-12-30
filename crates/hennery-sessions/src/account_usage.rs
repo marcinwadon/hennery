@@ -11,7 +11,8 @@ use hennery_kernel::hosts::HostRecord;
 use hennery_kernel::json::ApiJson;
 use hennery_proto::frames::Capability;
 use hennery_proto::usage::{
-    AccountHat, AccountUsage, AgentAccount, HatAccount, QuotaPool, QuotaReport, RefreshUsageRequest, UsageAccounts,
+    AccountHat, AccountUsage, AgentAccount, HatAccount, HostAccounts, HostAgentAccount, QuotaPool, QuotaReport,
+    RefreshUsageRequest, UsageAccounts,
 };
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
@@ -232,9 +233,79 @@ pub fn compose(
     UsageAccounts {
         accounts,
         hats,
+        hosts: Vec::new(),
         hosts_without_quota,
         generated_at,
         reads: Vec::new(),
+    }
+}
+
+/// Fill `usage.hosts`, and each account's hats from it. A host runs one
+/// login per agent, whichever hat a session is in, so the newest reading of
+/// a host and agent names the account signed in there. A session's report
+/// that names none says only that its adapter has not answered yet, so it
+/// is passed over; the host's own reading that names none means nobody is
+/// signed in. `hats_on` are the hats each host can start a session in
+/// (`Hosts::hats_by_host`): only they use its accounts.
+pub fn place_by_host(
+    usage: &mut UsageAccounts,
+    rows: &[QuotaRow],
+    host_rows: &[HostQuotaRow],
+    hosts: &[HostRecord],
+    hats_on: &BTreeMap<String, Vec<String>>,
+) {
+    // (host, agent) -> (when, account)
+    let mut newest: BTreeMap<(&str, &str), (&str, Option<&str>)> = BTreeMap::new();
+    let sessions = rows
+        .iter()
+        .filter(|r| r.account_key.is_some())
+        .map(|r| (&r.host_id, &r.agent, &r.reported_at, &r.account_key));
+    let own = host_rows
+        .iter()
+        .map(|r| (&r.host_id, &r.agent, &r.reported_at, &r.account_key));
+    for (host, agent, at, key) in sessions.chain(own) {
+        let reading = (at.as_str(), key.as_deref());
+        newest
+            .entry((host, agent))
+            .and_modify(|known| {
+                if reading.0 > known.0 {
+                    *known = reading;
+                }
+            })
+            .or_insert(reading);
+    }
+    usage.hosts = hosts
+        .iter()
+        .filter(|h| h.revoked_at.is_none())
+        .map(|h| HostAccounts {
+            host_id: h.id.clone(),
+            hat_ids: hats_on.get(&h.id).cloned().unwrap_or_default(),
+            agents: newest
+                .iter()
+                .filter(|((host, _), _)| *host == h.id)
+                .map(|((_, agent), (_, key))| HostAgentAccount {
+                    agent: agent.to_string(),
+                    account_id: key.map(str::to_string),
+                })
+                .collect(),
+        })
+        .collect();
+    for account in &mut usage.accounts {
+        account.hats.clear();
+        for host in &usage.hosts {
+            if !host.agents.iter().any(|a| a.account_id.as_ref() == Some(&account.id)) {
+                continue;
+            }
+            for hat_id in &host.hat_ids {
+                match account.hats.iter_mut().find(|h| h.hat_id == *hat_id) {
+                    Some(known) => known.host_ids.push(host.host_id.clone()),
+                    None => account.hats.push(AccountHat {
+                        hat_id: hat_id.clone(),
+                        host_ids: vec![host.host_id.clone()],
+                    }),
+                }
+            }
+        }
     }
 }
 
@@ -261,7 +332,9 @@ pub fn current(state: &AppState) -> anyhow::Result<UsageAccounts> {
         .into_iter()
         .filter(|row| hosts.iter().any(|h| h.id == row.host_id && h.revoked_at.is_none()))
         .collect();
-    Ok(compose(&rows, &host_rows, &hat_ids, &hosts, crate::store::now()))
+    let mut usage = compose(&rows, &host_rows, &hat_ids, &hosts, crate::store::now());
+    place_by_host(&mut usage, &rows, &host_rows, &hosts, &state.hosts.hats_by_host()?);
+    Ok(usage)
 }
 
 /// `GET /api/usage/accounts`.
@@ -676,6 +749,98 @@ mod tests {
         let alone = compose(&[], &host_rows[..1], &[], &[], "now".into());
         assert_eq!(alone.accounts.len(), 1);
         assert!(alone.hats.is_empty());
+    }
+
+    fn host(id: &str, revoked: bool) -> HostRecord {
+        HostRecord {
+            id: id.into(),
+            name: id.into(),
+            platform: "test".into(),
+            host_version: "test".into(),
+            capabilities: Default::default(),
+            default_hat_id: "hat-a".into(),
+            created_at: 0,
+            last_seen_at: None,
+            revoked_at: revoked.then_some(1),
+            workspace_roots: Vec::new(),
+            mcp_isolation: None,
+        }
+    }
+
+    /// A login is the host's: every hat that can run there uses it, and no
+    /// other, whichever hat's session read it.
+    #[test]
+    fn an_account_is_on_its_hosts_with_the_hats_each_can_run() {
+        let me = || report("Claude Max", Some("me@example.com"), Some(62.0));
+        let nobody = || QuotaReport {
+            observed_at: "t".into(),
+            ..Default::default()
+        };
+        let rows = [
+            // hat-c has no way to a new session on dev-box any more.
+            row("s3", "hat-c", "dev-box", "claude", me(), "5"),
+            // The adapter had not answered who is signed in yet.
+            row("s2", "hat-a", "studio", "claude", nobody(), "4"),
+            // The login before the current one.
+            row(
+                "s1",
+                "hat-b",
+                "dev-box",
+                "claude",
+                report("Claude Team", Some("w@x"), Some(9.0)),
+                "1",
+            ),
+            row("s0", "hat-a", "gone", "claude", me(), "1"),
+        ];
+        let host_rows = [
+            host_row("studio", "claude", me(), "3"),
+            host_row("studio", "codex", nobody(), "3"),
+        ];
+        let hosts = [
+            host("dev-box", false),
+            host("studio", false),
+            host("new", false),
+            host("gone", true),
+        ];
+        let hats_on = BTreeMap::from([
+            ("dev-box".to_string(), vec!["hat-a".to_string(), "hat-b".to_string()]),
+            ("studio".to_string(), vec!["hat-a".to_string()]),
+            ("new".to_string(), vec!["hat-a".to_string()]),
+        ]);
+        let mut usage = compose(&rows, &host_rows, &[], &hosts, "now".into());
+        place_by_host(&mut usage, &rows, &host_rows, &hosts, &hats_on);
+        let max = Some("claude:me@example.com");
+        type Seen<'a> = (&'a str, Vec<&'a str>, Vec<(&'a str, Option<&'a str>)>);
+        let seen: Vec<Seen> = usage
+            .hosts
+            .iter()
+            .map(|h| {
+                (
+                    h.host_id.as_str(),
+                    h.hat_ids.iter().map(String::as_str).collect(),
+                    h.agents
+                        .iter()
+                        .map(|a| (a.agent.as_str(), a.account_id.as_deref()))
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("dev-box", vec!["hat-a", "hat-b"], vec![("claude", max)]),
+                ("studio", vec!["hat-a"], vec![("claude", max), ("codex", None)]),
+                ("new", vec!["hat-a"], vec![]),
+            ]
+        );
+        let card = |id: &str| usage.accounts.iter().find(|a| a.id == id).unwrap();
+        let hats: Vec<(&str, Vec<&str>)> = card("claude:me@example.com")
+            .hats
+            .iter()
+            .map(|h| (h.hat_id.as_str(), h.host_ids.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(hats, [("hat-a", vec!["dev-box", "studio"]), ("hat-b", vec!["dev-box"])]);
+        assert!(card("claude:w@x").hats.is_empty(), "signed out everywhere");
     }
 
     #[test]

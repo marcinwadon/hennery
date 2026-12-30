@@ -641,8 +641,15 @@ pub(crate) async fn start_in_hat(
         external.as_ref(),
     ) {
         Ok(Some(mcp)) => mcp,
-        // The hat resolved before its purge froze it (plan 9c decision 10c).
-        Ok(None) => return hat_purging(&state, &hat.hat_id),
+        // The hat resolved before its purge froze it (plan 9c decision 10c),
+        // or before its host list left this host out.
+        Ok(None) => {
+            return match state.hosts.is_frozen(&hat.hat_id) {
+                Ok(true) => hat_purging(&state, &hat.hat_id),
+                Ok(false) => hat_not_allowed(&state, &hat.hat_id, &req.host_id),
+                Err(err) => internal(err),
+            };
+        }
         Err(err) if err.is::<crate::mcp_source::Unsupported>() => {
             return error(
                 StatusCode::CONFLICT,
@@ -1065,6 +1072,22 @@ pub(crate) fn hat_purging(state: &AppState, hat_id: &str) -> Response {
     )
 }
 
+/// 409 `hat_not_allowed`: the hat's host list leaves `host_id` out.
+pub(crate) fn hat_not_allowed(state: &AppState, hat_id: &str, host_id: &str) -> Response {
+    let host = match state.hosts.host(host_id) {
+        Ok(Some(host)) => host.name,
+        _ => host_id.to_string(),
+    };
+    error(
+        StatusCode::CONFLICT,
+        "hat_not_allowed",
+        format!(
+            "{} may not be used on {host}: add the host in the hat's settings, or use another hat",
+            hat_name(state, hat_id)
+        ),
+    )
+}
+
 /// `hat_id` for a message: by its name, by its id when it has none, or "no
 /// hat" for a session from before hats that got none.
 fn hat_name(state: &AppState, hat_id: &str) -> String {
@@ -1131,6 +1154,7 @@ async fn update_session(
                 );
             }
             Ok(Reassign::UnknownHat) => return error(StatusCode::BAD_REQUEST, "invalid", "no such hat"),
+            Ok(Reassign::HatNotAllowed(host)) => return hat_not_allowed(&state, &hat_id, &host),
             Ok(Reassign::HatPurging) => {
                 return error(
                     StatusCode::CONFLICT,
@@ -1320,6 +1344,7 @@ async fn resume_with_protocol(
                 ),
             );
         }
+        Ok(ResumeRequest::HatNotAllowed) => return hat_not_allowed(&state, &session.hat_id, &session.host_id),
         Ok(ResumeRequest::HatPurging) => return hat_purging(&state, &session.hat_id),
         Ok(ResumeRequest::NotFound) => return error(StatusCode::NOT_FOUND, "not_found", "no such session"),
         Err(err) if err.is::<crate::mcp_source::Unsupported>() => {

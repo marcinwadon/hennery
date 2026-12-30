@@ -628,6 +628,19 @@ asked for, so neither the index nor the agent sees it. `PUT` needs step-up
 (§3.4) and a hat frozen for its purge takes none (409 `hat_purging`); the row
 goes with the hat's (`ON DELETE CASCADE`).
 
+**Host list.** `hat_hosts(owner_id, hat_id, host_id)` (schema component
+`hat_hosts`) holds the only hosts a hat may be used on; no row is every host, the default. `PUT
+/api/hats/{id}/hosts` (step-up) replaces the list, at least one paired host,
+or lifts it with `null`; `HatItem.allowed_host_ids` tells it. The kernel keeps
+one invariant: no host's default hat or path rule names a hat that is not
+allowed on that host. A list that would break it is refused (409 `hat_in_use`,
+saying where), and so are a default and a rule (409 `hat_not_allowed`). The
+hat new hosts get has no list, since a host paired later would be on none.
+What a path resolves to is therefore always allowed, for every way to start a
+session. The store checks again as it inserts a session, resumes one the list
+left behind, or moves one (409 `hat_not_allowed`). A running session goes on.
+Revoked hosts do not count.
+
 ### 5.2 Resolution
 
 Given `(host_id, path)`:
@@ -959,6 +972,7 @@ learns no hennery path (the API design of plans 8e and 8f, S6).
 | `GET/POST /api/hats`, `PATCH /api/hats/{id}` | Hats |
 | `GET/PUT/DELETE /api/hats/{id}/logo` | The hat's logo: served as a re-encoded PNG; set from a PNG `{data}` in base64; removed (§5.1; PUT and DELETE: step-up) |
 | `GET/PUT /api/hats/{id}/history` | The hat's history limit `{entries_per_turn}`: how many entries of one turn the transcript loads by itself in its sessions, 100 to 100,000, or `null` for none (§5.1; PUT: step-up) |
+| `PUT /api/hats/{id}/hosts` | The only hosts the hat may be used on, `{host_ids}`, or `null` for every host (step-up, §5.1) |
 | `POST /api/hats/{id}/purge` | Purge a hat (step-up, §5.5) |
 | `GET/PUT /api/hosts/{id}/path-rules` | Path rules (full set), with the set's `revision`: `GET` answers `{rules, revision}` (a digest of the stored set); `PUT` names the `revision` it read and is refused with 409 `rules_changed` when the set changed meanwhile (redesign 2026-12, plan 9 B); without it the set is replaced regardless, for one release |
 | `POST /api/hats/resolve` | `{host_id, path}` → `{canonical, exists, is_dir, hat_id, rule_id?}` |

@@ -237,6 +237,7 @@ pub fn migrate_component(conn: &mut Connection, component: &str, migrations: &[&
 pub fn kernel_owner(conn: &mut Connection) -> Result<String> {
     migrate_component(conn, crate::schema::COMPONENT, crate::schema::MIGRATIONS)?;
     crate::hosts::Hosts::migrate_launcher(conn)?;
+    migrate_component(conn, crate::hats::HOSTS_COMPONENT, crate::hats::HOSTS_MIGRATIONS)?;
     stored_owner(conn)
 }
 

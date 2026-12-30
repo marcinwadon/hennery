@@ -48,6 +48,11 @@ const USAGE = {
     { hat_id: 'robot', host_id: 'robot-dev', agent: 'claude', account_id: 'claude:robot@example.com', session_id: 's6', observed_at: iso(4) },
     { hat_id: 'robot', host_id: 'robot-dev', agent: 'codex', account_id: 'codex:me@example.com', session_id: 's7', observed_at: iso(400) },
   ],
+  hosts: [
+    { host_id: 'dev', hat_ids: ['acme'], agents: [{ agent: 'claude', account_id: 'claude:me@example.com' }, { agent: 'codex', account_id: 'codex:me@example.com' }] },
+    { host_id: 'studio', hat_ids: ['acme', 'private'], agents: [{ agent: 'claude', account_id: 'claude:me@example.com' }, { agent: 'codex', account_id: 'codex:me@example.com' }, { agent: 'grok' }] },
+    { host_id: 'robot-dev', hat_ids: ['robot'], agents: [{ agent: 'claude', account_id: 'claude:robot@example.com' }, { agent: 'codex', account_id: 'codex:me@example.com' }] },
+  ],
   hosts_without_quota: ['robot-dev'], generated_at: iso(0),
 }
 const session = (id: string, title: string, over: Record<string, unknown>) => ({ session_id: id, title, host_id: 'dev', hat_id: 'acme', cwd: '/home/dev/acme/platform', agent: 'claude', lifecycle: 'active', activity: 'idle', presumed_parked: false, question_waits: false, operator_attention: 0, parent_handled_questions: 0, created_at: ts, last_event_at: iso(0), ...over })
@@ -66,7 +71,7 @@ async function fixtures(context: BrowserContext, screen: Screen) {
     if (path === '/api/capabilities') return json({ mode: 'full', features: ['sessions', 'hats', 'hosts', 'mcp_connections', 'session_defaults', 'web_push', 'skills', 'external_clients'], collector_version: '0.17.0', source_commit: null })
     if (path === '/api/hats') return json(HATS)
     if (path === '/api/hosts') return json(HOSTS)
-    if (path === '/api/usage/accounts' || path === '/api/usage/accounts/refresh') return json(screen === 'usage-empty' ? { accounts: [], hats: [], hosts_without_quota: ['dev', 'studio', 'robot-dev'], generated_at: iso(0) } : USAGE)
+    if (path === '/api/usage/accounts' || path === '/api/usage/accounts/refresh') return json(screen === 'usage-empty' ? { accounts: [], hats: [], hosts: [], hosts_without_quota: ['dev', 'studio', 'robot-dev'], generated_at: iso(0) } : USAGE)
     if (path === '/api/view/sessions') return json({ sessions: SESSIONS, epoch: 'fixture', revision: 1, waiting: 0, counts: { all: 3, waiting: 0, running: 1, hats: { acme: 3 } } })
     if (path === '/api/settings' && method === 'GET') return json({ public_url: 'https://hennery.example.com', contact: 'mailto:artur@example.com' })
     if (path === '/api/mcp/connections' || path === '/api/delegation/attention' || path === '/api/push/subscriptions') return json([])
@@ -100,7 +105,8 @@ for (const [width, theme] of [[1280, 'light'], [1280, 'dark'], [390, 'light']] a
     await expect(page.locator('main')).toBeVisible()
     if (screen === 'usage') {
       await expect(page.getByRole('region', { name: 'Claude Team', exact: true })).toContainText('Close to the 5-hour limit')
-      await expect(page.getByRole('table', { name: 'Accounts by hat', exact: true })).toContainText('Team, robot@example.com')
+      await expect(page.getByRole('table', { name: 'Accounts by host', exact: true })).toContainText('Team, robot@example.com')
+      expect(await page.getByRole('table', { name: 'Accounts by host', exact: true }).evaluate(t => t.scrollWidth <= t.parentElement!.clientWidth)).toBe(true)
     } else if (screen === 'usage-empty') await expect(page.getByText(/^No account has reported its limits yet/)).toBeVisible()
     else {
       await expect(page.getByRole('link', { name: /Upgrade Node to 24/ })).toBeVisible()

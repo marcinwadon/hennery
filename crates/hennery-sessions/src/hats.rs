@@ -6,7 +6,7 @@
 
 use crate::AppState;
 use crate::api::Unplaceable;
-use crate::api::{close_deleted_on_host, error, internal};
+use crate::api::{close_deleted_on_host, error, hat_not_allowed, internal};
 use crate::history::{HISTORY_LIMIT_MAX, HISTORY_LIMIT_MIN, HatHistoryChange};
 use crate::resolve::{NotResolved, resolve_on_host};
 use crate::store::{Deletion, HatSession, Unattached};
@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::handler::Handler;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router, middleware};
 use futures::stream::{self, StreamExt};
 use hennery_kernel::hats::{
@@ -25,7 +25,7 @@ use hennery_kernel::logo::{self, Refusal};
 use hennery_kernel::secret::{rfc3339, unix_now};
 use hennery_proto::rest::{
     CreateHatRequest, HatHistory, HatItem, HatResolution, HatResolveRequest, PathRuleInput, PathRuleItem, PathRules,
-    PathRulesRequest, PurgePreview, PurgeResult, SetHatLogoRequest, UpdateHatRequest,
+    PathRulesRequest, PurgePreview, PurgeResult, SetHatHostsRequest, SetHatLogoRequest, UpdateHatRequest,
 };
 
 /// Rule prefixes resolved through the host at once, at most: matches the
@@ -48,7 +48,7 @@ pub const LOGO_BODY_LIMIT: usize = 96 * 1024;
 /// a purge (plan 9c decision 10), which deletes what it cannot give back;
 /// its preview only reads. A hat's logo needs step-up to be set or
 /// removed, but not to be served. A hat's history limit needs step-up to
-/// be set, as the hat's other settings do.
+/// be set, as the hat's other settings do, and so does its host list.
 pub fn router(state: AppState) -> Router {
     let routes = Router::new()
         .route("/api/hats", get(list_hats).post(create_hat))
@@ -77,6 +77,10 @@ pub fn router(state: AppState) -> Router {
             "/api/hats/{id}/history",
             get(hat_history).put(set_hat_history.layer(middleware::from_fn(hennery_kernel::auth::require_step_up))),
         )
+        .route(
+            "/api/hats/{id}/hosts",
+            put(set_hat_hosts).route_layer(middleware::from_fn(hennery_kernel::auth::require_step_up)),
+        )
         .route("/api/hats/resolve", post(resolve_hat))
         .route(
             "/api/hosts/{id}/path-rules",
@@ -101,6 +105,7 @@ pub(crate) fn hat_item(record: HatRecord, history_limit: Option<i64>) -> HatItem
         default_for_new_hosts: record.default_for_new_hosts,
         purging: record.purging,
         logo: record.logo,
+        allowed_host_ids: record.allowed_hosts,
     }
 }
 
@@ -130,6 +135,7 @@ fn hat_changed(state: &AppState, change: HatChange, status: StatusCode) -> Respo
         HatChange::NotFound => error(StatusCode::NOT_FOUND, "not_found", "no such hat"),
         HatChange::NameTaken => error(StatusCode::CONFLICT, "name_taken", "another hat has this name"),
         HatChange::Purging => error(StatusCode::CONFLICT, "hat_purging", "the hat is being purged"),
+        HatChange::InUse(why) => error(StatusCode::CONFLICT, "hat_in_use", why),
         HatChange::Invalid(why) => error(StatusCode::BAD_REQUEST, "invalid", why),
     }
 }
@@ -213,6 +219,19 @@ fn invalid_limit() -> Response {
         "invalid_limit",
         format!("entries_per_turn is a whole number from {HISTORY_LIMIT_MIN} to {HISTORY_LIMIT_MAX}, or null"),
     )
+}
+
+/// `PUT /api/hats/{id}/hosts`: limit the hat to some hosts, or allow it on
+/// every host; 200 with the hat as it is now.
+async fn set_hat_hosts(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<SetHatHostsRequest>,
+) -> Response {
+    match state.hosts.set_hat_hosts(&id, req.host_ids.as_deref()) {
+        Ok(change) => hat_changed(&state, change, StatusCode::OK),
+        Err(err) => internal(err),
+    }
 }
 
 /// `POST /api/hats`: 201 with the new hat.
@@ -427,7 +446,8 @@ async fn replace_path_rules(
         match state.hosts.hat(&rule.hat_id) {
             // A frozen hat is no hat for a rule (plan 9c A2); the registry
             // refuses it again in its own transaction.
-            Ok(Some(hat)) if !hat.purging => {}
+            Ok(Some(hat)) if !hat.purging && hat.allows(&host_id) => {}
+            Ok(Some(hat)) if !hat.purging => return hat_not_allowed(&state, &hat.id, &host_id),
             Ok(_) => return error(StatusCode::BAD_REQUEST, "invalid", format!("no hat {:?}", rule.hat_id)),
             Err(err) => return internal(err),
         }
@@ -442,6 +462,7 @@ async fn replace_path_rules(
     {
         Ok(RulesChange::Done(stored)) => Json(rules_page(stored)).into_response(),
         Ok(RulesChange::HostNotFound) => error(StatusCode::NOT_FOUND, "not_found", "no such host"),
+        Ok(RulesChange::HatNotAllowed(hat)) => hat_not_allowed(&state, &hat, &host_id),
         Ok(RulesChange::Invalid(why)) => error(StatusCode::BAD_REQUEST, "invalid", why),
         Ok(RulesChange::Changed(_)) => rules_changed(),
         Err(err) => internal(err),

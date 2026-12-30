@@ -15,7 +15,7 @@ import type { HatItem, HostItem } from '../generated/protocol'
 import { useResource } from '../hooks/useResource'
 import { agentLabel } from '../lib/agent'
 import { agentsRunning } from '../lib/agents'
-import { HOST_STATE_LABEL, hostState, platformLabel, whenLabel, type HostState } from '../lib/manage'
+import { hatAllowedOn, HOST_STATE_LABEL, hostState, platformLabel, whenLabel, type HostState } from '../lib/manage'
 import { Text, visible } from '../lib/text'
 import { navigate, useLocation } from '../router'
 import { Callout, Outcome, SettingsPage } from './settings/shared'
@@ -277,7 +277,7 @@ function HostRow({ host, hats, hatName, sessions, onRename, onDefaultHat, onRevo
       <div className="hr-hat">
         {state !== 'revoked' ? (
           <select className="ui-select" aria-label={`Default hat on ${visible(host.name)}`} value={host.default_hat_id} onChange={(event) => { const hat = hats.find((h) => h.id === event.target.value); if (hat) onDefaultHat(hat, toMoreOrTitle) }}>
-            {hats.filter((h) => !h.purging || h.id === host.default_hat_id).map((h) => <option key={h.id} value={h.id}>{visible(h.name)}</option>)}
+            {hats.filter((h) => (!h.purging && hatAllowedOn(h, host.host_id)) || h.id === host.default_hat_id).map((h) => <option key={h.id} value={h.id}>{visible(h.name)}</option>)}
           </select>
         ) : <small><Text>{hatName ?? host.default_hat_id}</Text></small>}
       </div>

@@ -545,3 +545,60 @@ async fn a_hats_history_limit_is_off_by_default_bounded_shown_and_gone_with_the_
         "a hat that does not exist"
     );
 }
+
+/// `PUT /api/hats/{id}/hosts`: the list on the hat, a refusal that says
+/// where the hat is still used, and the codes of what the list then stops.
+#[tokio::test]
+async fn a_hat_is_limited_to_hosts_over_http() {
+    let c = Collector::start().await;
+    c.pair("h1", 0);
+    c.pair("h2", 1);
+    let acme: HatItem = c.create("Acme", None).await.json().await.unwrap();
+    assert_eq!(acme.allowed_host_ids, None);
+    let put = |body: serde_json::Value| {
+        c.client()
+            .put(c.url(&format!("/api/hats/{}/hosts", acme.id)))
+            .json(&body)
+            .send()
+    };
+    let default_on = |host: &str| {
+        c.client()
+            .patch(c.url(&format!("/api/hosts/{host}")))
+            .json(&json!({"default_hat_id": acme.id}))
+            .send()
+    };
+    assert_eq!(default_on("h2").await.unwrap().status(), 200);
+    assert_eq!(
+        code_of(put(json!({"host_ids": ["h1"]})).await.unwrap()).await,
+        (409, "hat_in_use".into())
+    );
+    let resp = put(json!({"host_ids": ["h2"]})).await.unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.json::<HatItem>().await.unwrap().allowed_host_ids,
+        Some(vec!["h2".to_string()])
+    );
+    let listed = c.hats().await.into_iter().find(|hat| hat.id == acme.id).unwrap();
+    assert_eq!(listed.allowed_host_ids, Some(vec!["h2".to_string()]));
+    assert_eq!(
+        code_of(default_on("h1").await.unwrap()).await,
+        (409, "hat_not_allowed".into())
+    );
+    // Before the host is asked anything: it is not connected here.
+    let rules = c
+        .client()
+        .put(c.url("/api/hosts/h1/path-rules"))
+        .json(&json!({"rules": [{"prefix": "/p/acme", "hat_id": acme.id}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(code_of(rules).await, (409, "hat_not_allowed".into()));
+    // A body that names no list does not lift the limit.
+    assert_eq!(
+        code_of(put(json!({})).await.unwrap()).await,
+        (422, "invalid_body".into())
+    );
+    let lifted: HatItem = put(json!({"host_ids": null})).await.unwrap().json().await.unwrap();
+    assert_eq!(lifted.allowed_host_ids, None);
+    assert_eq!(default_on("h1").await.unwrap().status(), 200);
+}

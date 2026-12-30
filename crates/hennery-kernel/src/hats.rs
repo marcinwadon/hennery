@@ -30,6 +30,23 @@ pub const MAX_RULES: usize = 256;
 /// The longest path accepted, in bytes: Linux's `PATH_MAX`.
 pub const MAX_PATH: usize = 4096;
 
+/// The schema component of the hats' host lists, beside the kernel's own
+/// (`schema::COMPONENT`): a binary that does not know it leaves it be.
+pub const HOSTS_COMPONENT: &str = "hat_hosts";
+
+/// Its migrations: the hosts a hat may be used on (kernel spec §5.1). A hat
+/// with no row may be used on every host. `Hosts` keeps every host's rules
+/// and default hat within these rows.
+pub const HOSTS_MIGRATIONS: &[&str] = &["
+    CREATE TABLE hat_hosts (
+        owner_id TEXT NOT NULL,
+        hat_id TEXT NOT NULL,
+        host_id TEXT NOT NULL,
+        PRIMARY KEY (owner_id, hat_id, host_id),
+        FOREIGN KEY (hat_id, owner_id) REFERENCES hats(id, owner_id) ON DELETE CASCADE,
+        FOREIGN KEY (host_id, owner_id) REFERENCES hosts(id, owner_id) ON DELETE CASCADE);
+"];
+
 /// The `settings` key naming the hat a newly paired host gets (plan 5a
 /// decision 2).
 pub(crate) const DEFAULT_HAT_KEY: &str = "default_hat_id";
@@ -88,6 +105,17 @@ pub struct HatRecord {
     /// Its logo's `ETag` (`logo::Logo::etag`), if it has a logo (plan
     /// 4d-B2). The bytes are read only by `Hosts::hat_logo`.
     pub logo: Option<String>,
+    /// The hosts it may be used on, by id; `None`: every host.
+    pub allowed_hosts: Option<Vec<String>>,
+}
+
+impl HatRecord {
+    /// Whether a rule, a default or a session of `host_id` may name it.
+    pub fn allows(&self, host_id: &str) -> bool {
+        self.allowed_hosts
+            .as_ref()
+            .is_none_or(|hosts| hosts.iter().any(|id| id == host_id))
+    }
 }
 
 /// One stored path rule of a host (kernel spec §5.1).
@@ -138,6 +166,9 @@ pub enum HatChange {
     /// The hat is frozen for its purge, and cannot become the default for
     /// new hosts (plan 9c A2); nothing changed.
     Purging,
+    /// The hat is still used where the new host list would not allow it
+    /// (where, and as what); nothing changed.
+    InUse(String),
     /// The request is not acceptable (why); nothing changed.
     Invalid(String),
 }
@@ -161,6 +192,9 @@ pub enum RulesChange {
     /// The host's rules now, longest prefix first.
     Done(Vec<PathRule>),
     HostNotFound,
+    /// A rule names this hat, which may not be used on the host; nothing
+    /// changed.
+    HatNotAllowed(String),
     Invalid(String),
     /// The set changed since the one the caller read (its `revision` is not
     /// the stored set's): nothing was written. Carries the set as stored.
@@ -172,6 +206,8 @@ pub enum RulesChange {
 pub enum HostChange {
     Done,
     NotFound,
+    /// This hat may not be used on the host; nothing changed.
+    HatNotAllowed(String),
     Invalid(String),
 }
 
@@ -327,6 +363,30 @@ fn hat_exists(conn: &rusqlite::Connection, owner: &str, hat_id: &str) -> Result<
         .is_some())
 }
 
+/// Whether `owner`'s `hat_id` may be used on `host_id`: it has no host list,
+/// or the host is on it.
+pub fn hat_allowed_in(conn: &rusqlite::Connection, owner: &str, hat_id: &str, host_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM hat_hosts WHERE owner_id = ?1 AND hat_id = ?2)
+             OR EXISTS (SELECT 1 FROM hat_hosts WHERE owner_id = ?1 AND hat_id = ?2 AND host_id = ?3)",
+        [owner, hat_id, host_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Every host list of `owner`'s hats, by hat.
+fn host_lists_of(conn: &rusqlite::Connection, owner: &str) -> Result<HashMap<String, Vec<String>>> {
+    let mut stmt =
+        conn.prepare("SELECT hat_id, host_id FROM hat_hosts WHERE owner_id = ?1 ORDER BY hat_id, host_id")?;
+    let rows = stmt.query_map([owner], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut lists: HashMap<String, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (hat, host) = row?;
+        lists.entry(hat).or_default().push(host);
+    }
+    Ok(lists)
+}
+
 /// Whether `owner` froze `hat_id` for its purge (plan 9c decision 10c): its
 /// `purged_hats` row, which outlives the hat's (A7).
 fn frozen(conn: &rusqlite::Connection, owner: &str, hat_id: &str) -> Result<bool> {
@@ -353,6 +413,7 @@ fn is_default(conn: &rusqlite::Connection, owner: &str, hat_id: &str) -> Result<
 }
 
 fn hats_of(conn: &rusqlite::Connection, owner: &str) -> Result<Vec<HatRecord>> {
+    let mut host_lists = host_lists_of(conn, owner)?;
     let mut stmt = conn.prepare(
         "SELECT h.id, h.name, h.colour, h.created_at, h.id = s.value,
                 EXISTS (SELECT 1 FROM purged_hats p WHERE p.hat_id = h.id AND p.owner_id = ?1), h.logo_etag, h.mcp_source_policy, h.mcp_policy_revision, h.mcp_source_overrides
@@ -374,9 +435,15 @@ fn hats_of(conn: &rusqlite::Connection, owner: &str) -> Result<Vec<HatRecord>> {
             mcp_policy_revision: r.get::<_, i64>(8)? as u64,
             mcp_source_overrides: serde_json::from_str(&r.get::<_, String>(9)?)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?,
+            allowed_hosts: None,
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    rows.map(|row| {
+        let mut hat = row?;
+        hat.allowed_hosts = host_lists.remove(&hat.id);
+        Ok(hat)
+    })
+    .collect()
 }
 
 /// `owner`'s hat `hat_id`, inside the caller's lock or transaction.
@@ -525,6 +592,12 @@ impl Hosts {
         {
             return Ok(HatChange::Purging);
         }
+        // A host paired later is on no list, and would get this hat.
+        if default_for_new_hosts == Some(true) && hat.allowed_hosts.is_some() {
+            return Ok(HatChange::Invalid(
+                "a hat limited to some hosts cannot be the default for new hosts: allow it on every host first".into(),
+            ));
+        }
         if let Some(name) = name {
             if name_taken(&hats, name, Some(hat_id)) {
                 return Ok(HatChange::NameTaken);
@@ -585,6 +658,60 @@ impl Hosts {
         Ok(updated.map_or(HatChange::NotFound, HatChange::Done))
     }
 
+    /// Limit a hat to `host_ids`, or with `None` allow it on every host.
+    /// A list that leaves out a host whose default hat or path rule is this
+    /// hat is refused, as is any list for the hat new hosts get. So no
+    /// host's rules or default ever name a hat that is not allowed there,
+    /// and what a path resolves to always is. Revoked hosts do not count:
+    /// nothing starts on them.
+    pub fn set_hat_hosts(&self, hat_id: &str, host_ids: Option<&[String]>) -> Result<HatChange> {
+        let owner = self.owner_id();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(hat) = hat_in(&tx, owner, hat_id)? else {
+            return Ok(HatChange::NotFound);
+        };
+        if hat.purging {
+            return Ok(HatChange::Purging);
+        }
+        tx.execute(
+            "DELETE FROM hat_hosts WHERE owner_id = ?1 AND hat_id = ?2",
+            [owner, hat_id],
+        )?;
+        if let Some(host_ids) = host_ids {
+            if host_ids.is_empty() {
+                return Ok(HatChange::Invalid(
+                    "choose at least one host, or allow every host".into(),
+                ));
+            }
+            if hat.default_for_new_hosts {
+                return Ok(HatChange::InUse(
+                    "new hosts start with this hat: make another hat the default for new hosts first".into(),
+                ));
+            }
+            for host_id in host_ids.iter().collect::<BTreeSet<_>>() {
+                let added = tx.execute(
+                    "INSERT INTO hat_hosts(owner_id, hat_id, host_id)
+                     SELECT ?1, ?2, id FROM hosts WHERE owner_id = ?1 AND id = ?3 AND revoked_at IS NULL",
+                    params![owner, hat_id, host_id],
+                )?;
+                if added == 0 {
+                    return Ok(HatChange::Invalid(format!("no host {host_id:?}")));
+                }
+            }
+            let uses = uses_outside_list(&tx, owner, hat_id)?;
+            if !uses.is_empty() {
+                return Ok(HatChange::InUse(format!(
+                    "the hat is still used on hosts you left out, change that first: {}",
+                    uses.join("; ")
+                )));
+            }
+        }
+        let updated = hat_in(&tx, owner, hat_id)?;
+        tx.commit()?;
+        Ok(updated.map_or(HatChange::NotFound, HatChange::Done))
+    }
+
     /// A host's path rules, longest prefix first; `None` for an unknown
     /// host.
     pub fn path_rules(&self, host_id: &str) -> Result<Option<Vec<PathRule>>> {
@@ -593,6 +720,32 @@ impl Hosts {
             return Ok(None);
         }
         Ok(Some(rules_of(&conn, self.owner_id(), host_id)?))
+    }
+
+    /// The hats a new session on each host can get, by host id: the host's
+    /// default hat and the hats its path rules name (`resolve`), without
+    /// one frozen for its purge; oldest hat first. Revoked hosts are not in.
+    /// Needs no look at the host lists: neither a default nor a rule names a
+    /// hat not allowed on its host (`set_hat_hosts`).
+    pub fn hats_by_host(&self) -> Result<BTreeMap<String, Vec<String>>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT h.id, t.id FROM hosts h
+             JOIN hats t ON t.owner_id = h.owner_id
+              AND (t.id = h.default_hat_id
+                   OR EXISTS (SELECT 1 FROM hat_path_rules r
+                              WHERE r.owner_id = h.owner_id AND r.host_id = h.id AND r.hat_id = t.id))
+             WHERE h.owner_id = ?1 AND h.revoked_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM purged_hats p WHERE p.hat_id = t.id AND p.owner_id = ?1)
+             ORDER BY h.id, t.created_at, t.id",
+        )?;
+        let rows = stmt.query_map([self.owner_id()], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut by_host: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for row in rows {
+            let (host, hat) = row?;
+            by_host.entry(host).or_default().push(hat);
+        }
+        Ok(by_host)
     }
 
     /// Replace a host's path rules with `rules`, in one transaction (kernel
@@ -651,6 +804,9 @@ impl Hosts {
         for rule in rules {
             if !hat_exists(&tx, self.owner_id(), &rule.hat_id)? {
                 return Ok(RulesChange::Invalid(format!("no hat {:?}", rule.hat_id)));
+            }
+            if !hat_allowed_in(&tx, self.owner_id(), &rule.hat_id, host_id)? {
+                return Ok(RulesChange::HatNotAllowed(rule.hat_id.clone()));
             }
         }
         let current = rules_of(&tx, self.owner_id(), host_id)?;
@@ -746,6 +902,9 @@ impl Hosts {
         if let Some(hat_id) = default_hat_id {
             if !hat_exists(&tx, self.owner_id(), hat_id)? {
                 return Ok(HostChange::Invalid(format!("no hat {hat_id:?}")));
+            }
+            if !hat_allowed_in(&tx, self.owner_id(), hat_id, host_id)? {
+                return Ok(HostChange::HatNotAllowed(hat_id.to_string()));
             }
             tx.execute(
                 "UPDATE hosts SET default_hat_id = ?2 WHERE id = ?1 AND owner_id = ?3",
@@ -863,6 +1022,35 @@ pub fn session_hat_in(
         Some(rule) => SessionHat::Ambiguous(rule.clone()),
         None => SessionHat::Decided(decided),
     }))
+}
+
+/// Where `hat_id` is a host's default hat or in its rules though its host
+/// list leaves that host out, in words, one entry per host and use.
+fn uses_outside_list(conn: &rusqlite::Connection, owner: &str, hat_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT h.name, h.default_hat_id = ?2,
+                (SELECT count(*) FROM hat_path_rules r WHERE r.host_id = h.id AND r.owner_id = ?1 AND r.hat_id = ?2)
+         FROM hosts h
+         WHERE h.owner_id = ?1 AND h.revoked_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM hat_hosts a WHERE a.owner_id = ?1 AND a.hat_id = ?2 AND a.host_id = h.id)
+         ORDER BY h.name, h.id",
+    )?;
+    let rows = stmt.query_map([owner, hat_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, i64>(2)?))
+    })?;
+    let mut uses = Vec::new();
+    for row in rows {
+        let (host, default, rules) = row?;
+        if default {
+            uses.push(format!("the default hat on {host}"));
+        }
+        match rules {
+            0 => {}
+            1 => uses.push(format!("1 folder on {host}")),
+            n => uses.push(format!("{n} folders on {host}")),
+        }
+    }
+    Ok(uses)
 }
 
 fn host_exists(conn: &rusqlite::Connection, owner: &str, host_id: &str) -> Result<bool> {

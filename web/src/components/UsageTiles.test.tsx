@@ -19,7 +19,7 @@ const USAGE: UsageAccounts = {
     account({ id: 'claude:over', account: { label: 'Claude Pro' }, pools: [{ pool_id: 'plan', meters: [{ meter_id: 'five_hour', label: '5-hour limit', used_percent: 100, status: 'exceeded', window: 'PT5H', resets_at: at(2) }] }], hats: [] }),
     account({ id: 'claude:stale', account: { label: 'Claude Stale' }, pools: [{ pool_id: 'plan', meters: [{ meter_id: 'five_hour', label: '5-hour limit', used_percent: 100, status: 'exceeded', window: 'PT5H', resets_at: at(-1) }] }], reported_at: at(-2), hats: [] }),
   ],
-  hats: [], hosts_without_quota: [], generated_at: at(0),
+  hats: [], hosts: [], hosts_without_quota: [], generated_at: at(0),
 }
 
 describe('the rail\'s usage rings', () => {

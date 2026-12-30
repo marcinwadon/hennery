@@ -4371,3 +4371,84 @@ fn archived_sessions_do_not_emit_another_archive_fact_on_late_close() {
         1
     );
 }
+
+/// A hat's host list at the store: no start in the hat elsewhere, though its
+/// hat was resolved before the list, no resume of a session it left behind,
+/// and no move of a session there. The session itself is kept.
+#[test]
+fn a_session_does_not_start_resume_or_move_in_a_hat_not_allowed_on_its_host() {
+    use hennery_kernel::hats::HatChange;
+    use hennery_kernel::hosts::{Enrollment, Hosts};
+    use hennery_sessions::store::Reassign;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("hennery.db");
+    let hosts = Hosts::open(&db).unwrap();
+    for (id, key) in [
+        ("h1", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"),
+        ("h2", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"),
+    ] {
+        let enrollment = Enrollment {
+            public_key: key.into(),
+            name: id.into(),
+            host_version: "0".into(),
+            platform: "linux".into(),
+        };
+        hosts.register(id, &enrollment, 1).unwrap();
+    }
+    let personal = hosts.default_hat_for_new_hosts().unwrap();
+    let HatChange::Done(acme) = hosts.create_hat("Acme", None, 1).unwrap() else {
+        panic!("no hat");
+    };
+    let store = Store::open(&db).unwrap();
+    store
+        .create_session("s1", "h1", "fake", "/tmp", &acme.id, None)
+        .unwrap();
+    store
+        .ingest("s1", 1, &SessionBody::session_started("r1", "agent-1"))
+        .unwrap();
+    store
+        .ingest(
+            "s1",
+            2,
+            &SessionBody::SessionParked {
+                reason: ParkReason::Idle,
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        hosts.set_hat_hosts(&acme.id, Some(&["h2".into()])).unwrap(),
+        HatChange::Done(_)
+    ));
+
+    assert!(
+        !store
+            .create_session("s2", "h1", "fake", "/tmp", &acme.id, None)
+            .unwrap()
+    );
+    assert!(store.find_session("s2").unwrap().is_none());
+    assert!(
+        store
+            .create_session("s3", "h2", "fake", "/tmp", &acme.id, None)
+            .unwrap()
+    );
+
+    for resolved in [&acme.id, &personal] {
+        assert_eq!(
+            store.request_resume("s1", resolved).unwrap(),
+            ResumeRequest::HatNotAllowed
+        );
+    }
+    assert_eq!(store.find_session("s1").unwrap().unwrap().lifecycle, "parked");
+
+    // Out of the hat it may go; back into it, it may not.
+    assert!(matches!(
+        store.reassign_hat("s1", &personal).unwrap(),
+        Reassign::Done(_)
+    ));
+    assert_eq!(
+        store.reassign_hat("s1", &acme.id).unwrap(),
+        Reassign::HatNotAllowed("h1".into())
+    );
+    hosts.set_hat_hosts(&acme.id, None).unwrap();
+    assert!(matches!(store.reassign_hat("s1", &acme.id).unwrap(), Reassign::Done(_)));
+}

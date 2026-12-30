@@ -822,6 +822,9 @@ pub enum ResumeRequest {
     /// Its path now resolves to another hat than the one it belongs to
     /// (ACP core §4.3): the stored hat. Nothing changed.
     HatMismatch(String),
+    /// The hat it belongs to may no longer be used on its host: nothing
+    /// changed.
+    HatNotAllowed,
     /// The hat it belongs to is frozen for its purge (plan 9c decision
     /// 10c): nothing changed.
     HatPurging,
@@ -845,6 +848,9 @@ pub enum Reassign {
     /// The hat it is in, or the one it would move to, is frozen for its
     /// purge (plan 9c A3): nothing changed.
     HatPurging,
+    /// The hat may not be used on the session's host (this one): nothing
+    /// changed.
+    HatNotAllowed(String),
     NotFound,
 }
 
@@ -2349,7 +2355,8 @@ impl Store {
     /// A new session, `starting`, in `hat_id` as `rule_id` decided (none:
     /// its host's default hat). `cwd` is canonical on its host. `None`, and
     /// nothing stored, if the hat is frozen for its purge: the start
-    /// resolved its hat before the freeze (plan 9c decision 10c); the check
+    /// resolved its hat before the freeze (plan 9c decision 10c), or if the
+    /// hat's host list leaves the host out, for the same reason; the check
     /// and the insert are one statement. In the same transaction (lane L1):
     /// the delivery decision and the session's MCP servers, its token
     /// minted, so a failed mint stores no session.
@@ -2389,7 +2396,9 @@ impl Store {
             "INSERT INTO sessions(id, host_id, agent, cwd, hat_id, hat_rule_id, lifecycle, created_at, last_event_at,
                                   owner_id)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'starting', ?7, ?7, ?8
-             WHERE NOT EXISTS (SELECT 1 FROM purged_hats WHERE hat_id = ?5 AND owner_id = ?8)",
+             WHERE NOT EXISTS (SELECT 1 FROM purged_hats WHERE hat_id = ?5 AND owner_id = ?8)
+                 AND (NOT EXISTS (SELECT 1 FROM hat_hosts WHERE owner_id = ?8 AND hat_id = ?5)
+                      OR EXISTS (SELECT 1 FROM hat_hosts WHERE owner_id = ?8 AND hat_id = ?5 AND host_id = ?2))",
             params![id, host_id, agent, cwd, hat_id, rule_id, ts, self.owner],
         )?;
         if created == 0 {
@@ -4213,6 +4222,16 @@ impl Store {
         if hat_frozen(&tx, &self.owner, &stored_hat)? {
             return Ok(ResumeRequest::HatPurging);
         }
+        // Also before the mismatch: a host list takes no hat that the host's
+        // rules still name, so the path resolves to another hat here too.
+        let host_id: String = tx.query_row(
+            "SELECT host_id FROM sessions WHERE id = ?1 AND owner_id = ?2",
+            [session_id, &self.owner],
+            |r| r.get(0),
+        )?;
+        if !hennery_kernel::hats::hat_allowed_in(&tx, &self.owner, &stored_hat, &host_id)? {
+            return Ok(ResumeRequest::HatNotAllowed);
+        }
         if stored_hat != hat_id {
             return Ok(ResumeRequest::HatMismatch(stored_hat));
         }
@@ -4267,11 +4286,6 @@ impl Store {
         )?;
         let committed: Option<i64> = tx.query_row(
             "SELECT MAX(host_seq) FROM events WHERE session_id = ?1 AND owner_id = ?2",
-            [session_id, &self.owner],
-            |r| r.get(0),
-        )?;
-        let host_id: String = tx.query_row(
-            "SELECT host_id FROM sessions WHERE id = ?1 AND owner_id = ?2",
             [session_id, &self.owner],
             |r| r.get(0),
         )?;
@@ -4351,6 +4365,14 @@ impl Store {
         }
         if from == hat_id {
             return Ok(Reassign::Unchanged);
+        }
+        let host_id: String = tx.query_row(
+            "SELECT host_id FROM sessions WHERE id = ?1 AND owner_id = ?2",
+            [session_id, &self.owner],
+            |r| r.get(0),
+        )?;
+        if !hennery_kernel::hats::hat_allowed_in(&tx, &self.owner, hat_id, &host_id)? {
+            return Ok(Reassign::HatNotAllowed(host_id));
         }
         if self.plugins.bound_in(&tx, session_id)? {
             return Ok(Reassign::PluginExposure);

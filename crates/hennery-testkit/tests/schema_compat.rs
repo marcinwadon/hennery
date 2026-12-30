@@ -54,6 +54,7 @@ fn the_binary_of_0_18_0_opens_a_database_with_the_whole_new_schema() {
     );
     assert!(versions.contains_key("history"), "{versions:?}");
     assert!(versions.contains_key("launcher"), "{versions:?}");
+    assert!(versions.contains_key("hat_hosts"), "{versions:?}");
 
     // The gates of 0.18.0 pass, and leave the two components it does not
     // know where they are.

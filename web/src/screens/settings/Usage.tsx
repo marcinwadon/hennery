@@ -1,6 +1,7 @@
 // Usage (redesign 2026-12 §8, `Usage`): how much of each plan is used, one
 // card per account with its meters and reset times, closest to the limit
-// first; then which account each hat uses on each host. The readings come
+// first, the hosts it is signed in on and the hats of each; then which
+// account each host uses. The readings come
 // from the hosts' agents, asked on demand (plan 2026-12-25): when the page
 // opens with data older than `OPEN_MAX_AGE_SECS`, and on Refresh; or from
 // the last session of each hat on a host of 0.19.0 or earlier. The numbers are the
@@ -11,7 +12,7 @@ import { messageOf } from '../../api/errors'
 import { useClient } from '../../app-client'
 import { useSessionScope } from '../../components/SessionScope'
 import { Button, HatChip } from '../../components/ui'
-import type { AccountUsage, HatAccount, HatItem, HostItem, QuotaRead, UsageAccounts } from '../../generated/protocol'
+import type { AccountUsage, HatItem, HostAccounts, HostAgentAccount, HostItem, QuotaRead, UsageAccounts } from '../../generated/protocol'
 import { useResource } from '../../hooks/useResource'
 import { accountTitle, agentName, meters, planWord, reportedAgo, resetWhen, shownBalance, warning } from '../../lib/accountUsage'
 import { safeColour } from '../../lib/manage'
@@ -19,7 +20,7 @@ import { Text, visible } from '../../lib/text'
 import { Callout, SettingsPage } from './shared'
 import '../../styles/account-usage.css'
 
-const LEAD = 'How much of each plan is used. Hats signed in to the same account share one limit. Closest to the limit first.'
+const LEAD = 'How much of each plan is used. An account is signed in on a host, and the hats of that host share its limit. Closest to the limit first.'
 /** Opening the page reads again from the hosts when the data is older than this. */
 export const OPEN_MAX_AGE_SECS = 15 * 60
 /** While a refresh runs, what the hosts have answered so far is fetched this often. */
@@ -92,21 +93,31 @@ export default function Usage({ now = Date.now() }: { now?: number }) {
     <p className={'use-status' + (!refreshing && status ? ' fail' : '')} role="status">{status}</p>
     {usage.error && <Callout kind="fail" role="alert"><Text>{`Usage could not be read. ${usage.error}`}</Text></Callout>}
     {!usage.data && !usage.error && <p>Loading usage…</p>}
-    {usage.data && <Accounts usage={usage.data} hats={hats} hosts={hosts} hostName={hostName} hatOf={hatOf} now={now} />}
+    {usage.data && <Accounts usage={usage.data} hosts={hosts} hostName={hostName} hatOf={hatOf} now={now} />}
   </SettingsPage>
 }
 
-function Accounts({ usage, hats, hosts, hostName, hatOf, now }: { usage: UsageAccounts; hats: HatItem[] | null; hosts: HostItem[] | null; hostName: (id: string) => string; hatOf: (id: string) => HatItem | undefined; now: number }) {
+function Accounts({ usage, hosts, hostName, hatOf, now }: { usage: UsageAccounts; hosts: HostItem[] | null; hostName: (id: string) => string; hatOf: (id: string) => HatItem | undefined; now: number }) {
   const older = usage.hosts_without_quota.filter(id => hosts?.some(h => h.host_id === id && h.connected) ?? true).map(hostName)
   return <>
     {usage.accounts.length === 0 && <Callout>No account has reported its limits yet. They are read from the agents of each connected host that reports them; on a host of Hennery 0.19.0 or earlier, after a session's first turn.</Callout>}
-    {usage.accounts.map(account => <Card key={account.id} account={account} hatOf={hatOf} hostName={hostName} now={now} />)}
+    {usage.accounts.map(account => <Card key={account.id} account={account} hosts={byName(usage.hosts, hostName).filter(h => h.agents.some(a => a.account_id === account.id))} hatOf={hatOf} hostName={hostName} now={now} />)}
     {older.length > 0 && <Callout>{older.length === 1 ? `${older[0]} runs an older host and reports no limits.` : `${older.slice(0, -1).join(', ')} and ${older[older.length - 1]} run older hosts and report no limits.`}</Callout>}
-    <HatTable usage={usage} hats={hats} hostName={hostName} />
+    <HostTable usage={usage} hatOf={hatOf} hostName={hostName} />
   </>
 }
 
-function Card({ account, hatOf, hostName, now }: { account: AccountUsage; hatOf: (id: string) => HatItem | undefined; hostName: (id: string) => string; now: number }) {
+/** The hosts by name. */
+function byName(hosts: HostAccounts[], hostName: (id: string) => string): HostAccounts[] {
+  return [...hosts].sort((a, b) => hostName(a.host_id).localeCompare(hostName(b.host_id)))
+}
+
+/** The hats a host can start a session in, as chips. */
+function HatChips({ ids, hatOf }: { ids: string[]; hatOf: (id: string) => HatItem | undefined }) {
+  return <span className="use-host-hats">{ids.map(id => { const hat = hatOf(id); return <HatChip key={id} colour={safeColour(hat?.colour ?? '')}>{visible(hat?.name ?? 'Unknown hat')}</HatChip> })}</span>
+}
+
+function Card({ account, hosts, hatOf, hostName, now }: { account: AccountUsage; hosts: HostAccounts[]; hatOf: (id: string) => HatItem | undefined; hostName: (id: string) => string; now: number }) {
   const title = accountTitle(account)
   const rows = meters(account, now)
   const names = account.hats.map(h => visible(hatOf(h.hat_id)?.name ?? 'Unknown hat'))
@@ -130,28 +141,30 @@ function Card({ account, hatOf, hostName, now }: { account: AccountUsage; hatOf:
       </span>
     })}</div>}
     {credits && <p className={'use-bal' + (credits.exhausted ? ' use-v l4' : '')}>{credits.exhausted ? 'No credits left' : credits.line}</p>}
-    {account.hats.length > 0 && <div className="use-hats-foot">{account.hats.map(h => { const hat = hatOf(h.hat_id); return <span key={h.hat_id} className="ui-row-desc"><HatChip colour={safeColour(hat?.colour ?? '')}>{visible(hat?.name ?? 'Unknown hat')}</HatChip><span>on {h.host_ids.map(hostName).join(', ')}</span></span> })}</div>}
+    <div className="use-hosts">
+      <h3>{hosts.length === 0 ? 'Not signed in on any host now' : 'Signed in on'}</h3>
+      {hosts.length > 0 && <ul aria-label={`Hosts signed in to ${title}`}>{hosts.map(h => <li key={h.host_id}><span className="use-host">{hostName(h.host_id)}</span><HatChips ids={h.hat_ids} hatOf={hatOf} /></li>)}</ul>}
+    </div>
   </section>
 }
 
-/** Which account each hat uses on each host, a column per agent. */
-function HatTable({ usage, hats, hostName }: { usage: UsageAccounts; hats: HatItem[] | null; hostName: (id: string) => string }) {
-  const agents = [...new Set(['claude', 'codex', ...usage.hats.map(h => h.agent)])].filter(a => a === 'claude' || a === 'codex' || usage.hats.some(h => h.agent === a))
-  const account = (id: string | undefined) => usage.accounts.find(a => a.id === id)
-  const cell = (row: HatAccount | undefined) => {
-    const a = row ? account(row.account_id) : undefined
+/** Which account each host uses: a group per host, headed by its name and hats, with a row per agent, so any number of agents fits a phone. */
+function HostTable({ usage, hatOf, hostName }: { usage: UsageAccounts; hatOf: (id: string) => HatItem | undefined; hostName: (id: string) => string }) {
+  const agents = [...new Set(['claude', 'codex', ...usage.hosts.flatMap(h => h.agents.map(a => a.agent))])]
+  const cell = (row: HostAgentAccount | undefined) => {
     if (!row) return <span className="use-none">No reading yet</span>
+    const a = usage.accounts.find(x => x.id === row.account_id)
     if (!a) return <span className="use-none">Not signed in</span>
     return a.account.email ? `${planWord(a)}, ${a.account.email}` : planWord(a)
   }
-  const hatRows = (hats ?? []).map(hat => ({ hat, hosts: [...new Set(usage.hats.filter(r => r.hat_id === hat.id).map(r => r.host_id))].sort((a, b) => hostName(a).localeCompare(hostName(b))) }))
   return <section className="use-table-sec" aria-labelledby="use-table-h">
-    <div className="ui-group-head"><h2 id="use-table-h">Which account each hat uses</h2><p>Read from each host's agents, or from the last session of the hat there. To change it, sign in to another account on that host.</p></div>
-    <div className="use-table-wrap"><table className="tbl" aria-label="Accounts by hat">
-      <thead><tr><th scope="col">Hat</th><th scope="col">Host</th>{agents.map(a => <th key={a} scope="col">{agentName(a)}</th>)}</tr></thead>
-      <tbody>{hatRows.flatMap(({ hat, hosts }) => hosts.length === 0
-        ? [<tr key={hat.id}><th scope="row"><HatChip colour={safeColour(hat.colour)}>{visible(hat.name)}</HatChip></th><td className="use-none" colSpan={agents.length + 1}>No reading yet</td></tr>]
-        : hosts.map((host, i) => <tr key={`${hat.id}/${host}`}><th scope="row">{i === 0 && <HatChip colour={safeColour(hat.colour)}>{visible(hat.name)}</HatChip>}</th><td>{hostName(host)}</td>{agents.map(a => <td key={a}>{cell(usage.hats.find(r => r.hat_id === hat.id && r.host_id === host && r.agent === a))}</td>)}</tr>))}</tbody>
+    <div className="ui-group-head"><h2 id="use-table-h">Which account each host uses</h2><p>Every hat of a host uses the accounts signed in there. To change one, sign in to another account on that host. A host's hats are its default hat and those with a folder on it.</p></div>
+    <div className="use-table-wrap"><table className="tbl" aria-label="Accounts by host">
+      <thead><tr><th scope="col">Agent</th><th scope="col">Account</th></tr></thead>
+      {byName(usage.hosts, hostName).map(h => <tbody key={h.host_id}>
+        <tr className="use-host-row"><th scope="rowgroup" colSpan={2}><span><span className="use-host">{hostName(h.host_id)}</span><HatChips ids={h.hat_ids} hatOf={hatOf} /></span></th></tr>
+        {agents.map(a => <tr key={a}><th scope="row">{agentName(a)}</th><td>{cell(h.agents.find(r => r.agent === a))}</td></tr>)}
+      </tbody>)}
     </table></div>
   </section>
 }

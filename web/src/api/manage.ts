@@ -62,6 +62,11 @@ export function updateHat(client: Client, hatId: string, change: UpdateHatReques
   return client.request('PATCH', `/api/hats/${id(hatId)}`, change)
 }
 
+/** The only hosts the hat may be used on, or `null` for every host. Step-up. */
+export function setHatHosts(client: Client, hatId: string, hostIds: string[] | null): Promise<HatItem> {
+  return client.request('PUT', `/api/hats/${id(hatId)}/hosts`, { host_ids: hostIds })
+}
+
 /** `GET /api/hats/{id}/history` (redesign 2026-12 §5.1, §9): how many
  *  entries of one turn the transcript loads by itself in the hat's
  *  sessions; `null` without a limit. */

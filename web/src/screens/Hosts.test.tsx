@@ -523,3 +523,12 @@ describe('changing a host', () => {
     ])
   })
 })
+
+it('offers as a default only the hats allowed on the host', async () => {
+  open({
+    'GET /api/hats': json(200, [...HATS, hat({ id: 'hat-c', name: 'Elsewhere', allowed_host_ids: ['host-9'] })]),
+    'GET /api/hosts': json(200, [host()]),
+  })
+  const select = await screen.findByRole('combobox', { name: 'Default hat on laptop' })
+  await waitFor(() => expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Personal', 'Work']))
+})
