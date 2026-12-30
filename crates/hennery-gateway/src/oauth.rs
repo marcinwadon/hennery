@@ -722,6 +722,8 @@ pub struct Consent<'a> {
     /// RFC 8707's `resource`: the connection URL, unless the server
     /// refused the parameter.
     pub resource: Option<&'a str>,
+    /// The authorization server's issuer, which selects vendor parameters.
+    pub issuer: &'a str,
 }
 
 /// The consent URL: the authorization endpoint with the request's
@@ -744,8 +746,26 @@ pub fn consent_url(authorization_endpoint: &Url, consent: &Consent<'_>) -> Url {
         if let Some(resource) = consent.resource {
             query.append_pair("resource", resource);
         }
+        for (name, value) in vendor_consent_parameters(consent.issuer) {
+            query.append_pair(name, value);
+        }
     }
     url
+}
+
+/// Google's issuer (its OpenID configuration names exactly this).
+const GOOGLE_ISSUER: &str = "https://accounts.google.com";
+
+/// Non-standard consent parameters a vendor needs before it issues a
+/// refresh token. Google issues one only for `access_type=offline`, and on a
+/// repeated Connect only with `prompt=consent`; without them every grant
+/// stops working an hour after Connect.
+fn vendor_consent_parameters(issuer: &str) -> &'static [(&'static str, &'static str)] {
+    if same_issuer(issuer, GOOGLE_ISSUER) {
+        &[("access_type", "offline"), ("prompt", "consent")]
+    } else {
+        &[]
+    }
 }
 
 /// What the token endpoint is asked for.
@@ -1132,6 +1152,55 @@ mod tests {
         assert!(same_issuer("https://as.example/t", "https://as.example/t/"));
         assert!(!same_issuer("https://as.example/t", "https://as.example/u"));
         assert!(!same_issuer("", "https://as.example"));
+    }
+
+    fn consent_query(issuer: &str) -> std::collections::HashMap<String, String> {
+        let scopes = vec!["s".to_string()];
+        let consent = consent_url(
+            &url("https://as.example/authorize?tenant=t"),
+            &Consent {
+                client_id: "c",
+                redirect_uri: "https://h.example/api/mcp/oauth/callback",
+                state: "st",
+                challenge: "ch",
+                scopes: &scopes,
+                resource: None,
+                issuer,
+            },
+        );
+        consent.query_pairs().into_owned().collect()
+    }
+
+    /// Google issues a refresh token only for `access_type=offline`, and
+    /// again on a later Connect only with `prompt=consent`; without them a
+    /// grant dies an hour after Connect (2026-12-30).
+    #[test]
+    fn google_consent_asks_for_offline_access() {
+        for issuer in ["https://accounts.google.com", "https://accounts.google.com/"] {
+            let query = consent_query(issuer);
+            assert_eq!(
+                query.get("access_type").map(String::as_str),
+                Some("offline"),
+                "{issuer}"
+            );
+            assert_eq!(query.get("prompt").map(String::as_str), Some("consent"), "{issuer}");
+            assert_eq!(query.get("tenant").map(String::as_str), Some("t"));
+        }
+    }
+
+    /// Other vendors get only the standard parameters.
+    #[test]
+    fn other_consent_adds_no_vendor_parameters() {
+        for issuer in [
+            "https://as.example",
+            "https://accounts.google.com.evil.example",
+            "https://slack.com",
+        ] {
+            let query = consent_query(issuer);
+            assert!(!query.contains_key("access_type"), "{issuer}");
+            assert!(!query.contains_key("prompt"), "{issuer}");
+            assert_eq!(query.get("response_type").map(String::as_str), Some("code"));
+        }
     }
 }
 
