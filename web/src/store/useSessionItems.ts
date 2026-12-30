@@ -48,8 +48,8 @@ import type { Client } from '../api/client'
 import { ApiFailure, Unauthenticated, messageOf } from '../api/errors'
 import { openStream, type Stream, type StreamEvent, type StreamState } from '../api/sse'
 import { ENTRY_PAGE, JUMP_PAGE, anchorOf, catalog as fetchCatalog, entryPage, itemPage, itemStreamPath, questionCard } from '../api/view'
-import { promptQueue } from '../api/turns'
-import type { QueuedPrompt, SessionCatalog } from '../generated/protocol'
+import { promptQueue, scheduledTurns } from '../api/turns'
+import type { QueuedPrompt, ScheduledTurn, SessionCatalog } from '../generated/protocol'
 import type { EntryPage, Item, PageTurn } from '../generated/view'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { EMPTY_ITEMS, beforeTurnOf, isEntryPage, isItem, isItemPage, itemsReducer, type ItemsAction, type ItemsState, type Page } from './items'
@@ -164,6 +164,8 @@ export interface SessionItemsSnapshot {
    *  initial GET, these also mark a confirmed attach after a rapid resume. */
   catalogChanges: number
   queue: QueuedPrompt[]
+  /** What the session scheduled for itself, the nearest first. */
+  scheduled: ScheduledTurn[]
   /** First pages taken: bumped by the first load and by every resync (the
    *  items were replaced). */
   loads: number
@@ -186,6 +188,7 @@ const INITIAL: SessionItemsSnapshot = {
   catalog: null,
   catalogChanges: 0,
   queue: [],
+  scheduled: [],
   loads: 0,
   questionError: null,
 }
@@ -203,6 +206,10 @@ function isCatalog(value: unknown): value is SessionCatalog {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
   return typeof v.session_id === 'string' && Array.isArray(v.config_options) && Array.isArray(v.commands)
+}
+
+function isScheduled(value: unknown): value is ScheduledTurn[] {
+  return Array.isArray(value) && value.every(turn => turn && typeof turn === 'object' && typeof turn.id === 'string' && typeof turn.at === 'number' && typeof turn.text === 'string')
 }
 
 function isQueue(value: unknown): value is QueuedPrompt[] {
@@ -234,6 +241,7 @@ export class SessionItemsController {
    *  another run is dropped. */
   private run = 0
   private queueSeq = 0
+  private scheduledSeq = 0
   /** Bumped by each first page: an older page of the one before is dropped. */
   private generation = 0
   /** Bumped by each catalogue from the stream or a config answer: a fetch
@@ -538,6 +546,16 @@ export class SessionItemsController {
     }
   }
 
+  refreshScheduled = async (): Promise<void> => { await this.loadScheduled(this.run) }
+
+  private async loadScheduled(run: number): Promise<void> {
+    const seq = ++this.scheduledSeq
+    try {
+      const scheduled = await scheduledTurns(this.client, this.id)
+      if (run === this.run && seq === this.scheduledSeq && isScheduled(scheduled)) this.update({ scheduled })
+    } catch { /* A collector from before it, or a gap the stream closes. */ }
+  }
+
   refreshQueue = async (): Promise<void> => { await this.loadQueue(this.run) }
 
   private async loadQueue(run: number): Promise<void> {
@@ -571,6 +589,7 @@ export class SessionItemsController {
       // Read after the page anchor: a change included in that anchor must
       // already be reflected here; later stream snapshots fence this GET.
       void this.loadQueue(run)
+      void this.loadScheduled(run)
       this.generation++
       this.attempt = 0
       this.stale = 0
@@ -674,6 +693,13 @@ export class SessionItemsController {
         this.update({ queue })
         return
       }
+      case 'scheduled_changed': {
+        const scheduled = parse(event.data)
+        if (!isScheduled(scheduled)) return this.resync()
+        ++this.scheduledSeq
+        this.update({ scheduled })
+        return
+      }
       case 'catalog_changed': {
         const catalog = parse(event.data)
         if (!isCatalog(catalog)) return this.resync()
@@ -743,6 +769,7 @@ export interface SessionItems extends Omit<SessionItemsSnapshot, 'store'> {
   switchTo: (firstShown?: string) => boolean
   setCatalog: (catalog: SessionCatalog) => void
   refreshQueue: () => Promise<void>
+  refreshScheduled: () => Promise<void>
   markRemoved: () => void
   loadQuestion: (pending: string) => Promise<void>
   mergeQuestion: (item: Item) => void
@@ -767,5 +794,5 @@ export function useSessionItems(id: string, timing?: Partial<Timing>): SessionIt
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const { store, ...rest } = snapshot
   const loadOlder = useCallback((entries?: number) => controller.loadOlder(entries), [controller])
-  return { ...rest, revision: store.items.reduce((max, item) => Math.max(max, item.version), store.revision), items: store.items, pinned: store.pinned, older: store.older, mode: store.mode, turn: store.turn, limit: store.limit, mergeQuestion: controller.mergeQuestion, loadQuestion: controller.loadQuestion, loadOlder, prefetchOlder: controller.prefetchOlder, retryOlder: controller.retryOlder, loadUntil: controller.loadUntil, cancelJump: controller.cancelJump, switchTo: controller.switchTo, setCatalog: controller.setCatalog, refreshQueue: controller.refreshQueue, markRemoved: controller.markRemoved }
+  return { ...rest, revision: store.items.reduce((max, item) => Math.max(max, item.version), store.revision), items: store.items, pinned: store.pinned, older: store.older, mode: store.mode, turn: store.turn, limit: store.limit, mergeQuestion: controller.mergeQuestion, loadQuestion: controller.loadQuestion, loadOlder, prefetchOlder: controller.prefetchOlder, retryOlder: controller.retryOlder, loadUntil: controller.loadUntil, cancelJump: controller.cancelJump, switchTo: controller.switchTo, setCatalog: controller.setCatalog, refreshQueue: controller.refreshQueue, refreshScheduled: controller.refreshScheduled, markRemoved: controller.markRemoved }
 }

@@ -14,6 +14,7 @@
   --st-run-fg:#0f741f; --st-run-bg:#f1f9f4; --st-run-solid:#17b530;
   --st-start-fg:#2257be; --st-start-bg:#f5f8ff; --st-start-solid:#2c71f6;
   --st-background-fg:#6450a4; --st-background-bg:#f1edf9;
+  --st-sched-fg:#0d6770; --st-sched-bg:#e4f4f5; --st-sched-line:#a6d6da;
   --st-idle-fg:#49494a; --st-idle-bg:#f0f1f3; --st-idle-solid:#a8a8aa;
   --st-park-fg:#686869; --st-park-bg:#f0f1f3; --st-park-solid:#c3c3c5;
   --st-fail-fg:#bf2e2e; --st-fail-bg:#fcf6f8; --st-fail-solid:#f73b3b;
@@ -50,6 +51,7 @@
   --st-run-fg:#8bd999; --st-run-bg:rgb(23 181 48 / .13);
   --st-start-fg:#95b7fa; --st-start-bg:rgb(44 113 246 / .16);
   --st-background-fg:#c3aaf5; --st-background-bg:rgb(167 128 231 / .15);
+  --st-sched-fg:#7fd0d8; --st-sched-bg:rgb(38 166 178 / .15); --st-sched-line:rgb(38 166 178 / .42);
   --st-idle-fg:#c3c3c5; --st-idle-bg:#2a2d2f; --st-idle-solid:#89898a;
   --st-park-fg:#a8a8aa; --st-park-bg:#2a2d2f; --st-park-solid:#686869;
   --st-fail-fg:#f99c9e; --st-fail-bg:rgb(247 59 59 / .14);

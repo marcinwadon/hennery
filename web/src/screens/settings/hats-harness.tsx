@@ -19,6 +19,8 @@ export function open(path: string, routes: Record<string, Answer | Answer[]> = {
     'GET /api/hosts/host-1/path-rules': json(200, { rules: [], revision: 'rev-0' }),
     'GET /api/hats/hat-a/auto-continue': json(200, { enabled: false }),
     'GET /api/hats/hat-b/auto-continue': json(200, { enabled: false }),
+    'GET /api/hats/hat-a/scheduled-turns': json(200, { enabled: false }),
+    'GET /api/hats/hat-b/scheduled-turns': json(200, { enabled: false }),
     'GET /api/hats/hat-b/session-tools': json(200, { hat_id: 'hat-b', delegation_enabled: false, revision: 1 }),
     'GET /api/hats/hat-b/peer-access': json(200, { hat_id: 'hat-b', access: 'off', revision: 0 }),
     'GET /api/hats/hat-a/session-tools': json(200, { hat_id: 'hat-a', delegation_enabled: true, revision: 1 }),

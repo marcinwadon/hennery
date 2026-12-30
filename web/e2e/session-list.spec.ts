@@ -19,6 +19,7 @@ for (const width of [1280, 390]) for (const count of [1, 100]) test(`${count} ch
   await context.route('**/api/**', route => {
     const url = new URL(route.request().url()), path = url.pathname
     const json = (value: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) })
+    if (path.endsWith('/scheduled-turns')) return json([])
     if (/^\/api\/sessions\/[^/]+\/queue$/.test(path)) return json([])
     if (/^\/api\/sessions\/[^/]+\/files$/.test(path) && route.request().method() === 'GET') return json({ artifacts: [], next_cursor: null, attachments: [], attachments_truncated: false })
     if (path === '/api/capabilities') return json({ mode: 'full', features: [] })

@@ -289,6 +289,11 @@ impl SessionMcp for GatewayMcp {
                     url: format!("{}/mcp/builtin/notifications", public.origin()),
                     headers: vec![NameValue::new("Authorization", format!("Bearer {}", token.expose()))],
                 });
+                servers.push(McpServer::Http {
+                    name: "hennery_schedule".into(),
+                    url: format!("{}/mcp/builtin/schedule", public.origin()),
+                    headers: vec![NameValue::new("Authorization", format!("Bearer {}", token.expose()))],
+                });
             }
             if let Some(peers) = peers {
                 tx.execute("UPDATE gw_session_tokens SET delivered_peer_revision=?3 WHERE owner_id = ?1 AND session_id=?2 AND token_hash=?4",

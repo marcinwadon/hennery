@@ -17,9 +17,11 @@ import type { HatItem } from '../generated/protocol'
 import { agentLabel, modelLabel } from '../lib/agent'
 import { BackgroundCount } from './BackgroundTasks'
 import { needsOperator, statusOf, type Marker } from '../lib/status'
+import { dueTime } from '../lib/scheduled'
 import { basename, relTime, relTimeShort } from '../lib/time'
 import { Link } from '../router'
 import { StatusIcon } from './StatusIcon'
+import { Icon as Glyph } from './ui'
 import { useSessionName } from './SessionNames'
 import SessionRowMenu from './SessionRowMenu'
 import { useListSessionActions } from './SessionListActions'
@@ -76,6 +78,9 @@ function SessionRow({ session, selected, selection, hostName, hat, now, phone = 
   const reason = status.tone === 'fail' ? session.failure_reason : undefined
   const markerTitle = reason ? `${status.label}: ${reason}` : status.label
   const parked = status.resume
+  // What an idle or parked session does next by itself. The collector names
+  // no time for one the operator parked: that one waits for them.
+  const next = status.tone === 'idle' && session.next_scheduled_at !== undefined && !session.presumed_parked && <span className="sess-next"><Glyph name="clock" size={14} />{session.next_scheduled_at > now ? `Next turn ${dueTime(session.next_scheduled_at, now)}` : 'Next turn is due'}</span>
   const rowClass = 'srow sess-item' + (phone ? ' srow-phone' : '') + (session.unseen ? ' new' : '') + (selection ? ' sel sess-selecting' : '') + (selected ? ' on' : '') + (indent ? ' s-child sess-child' : '')
   const onContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.session-row-actions button')
@@ -108,7 +113,8 @@ function SessionRow({ session, selected, selection, hostName, hat, now, phone = 
         <span className="sess-meta-rest">
           {session.model && <><span className="sess-sep">{' · '}</span><span className="sess-meta-model" title={session.model}><bdi>{modelLabel(session.model)}</bdi></span></>}
           {hostName && <><span className="sess-sep">{' · '}</span><span className="sess-meta-host"><bdi>{hostName}</bdi></span></>}
-          {said && <><span className="sess-sep">{' · '}</span><span className={'sess-meta-state row-status row-status-' + status.tone + (status.tone === 'attn' ? ' s-ask' : '')}>{status.tone === 'attn' && needsOperator(session) ? <AttentionLine session={session} /> : said}</span></>}
+          {next && <><span className="sess-sep">{' · '}</span>{next}</>}
+          {said && !next && <><span className="sess-sep">{' · '}</span><span className={'sess-meta-state row-status row-status-' + status.tone + (status.tone === 'attn' ? ' s-ask' : '')}>{status.tone === 'attn' && needsOperator(session) ? <AttentionLine session={session} /> : said}</span></>}
         </span>
         <BackgroundCount value={session.background} stale={session.presumed_parked} />
       </span>
@@ -132,7 +138,7 @@ function SessionRow({ session, selected, selection, hostName, hat, now, phone = 
       </>}
     </span>
     <span className={'s-d row-status row-status-' + status.tone + (status.tone === 'attn' ? ' s-ask' : '')}>
-      {status.tone === 'attn' && needsOperator(session) ? <AttentionLine session={session} /> : parked ? <span>{status.label === 'Host offline' ? 'Host offline, resumes when it returns' : 'Parked, resumes when you write'}</span> : <span className={'sess-flag sess-flag-' + status.tone}>{status.label}</span>}
+      {status.tone === 'attn' && needsOperator(session) ? <AttentionLine session={session} /> : next ? next : parked ? <span>{status.label === 'Host offline' ? 'Host offline, resumes when it returns' : 'Parked, resumes when you write'}</span> : <span className={'sess-flag sess-flag-' + status.tone}>{status.label}</span>}
       <BackgroundCount value={session.background} stale={session.presumed_parked} />
       {parked && <span className="sess-resume">Resume</span>}
     </span>

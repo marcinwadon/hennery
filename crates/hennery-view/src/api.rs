@@ -151,6 +151,11 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub family: Option<FamilySummary>,
+    /// When the next turn the session scheduled for itself is due, in Unix
+    /// milliseconds. None while the operator holds the session parked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub next_scheduled_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
@@ -433,6 +438,7 @@ mod tests {
             operator_attention: 1,
             parent_handled_questions: 0,
             family: None,
+            next_scheduled_at: None,
         };
         let mut expected = serde_json::to_value(&session).unwrap();
         expected["question_waits"] = true.into();

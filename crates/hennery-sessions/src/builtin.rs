@@ -32,6 +32,7 @@ enum BuiltinKind {
     Peers,
     Work,
     Notifications,
+    Schedule,
 }
 #[derive(Clone)]
 struct BuiltinState {
@@ -49,6 +50,7 @@ pub fn router_with_limits(app: AppState, gateway: GatewayState, limits: Limits) 
         .route("/mcp/builtin/peers", any(endpoint))
         .route("/mcp/builtin/work", any(endpoint))
         .route("/mcp/builtin/notifications", any(endpoint))
+        .route("/mcp/builtin/schedule", any(endpoint))
         .with_state(BuiltinState {
             app,
             gateway,
@@ -92,6 +94,7 @@ async fn endpoint(
     let work = uri.path() == "/mcp/builtin/work";
     let peers = uri.path() == "/mcp/builtin/peers";
     let notifications = uri.path() == "/mcp/builtin/notifications";
+    let schedule = uri.path() == "/mcp/builtin/schedule";
     let mut permit = None;
     let origin = state.app.operator.public_url();
     let mut token_watch = None;
@@ -115,10 +118,17 @@ async fn endpoint(
                         () = cancelled.cancelled() => no_scope(),
                         response = handle(&state, identity, method, &headers, &mut body, &mut permit, BuiltinKind::Work) => response,
                     }
-                } else if files || notifications {
+                } else if files || notifications || schedule {
+                    let kind = if notifications {
+                        BuiltinKind::Notifications
+                    } else if schedule {
+                        BuiltinKind::Schedule
+                    } else {
+                        BuiltinKind::Files
+                    };
                     tokio::select! { biased;
                         () = cancelled.cancelled() => no_scope(),
-                        response = handle(&state, identity, method, &headers, &mut body, &mut permit, if notifications { BuiltinKind::Notifications } else { BuiltinKind::Files }) => response,
+                        response = handle(&state, identity, method, &headers, &mut body, &mut permit, kind) => response,
                     }
                 } else if peers {
                     grant_watch = state
@@ -297,8 +307,9 @@ async fn handle(
     let files = matches!(kind, BuiltinKind::Files);
     let peers = matches!(kind, BuiltinKind::Peers);
     let notifications = matches!(kind, BuiltinKind::Notifications);
+    let schedule = matches!(kind, BuiltinKind::Schedule);
     let work = matches!(kind, BuiltinKind::Work);
-    let Some(revision) = (if files || work || notifications {
+    let Some(revision) = (if files || work || notifications || schedule {
         Some(0)
     } else if peers {
         identity.delivered_peer_revision()
@@ -317,7 +328,7 @@ async fn handle(
     let has_config = config.is_some();
     let context = if work {
         runner.or(config)
-    } else if files || notifications {
+    } else if files || notifications || schedule {
         state.app.store.file_tool_context(&identity, false).ok().flatten()
     } else if peers {
         state.app.store.peer_context(&identity, revision, false).ok()
@@ -449,6 +460,9 @@ async fn handle(
                 BuiltinKind::Notifications => {
                     "Use session_notify when an update in this session merits the operator's attention. Per-hat permission, notification privacy and muting apply; submission does not guarantee delivery."
                 }
+                BuiltinKind::Schedule => {
+                    "Use session_schedule_turn to continue this session later by yourself, instead of waiting inside a turn. Each scheduled turn runs once; schedule the next one from it to repeat, and stop when the condition is met. Per-hat permission applies."
+                }
                 BuiltinKind::Files => concat!(
                     "Native Hennery file tools use the attached session's file access. ",
                     "When the operator asks to receive a file, use artifact_publish to deliver the finished file as a session artifact. ",
@@ -466,6 +480,14 @@ async fn handle(
                         .hosts
                         .push_policy(context.hat_id())
                         .is_ok_and(|p| p.agent_notifications),
+                )
+            } else if schedule {
+                crate::scheduled_turns::tools(
+                    state
+                        .app
+                        .store
+                        .may_schedule_turns(context.session_id())
+                        .unwrap_or(false),
                 )
             } else if work {
                 let mut tools = crate::work_runner::discovery(has_runner);
@@ -510,7 +532,7 @@ async fn handle(
                     crate::work_runner::config::context(&state.app.store, &identity, true).is_ok()
                 } else if work {
                     crate::work_runner::context(&state.app.store, &identity, true).is_ok()
-                } else if files || notifications {
+                } else if files || notifications || schedule {
                     state
                         .app
                         .store
@@ -540,6 +562,13 @@ async fn handle(
                     async {
                         if notifications {
                             crate::agent_notifications::execute(
+                                &state.app,
+                                &identity,
+                                &call.name,
+                                Value::Object(call.arguments),
+                            )
+                        } else if schedule {
+                            crate::scheduled_turns::execute(
                                 &state.app,
                                 &identity,
                                 &call.name,

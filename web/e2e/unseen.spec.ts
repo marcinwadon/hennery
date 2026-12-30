@@ -31,6 +31,7 @@ for (const width of [1280, 390]) test(`unseen is distinct from Needs you and cle
     if (path === '/api/view/sessions/01900000-0000-4000-8000-000000000001') return json({ items: items.map(item => ({ ...item, version: eventId })), revision: eventId, epoch: 'items', older: false })
     if (path === '/api/sessions/01900000-0000-4000-8000-000000000001') return json({ ...row(), pending: [] })
     if (path === '/api/sessions/01900000-0000-4000-8000-000000000001/catalog') return json({ session_id: '01900000-0000-4000-8000-000000000001', config_options: [], commands: [] })
+    if (path.endsWith('/scheduled-turns')) return json([])
     if (path === '/api/sessions/01900000-0000-4000-8000-000000000001/queue' || path === '/api/sessions/01900000-0000-4000-8000-000000000001/events' || path === '/api/delegation/attention' || path === '/api/push/subscriptions') return json([])
     if (path === '/api/view/sessions/01900000-0000-4000-8000-000000000001/family') return json({ summary: row(), children: [], questions: [] })
     return route.fulfill({ status: 404, body: '{}' })

@@ -9,6 +9,7 @@ import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { FamilySummary, PlanEntry, ReviewResult } from '../generated/view'
 import { agentLabel } from '../lib/agent'
 import { statusOf, type Tone } from '../lib/status'
+import { dueTime } from '../lib/scheduled'
 import { basename } from '../lib/time'
 import { Icon } from '../lib/ui'
 import { Link } from '../router'
@@ -56,9 +57,11 @@ interface Props {
   hatName?: string
   hostConnected?: boolean
   delivery?: McpSessionDelivery
+  /** When the next turn it scheduled for itself is due. */
+  nextTurn?: number
 }
 
-export default function SessionHeader({ id, info, hostName, menu, detailsOpen, toggleDetails, openFamily, detailsTrigger, hatName, hostConnected, delivery, narrow, renaming, onRename, finishRename }: Props) {
+export default function SessionHeader({ id, info, hostName, menu, detailsOpen, toggleDetails, openFamily, detailsTrigger, hatName, hostConnected, delivery, narrow, renaming, onRename, finishRename, nextTurn }: Props) {
   const titleButton = useRef<HTMLButtonElement>(null)
   const [savedName, setSavedName] = useState<{ before: HeaderInfo | undefined; session: SessionDetail } | null>(null)
   const named = savedName && savedName.before === info ? { ...info, title: savedName.session.title, title_source: savedName.session.title_source } : info
@@ -97,6 +100,7 @@ export default function SessionHeader({ id, info, hostName, menu, detailsOpen, t
       {status.label}
     </span>
   )
+  const scheduled = nextTurn !== undefined && <span className="badge ui-status ui-status-sched"><Glyph name="clock" size={14} />Next turn {dueTime(nextTurn, Date.now())}</span>
   const background = info && <BackgroundTasks value={info.background} stale={!!info.presumed_parked || hostConnected === false} />
   const hat = hatName && (
     info
@@ -152,6 +156,7 @@ export default function SessionHeader({ id, info, hostName, menu, detailsOpen, t
         <div className="conv-title-row">
           {title}
           {badge}
+          {scheduled}
           {background}
           {position >= 0 && <nav className="waiting-navigation" aria-label="Waiting sessions">
             <span>{position + 1} / {waiting.length}{complete ? ' waiting' : ' loaded waiting'}</span>

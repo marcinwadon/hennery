@@ -2582,6 +2582,24 @@
       ],
       "type": "object"
     },
+    "EditScheduledTurn": {
+      "additionalProperties": false,
+      "description": "Replace a waiting turn's time and text.",
+      "properties": {
+        "at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text"
+      ],
+      "type": "object"
+    },
     "ElicitationAction": {
       "description": "The operator's answer to an elicitation (ACP `elicitation/create`).",
       "enum": [
@@ -4463,6 +4481,24 @@
             "kind",
             "ticket_id",
             "generation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A turn the session scheduled for itself, by its own words.",
+          "properties": {
+            "kind": {
+              "const": "scheduled",
+              "type": "string"
+            },
+            "schedule_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "schedule_id"
           ],
           "type": "object"
         },
@@ -7527,6 +7563,45 @@
           "type": "string"
         }
       ]
+    },
+    "ScheduledTurn": {
+      "description": "A turn that waits in a session until its time, scheduled by the agent.",
+      "properties": {
+        "at": {
+          "description": "Unix milliseconds. Past: it is due and waits until it can start.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "created_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "edited": {
+          "description": "The operator changed its text.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "in_a_row": {
+          "description": "Which scheduled turn in a row it is since the operator or their client\nlast wrote, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "created_at",
+        "text",
+        "in_a_row",
+        "edited"
+      ],
+      "type": "object"
     },
     "SecurityClassification": {
       "description": "Profile-owned security axes and their baseline values for operator warnings. `mode`\nmeans `SessionConfig.mode`; other keys name `SessionConfig.axes` entries.\nEvidence must confirm these axes were applied; baseline values never narrow delegation.",

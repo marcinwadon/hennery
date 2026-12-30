@@ -396,7 +396,7 @@ impl Store {
                  AND s.hat_id=p.hat_id AND t.hat_id=p.hat_id AND s.lifecycle<>'deleted' AND t.lifecycle<>'deleted')",
                 params![self.owner_id(),session_id,operation_id,target,turn],|r|r.get(0),
             )?),
-            InputOrigin::PluginContext { .. } | InputOrigin::Work { .. } => Ok(false),
+            InputOrigin::PluginContext { .. } | InputOrigin::Work { .. } | InputOrigin::Scheduled { .. } => Ok(false),
         }
     }
 }

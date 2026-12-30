@@ -5,6 +5,8 @@ import { Link } from '../../router'
 import { sessionPath } from '../SessionRow'
 import { USER_LABEL } from '../../lib/agent'
 import { Icon } from '../../lib/ui'
+import { clockTime } from '../../lib/time'
+import { Icon as Glyph } from '../ui'
 import { CutNote, Speaker } from './parts'
 import type { ItemEnv, ItemOf } from './types'
 
@@ -29,9 +31,31 @@ function Attachment({ mimeType, sha256 }: { mimeType: string; sha256: unknown })
   return <img className="user-image" src={href} alt="An attached image" />
 }
 
+/** A turn the session scheduled for itself, after it ran: closed, so the
+ *  operator's own messages stand out in a loop. */
+function RanScheduled({ item, env }: { item: ItemOf<'user_turn'>; env: ItemEnv }) {
+  const text = item.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
+  return (
+    <details className="sched sched-ran">
+      <summary>
+        <Glyph name="clock" size={18} />
+        <strong>{clockTime(item.ts)}</strong>
+        <em>Scheduled turn</em>
+        <span className="sched-start"><bdi>{text}</bdi></span>
+        <Glyph name="chevron-down" size={16} />
+      </summary>
+      <div>
+        <p><bdi>{text}</bdi></p>
+        {item.truncated && <CutNote sessionId={env.sessionId}>This prompt was cut.</CutNote>}
+      </div>
+    </details>
+  )
+}
+
 export default function UserTurn({ item, env }: { item: ItemOf<'user_turn'>; env: ItemEnv }) {
   const [open, setOpen] = useState(false)
   const origin = item.origin
+  if (origin?.kind === 'scheduled') return <RanScheduled item={item} env={env} />
   // `inbox_worker` is a server-written marker (never derived from the
   // message text) identifying an explicitly registered automation, such as
   // the assistant inbox watch/worker; an ordinary external_client message

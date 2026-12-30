@@ -268,7 +268,7 @@ describe('useSessionItems', () => {
   it('a 404 from the stream marks the session removed', async () => {
     const t = routed((call) => {
       if (call.path.startsWith('/api/stream/')) return json({ code: 'not_found', message: 'no' }, 404)
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       return json(page([message('a', 't1')], 10))
     })
@@ -280,7 +280,7 @@ describe('useSessionItems', () => {
   it('another refusal from the stream ends it with an error, not removed', async () => {
     const t = routed((call) => {
       if (call.path.startsWith('/api/stream/')) return json({ code: 'invalid', message: 'no' }, 400)
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       return json(page([], 10))
     })
@@ -342,7 +342,7 @@ describe('useSessionItems', () => {
     const streams: LiveStream[] = []
     const t = routed((call) => {
       if (call.path.includes('before_turn')) return new Promise<Response>((r) => (release = r))
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       if (call.path.startsWith('/api/stream/')) {
         const live = liveStream()
@@ -396,7 +396,7 @@ describe('useSessionItems', () => {
   it('a first page that is not a page is fetched again', async () => {
     let n = 0
     const t = routed((call) => {
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       if (call.path.startsWith('/api/stream/')) return liveStream().response
       return json(n++ === 0 ? { nope: true } : page([message('a', 't1')], 10))
@@ -443,7 +443,7 @@ describe('useSessionItems', () => {
     let firstPages = 0
     const t = routed((call) => {
       if (call.path.includes('before_turn')) return new Promise<Response>((r) => older.push(r))
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       if (call.path.startsWith('/api/stream/')) {
         const live = liveStream()
@@ -520,7 +520,7 @@ describe('useSessionItems', () => {
     const streams: LiveStream[] = []
     const t = routed((call) => {
       if (call.path.includes('before_turn')) return json({ code: 'invalid', message: 'gone' }, 400)
-      if (call.path.endsWith('/queue')) return json([])
+      if (/\/(queue|scheduled-turns)$/.test(call.path)) return json([])
       if (call.path.endsWith('/catalog')) return json(catalog('m1'))
       if (call.path.startsWith('/api/stream/')) {
         const live = liveStream()
@@ -552,6 +552,7 @@ it.each(['queued', 'uncertain'])('a %s queue stream snapshot wins over a delayed
   const streams: LiveStream[] = []
   const fixture = routed(call => {
     if (call.path.endsWith('/queue')) return pending.promise
+    if (call.path.endsWith('/scheduled-turns')) return json([])
     if (call.path.endsWith('/catalog')) return json(catalog('model'))
     if (call.path.includes('/api/stream/')) { const live = liveStream(); streams.push(live); return live.response }
     return json(page([], 1))
@@ -573,6 +574,31 @@ it.each(['queued', 'uncertain'])('a %s queue stream snapshot wins over a delayed
     await waitFor(() => expect(one.getSnapshot().queue).toEqual([]))
     await waitFor(() => expect(two.getSnapshot().queue).toEqual([]))
   } finally { one.stop(); two.stop() }
+})
+
+it('takes scheduled turns from the stream over a delayed initial GET', async () => {
+  const pending = deferred<Response>()
+  let stream: LiveStream | undefined
+  const fixture = routed(call => {
+    if (call.path.endsWith('/scheduled-turns')) return pending.promise
+    if (call.path.endsWith('/queue')) return json([])
+    if (call.path.endsWith('/catalog')) return json(catalog('model'))
+    if (call.path.includes('/api/stream/')) { stream = liveStream(); return stream.response }
+    return json(page([], 1))
+  })
+  const one = new SessionItemsController(fixture.client, ID, () => undefined)
+  one.start()
+  try {
+    await waitFor(() => expect(stream).toBeDefined())
+    const turns = [{ id: 't', at: 1, created_at: 0, text: 'Check CI', in_a_row: 1, edited: false }]
+    stream!.event('scheduled_changed', turns, 'e1:2')
+    await waitFor(() => expect(one.getSnapshot().scheduled).toEqual(turns))
+    pending.resolve(json([]))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(one.getSnapshot().scheduled).toEqual(turns)
+    stream!.event('scheduled_changed', [], 'e1:3')
+    await waitFor(() => expect(one.getSnapshot().scheduled).toEqual([]))
+  } finally { one.stop() }
 })
 
 // Pages by entries (redesign 2026-12 §5.1).

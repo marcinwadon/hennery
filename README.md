@@ -168,6 +168,18 @@ Clicking opens the sending session. Submission does not guarantee delivery.
 Newly attached sessions receive the notification server; existing sessions that
 already have it can use changed permissions after refreshing tool discovery.
 
+A session can schedule its own next turn: `hennery_schedule.session_schedule_turn`
+takes a prompt and either `in_minutes` or a time (`at`), for example "check the
+PR again in 15 minutes". Each entry runs once, so a loop is the agent scheduling
+the next turn from the current one. `session_scheduled_turns` lists what waits
+and `session_cancel_scheduled_turn` withdraws it. Enable **Sessions can schedule
+their own turns** on the hat's page in **Settings**; it is off by default, and
+turning it off cancels what waits in that hat. The waiting turn shows above the
+message box, where you can run it now, edit it or cancel it. The limits are 1
+minute to 30 days ahead and five waiting turns per session; delegated and Work
+sessions cannot schedule. Sessions that were already running get the tools the
+next time they start or resume.
+
 ## Verify a release installer before running it
 
 This procedure targets the 0.16.0 stable release. You need trusted, already installed

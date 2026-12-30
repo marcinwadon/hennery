@@ -70,6 +70,9 @@ fn reconcile_page(state: &AppState, cursors: &mut Reconciliation) -> anyhow::Res
         state
             .store
             .enqueue_delegation_attention(&state.push, &state.delegation_run, &cursors.notifications, now)?;
+    state
+        .store
+        .release_scheduled_turns(&state.hub, crate::scheduled_turns::now_ms())?;
     state.store.flush_family_changes(&state.hub)?;
     state.store.flush_prompt_queue_changes(&state.hub)?;
     Ok(())

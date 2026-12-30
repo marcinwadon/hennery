@@ -57,6 +57,7 @@ pub mod plugin_api;
 pub mod projects;
 pub mod prompt_queue;
 pub mod prompt_receipts;
+pub mod scheduled_turns;
 mod steering;
 pub mod usage;
 pub mod usage_recount;

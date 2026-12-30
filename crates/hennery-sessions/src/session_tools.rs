@@ -293,6 +293,13 @@ pub async fn execute(
 pub fn error_code(error: &anyhow::Error) -> &'static str {
     const CODES: &[&str] = &[
         "notifications_disabled",
+        "scheduling_disabled",
+        "schedule_limit",
+        "schedule_time",
+        "schedule_time_format",
+        "schedule_text",
+        "scheduled_turn_gone",
+        "empty_prompt",
         "ticket_conflict",
         "ticket_not_found",
         "invalid_ticket",
@@ -372,6 +379,15 @@ pub fn error_message(error: &anyhow::Error) -> String {
         "notifications_disabled" => {
             Some("agent notifications are disabled for this hat; the operator can enable them in notification settings")
         }
+        "scheduling_disabled" => Some(
+            "this session may not schedule its own turns; the operator can allow it in the hat's settings, except for child and Work sessions",
+        ),
+        "schedule_limit" => Some("5 turns already wait in this session; cancel one first"),
+        "schedule_time" => Some("choose a time from 1 minute to 30 days ahead"),
+        "schedule_time_format" => Some("give either in_minutes or at, an RFC 3339 time with a UTC offset"),
+        "schedule_text" => Some("the prompt takes at most 16 KiB of text"),
+        "empty_prompt" => Some("write what the scheduled turn should do"),
+        "scheduled_turn_gone" => Some("no such turn waits in this session; it has started or was cancelled"),
         "work_source_uncertain" => Some(
             "Verify source access and ownership before starting a non-repeatable effect. Schedule a work_report wait or ask the operator.",
         ),

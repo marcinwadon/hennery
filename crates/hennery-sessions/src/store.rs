@@ -2198,6 +2198,11 @@ impl Store {
     ) -> Result<Self> {
         let owner = hennery_kernel::db::kernel_owner(&mut conn)?;
         hennery_kernel::db::migrate(&mut conn, MIGRATIONS)?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            crate::scheduled_turns::COMPONENT,
+            crate::scheduled_turns::MIGRATIONS,
+        )?;
         // The transcript index's tables, a component of their own
         // (`history`): after `events`, which they reference.
         Self::migrate_history(&mut conn)?;

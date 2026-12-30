@@ -8,10 +8,12 @@ import type {
   CancelResponse,
   ConfigValue,
   DeleteResult,
+  EditScheduledTurn,
   LifecycleResponse,
   PromptResponse,
   QueuedPromptResponse,
   QueuedPrompt,
+  ScheduledTurn,
   SessionCatalog,
 } from '../generated/protocol'
 
@@ -80,4 +82,19 @@ export function steerQueuedPrompt(client: Client, id: string, queueId: string): 
 
 export function continueAt(client: Client, id: string, eventId: number, at: number): Promise<void> {
   return client.request('POST', `/api/sessions/${enc(id)}/continue-at`, { event_id: eventId, at_ms: at })
+}
+
+/** The turns this session scheduled for itself, the nearest first; each
+ *  change answers with what is left. */
+export function scheduledTurns(client: Client, id: string): Promise<ScheduledTurn[]> {
+  return client.request('GET', `/api/sessions/${enc(id)}/scheduled-turns`)
+}
+export function editScheduledTurn(client: Client, id: string, turn: string, edit: EditScheduledTurn): Promise<ScheduledTurn[]> {
+  return client.request('PATCH', `/api/sessions/${enc(id)}/scheduled-turns/${enc(turn)}`, edit)
+}
+export function runScheduledTurn(client: Client, id: string, turn: string): Promise<ScheduledTurn[]> {
+  return client.request('POST', `/api/sessions/${enc(id)}/scheduled-turns/${enc(turn)}/run`)
+}
+export function cancelScheduledTurn(client: Client, id: string, turn: string): Promise<ScheduledTurn[]> {
+  return client.request('DELETE', `/api/sessions/${enc(id)}/scheduled-turns/${enc(turn)}`)
 }

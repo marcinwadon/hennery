@@ -113,6 +113,7 @@ export async function routeHistory(context: BrowserContext, options: HistoryOpti
     if (path === '/api/sessions/long') return json({ ...summary, pending: [], mcp_delivery: { mode: 'unisolated', servers: 0, at: TS } })
     if (path === '/api/sessions/long/usage') return json({ session_id: 'long', source: 'acp', context: { used: 124000, size: 200000 }, last_turn: null, session: { tokens: null, models: [], turns: 1, reported_turns: 0, since: null, cost: null, partial: true }, family: { totals: { tokens: null, models: [], turns: 1, reported_turns: 0, since: null, cost: null, partial: true }, sessions: 1, reporting_sessions: 0, cost_reporting_sessions: 0, truncated: false }, retention: { supported: false, requested: 'inherit', attached_request: null } })
     if (path === '/api/sessions/long/events') return json([])
+    if (path.endsWith('/scheduled-turns')) return json([])
     if (path === '/api/sessions/long/queue') return json([])
     if (path === '/api/sessions/long/catalog') return json({ session_id: 'long', config_options: [], commands: [] })
     if (path === '/api/sessions/long/files') return json({ artifacts: [], next_cursor: null, attachments: [], attachments_truncated: false })

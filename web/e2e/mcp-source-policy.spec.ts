@@ -96,7 +96,7 @@ for (const width of [1280, 390]) test(`MCP source setting and confirmed attach s
     const detail = await (await page.request.get(`/api/sessions/${id}`)).json()
     expect(detail.mcp_source_policy.applied).toEqual(detail.mcp_source_policy.requested)
     expect(detail.mcp_delivery.mode).toBe('managed_plus_native')
-    const managed = ['hennery_files', 'hennery_notifications', 'hennery_work']
+    const managed = ['hennery_files', 'hennery_notifications', 'hennery_schedule', 'hennery_work']
     expect(detail.mcp_delivery.servers).toBe(managed.length)
     const resumed = readFileSync(receipt, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.method === 'session/load').at(-1)
     expect(resumed.params.mcpServers.map((server: { name: string }) => server.name).sort()).toEqual(managed)

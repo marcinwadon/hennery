@@ -14,6 +14,10 @@ pub enum InputOrigin {
         #[ts(type = "number")]
         generation: i64,
     },
+    /// A turn the session scheduled for itself, by its own words.
+    Scheduled {
+        schedule_id: String,
+    },
     ExternalClient {
         client_id: String,
         operation_id: String,

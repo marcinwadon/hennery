@@ -17,6 +17,7 @@ for (const width of [1280, 390]) test(`question previews, closed child attention
     const url = new URL(route.request().url()), path = url.pathname
     const json = (value: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) })
     if (route.request().method() !== 'GET') mutations.push(path)
+    if (path.endsWith('/scheduled-turns')) return json([])
     if (/^\/api\/sessions\/[^/]+\/queue$/.test(path)) return json([])
     if (/^\/api\/sessions\/[^/]+\/files$/.test(path) && route.request().method() === 'GET') return json({ artifacts: [], next_cursor: null, attachments: [], attachments_truncated: false })
     if (path === '/api/capabilities') return json({ mode: 'full', features: [] })

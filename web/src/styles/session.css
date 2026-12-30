@@ -681,6 +681,7 @@ li.q-opt-reject { border-color:var(--st-attn); color:var(--st-attn); }
 .session-head .conv-title-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; min-height:28px; padding:0; }
 .session-head h1.conv-name { flex:0 1 auto; margin:0; font:500 22px/28px var(--font-display); letter-spacing:-.01em; }
 .session-head .badge.ui-status { gap:6px; min-height:24px; padding:2px 9px 2px 7px; border-radius:var(--radius-full); font:500 12px/1.3 var(--font-display); letter-spacing:0; text-transform:none; box-shadow:none; }
+.ui-status-sched { color:var(--st-sched-fg); background:var(--st-sched-bg); }
 .ui-status-background { color:var(--st-background-fg); background:var(--st-background-bg); }
 .session-head .conv-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin:0; padding:0; border:0; font:400 13px/18px var(--font-body); color:var(--hn-fg-2); }
 .session-head .meta-pill,.session-head .meta-item { font:inherit; color:inherit; }
@@ -820,6 +821,36 @@ li.q-opt-reject { border-color:var(--st-attn); color:var(--st-attn); }
 .session .queue-copy .queue-reason { color:var(--hn-fg-3); }
 .session .queue-copy textarea { border-color:var(--hn-control-strong); border-radius:var(--radius-md); background:var(--hn-surface); color:var(--hn-fg-1); }
 
+/* Turns the session scheduled for itself: above the box, and where one ran. */
+.sched-list { display:flex; flex-direction:column; gap:6px; flex:none; width:calc(100% - 32px); max-width:760px; max-height:min(420px,48dvh); margin:0 auto 10px; overflow-y:auto; overscroll-behavior:contain; }
+.sched-list > .btn { align-self:flex-start; }
+.sched-list > .form-error { margin:0; }
+.sched { flex:none; box-sizing:border-box; width:100%; max-width:760px; border-radius:var(--radius-lg); background:var(--st-sched-bg); box-shadow:inset 0 0 0 1px var(--st-sched-line); color:var(--hn-fg-1); font:400 13px/18px var(--font-body); }
+.sched-late,.sched-ran { background:none; }
+.sched-ran { margin-bottom:14px; }
+.sched summary { display:flex; align-items:center; gap:10px; box-sizing:border-box; min-height:40px; padding:4px 12px 4px 14px; border-radius:inherit; cursor:pointer; list-style:none; }
+.sched summary::-webkit-details-marker { display:none; }
+.sched summary:focus-visible { outline:2px solid var(--hn-focus-ring); outline-offset:-2px; }
+.sched svg { flex:none; }
+.sched > svg,.sched summary > svg,.sched strong,.sched em { color:var(--st-sched-fg); }
+.sched strong { flex:none; font:500 14px/20px var(--font-display); font-variant-numeric:tabular-nums; }
+.sched em { flex:none; font-style:normal; }
+.sched-start { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--hn-fg-2); }
+.sched[open] .sched-start { visibility:hidden; }
+.sched summary > svg:last-child { transition:transform .15s; }
+.sched[open] summary > svg:last-child { transform:rotate(180deg); }
+.sched > div { display:flex; flex-direction:column; gap:8px; padding:0 14px 12px 42px; }
+.sched p { margin:0; max-width:68ch; font:400 14px/21px var(--font-body); color:var(--hn-fg-1); white-space:pre-wrap; overflow-wrap:anywhere; }
+.sched small { font-size:12px; line-height:16px; color:var(--hn-fg-2); }
+.sched footer { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.sched-edit { display:flex; gap:10px; padding:12px 14px; }
+.sched-edit > div { flex:1; min-width:0; padding:0; }
+.sched-fields { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+.sched-fields label { display:inline-flex; align-items:center; gap:8px; }
+.sched textarea,.sched input { box-sizing:border-box; border:1px solid var(--hn-boundary); border-radius:var(--radius-md); background:var(--hn-surface); color:var(--hn-fg-1); font:400 14px/21px var(--font-body); }
+.sched textarea { width:100%; min-height:88px; padding:8px 10px; resize:vertical; }
+.sched input { min-height:32px; padding:4px 10px; font-variant-numeric:tabular-nums; }
+
 /* The information panel, 312px. */
 .session-details-wrap { width:312px; background:var(--hn-bg); }
 .session-details { padding:0 20px 28px; }
@@ -860,7 +891,15 @@ li.q-opt-reject { border-color:var(--st-attn); color:var(--st-attn); }
   .session .sbar { width:calc(100% - 24px); margin-bottom:8px; }
   .session-conversation > .sbar { width:calc(100% - 24px); }
   .session .prompt-queue { padding:0 12px; }
+  .sched-list { width:calc(100% - 24px); margin-bottom:8px; }
+  .sched summary { min-height:48px; gap:8px; }
+  .sched:not(.sched-late,.sched-ran) em { display:none; }
+  .sched > div { padding-left:14px; }
+  .sched-edit > div { padding-left:0; }
+  .sched .btn,.sched input,.sched-list > .btn { min-height:44px; }
+  .sched textarea,.sched input { font-size:16px; }
 }
+@media (prefers-reduced-motion:reduce) { .sched summary > svg:last-child { transition:none; } }
 @media (max-width:1023px) {
   .session .composer-actions .send-btn,.session .composer-actions .btn-secondary,.session .composer-actions .attach-btn,.session .composer-actions .usage-meter-button { min-width:44px; min-height:44px; }
 }

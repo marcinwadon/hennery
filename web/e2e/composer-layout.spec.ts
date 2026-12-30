@@ -38,6 +38,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       if (path.endsWith('/usage')) return json({ code: 'not_found', message: 'No usage observations' }, 404)
       if (path.endsWith('/catalog')) return json(catalog)
       if (path.endsWith('/family')) return json({ summary: info, children: [], questions: [], routing: 'standalone' })
+      if (path.endsWith('/scheduled-turns')) return json([])
       if (path.endsWith('/queue')) return json(queue)
       if (path.endsWith('/queue/q0')) { queue = queue.filter(item => item.id !== 'q0'); return json(queue) }
       if (path.endsWith('/config')) { configRequest = route; return }

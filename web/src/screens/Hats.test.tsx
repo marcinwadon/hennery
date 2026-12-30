@@ -196,3 +196,16 @@ it('saves Auto continue for the selected hat only', async () => {
   await waitFor(() => expect(other).toBeEnabled())
   expect(other).not.toBeChecked()
 })
+
+it('lets sessions schedule their own turns only where the operator turns it on', async () => {
+  const server = open('/settings/hats/hat-a', {
+    'PUT /api/hats/hat-a/scheduled-turns': json(200, { enabled: true }),
+  })
+  const toggle = await screen.findByRole('switch', { name: 'Sessions can schedule their own turns' })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).not.toBeChecked()
+  expect(screen.getByText(/Off cancels the turns that wait in Personal\./)).toBeVisible()
+  await userEvent.click(toggle)
+  await waitFor(() => expect(toggle).toBeChecked())
+  expect(sent(server, 'PUT', '/api/hats/hat-a/scheduled-turns').map(row => row.body)).toEqual([{ enabled: true }])
+})

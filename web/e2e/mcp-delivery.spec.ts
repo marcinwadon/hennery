@@ -26,7 +26,7 @@ for (const width of [1280, 390]) test.describe(`MCP delivery at ${width} px`, ()
   let runnerLog: string | undefined
   const violations: string[] = []
   const records = () => existsSync(receipt) ? readFileSync(receipt, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
-  const defaultServers = ['hennery-docs', 'hennery-local', 'hennery_files', 'hennery_notifications', 'hennery_work']
+  const defaultServers = ['hennery-docs', 'hennery-local', 'hennery_files', 'hennery_notifications', 'hennery_schedule', 'hennery_work']
   const resumedServers = [...defaultServers, 'hennery-second'].sort()
   const serverNames = (servers: { name: string }[]) => servers.map(server => server.name).sort()
   const local = () => page.getByRole('region', { name: 'Local MCP servers', exact: true })

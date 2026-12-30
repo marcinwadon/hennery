@@ -3390,6 +3390,12 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
         assert!(store.catch_up(session).unwrap().done, "{session} not indexed whole");
     }
     store.close_now("s1").unwrap();
+    // The close cancelled what waited; the delete walks the table all the same.
+    conn.execute_batch(
+        "INSERT INTO scheduled_turns(owner_id,id,session_id,due_at,created_at,text)
+             SELECT owner_id,'schedule-'||id,id,0,0,'private scheduled prompt' FROM sessions WHERE id IN ('s1','s2');",
+    )
+    .unwrap();
     let s1_uploads = ids("SELECT id FROM external_uploads WHERE session_id=?1", "s1");
     let s2_uploads = ids("SELECT id FROM external_uploads WHERE session_id=?1", "s2");
     let before = rows_of(&conn, "s1", &events, &turns, &hashes, &s1_uploads);
@@ -3419,6 +3425,7 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
         "peer_messages",
         "standalone_starts",
         "session_attach_evidence",
+        "scheduled_turns",
         "session_workspace_members",
         "external_client_sessions",
         "external_event_facts",

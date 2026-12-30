@@ -10,6 +10,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hennery_proto::{
     frames::{Capability, CollectorFrame},
+    plugin::InputOrigin,
     rest::{QueuedPrompt, StoredBlock},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -98,6 +99,7 @@ pub fn failure_reason(code: &str) -> String {
         "agent_has_no_record" => "The agent no longer has this session. Copy this message to a new session.",
         "previous_turn_failed" => "The previous turn failed. Review the transcript before sending again.",
         "image_unavailable" => "An attached image is unavailable. Attach it again before sending.",
+        "scheduling_disabled" => "The hat no longer lets sessions schedule their own turns.",
         "host_revoked" => "The host was revoked. Copy this message to a session on a paired host.",
         "host_offline" => "The host is offline. Copy or resend this message after it reconnects.",
         "operator_resume_unsupported" => {
@@ -258,11 +260,11 @@ impl Store {
     ) -> Result<()> {
         let origin: Option<String> = tx
             .query_row(
-                "SELECT json_extract(t.input_origin,'$.kind') FROM sessions s
+                "SELECT t.input_origin FROM sessions s
                  JOIN hat_auto_continue a ON a.owner_id=s.owner_id AND a.hat_id=s.hat_id
                  JOIN turns t ON t.owner_id=s.owner_id AND t.session_id=s.id
                  WHERE s.owner_id=?1 AND s.id=?2 AND t.turn_id=?3 AND s.prompt_queue_held=0
-                 AND json_extract(t.input_origin,'$.kind') IN ('operator','external_client')",
+                 AND json_extract(t.input_origin,'$.kind') IN ('operator','external_client','scheduled')",
                 params![self.owner_id(), session, turn],
                 |r| r.get(0),
             )
@@ -270,11 +272,16 @@ impl Store {
         if let Some(origin) = origin
             && let Some(at) = hennery_view::limit::reset_at_ms(error, ts)
         {
-            let scheduled = if origin == "operator" {
-                self.insert_followup_in(tx, session, &Self::continuation_prompt()?, Some((event, at)))
-                    .map(|_| ())
-            } else {
+            let origin: InputOrigin = serde_json::from_str(&origin)?;
+            let scheduled = if matches!(origin, InputOrigin::ExternalClient { .. }) {
                 self.schedule_external_continuation_in(tx, session, turn, event, at)
+            } else {
+                self.insert_followup_in(tx, session, &Self::continuation_prompt()?, Some((event, at)))
+                    .and_then(|id| match &origin {
+                        // It goes on as what it was, never as the operator's.
+                        InputOrigin::Scheduled { .. } => self.set_scheduled_origin_in(tx, &id, &origin),
+                        _ => Ok(()),
+                    })
             };
             match scheduled {
                 Ok(()) => (),
@@ -585,7 +592,7 @@ impl Store {
         Ok(())
     }
 
-    fn insert_followup_in(
+    pub(crate) fn insert_followup_in(
         &self,
         tx: &Transaction<'_>,
         session: &str,
@@ -628,7 +635,7 @@ impl Store {
         let released = self.external_prompt_waits_in(&conn, session)?;
         let mut stmt = conn.prepare(&format!(
             "SELECT q.operation_id,q.payload,q.state,o.code,
-             q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind')='operator'
+             q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind') IN ('operator','scheduled')
              AND o.tool='operator_prompt' AND o.state='failed' AND o.turn_id IS NULL AND o.request_id IS NULL,
              CASE WHEN q.busy_refusals=0 AND q.retry_after>unixepoch('subsec')*1000
                THEN strftime('%Y-%m-%d %H:%M:%S UTC', q.retry_after/1000.0, 'unixepoch')
@@ -693,7 +700,7 @@ impl Store {
             "SELECT length(CAST(q.payload AS BLOB)),q.image_bytes,o.code
              FROM session_dispatch_queue q JOIN session_operations o ON o.owner_id = q.owner_id AND o.operation_id=q.operation_id
              WHERE q.owner_id = ?1 AND q.target_id=?2 AND q.operation_id=?3 AND q.origin='operator'
-             AND q.state='failed' AND q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind')='operator'
+             AND q.state='failed' AND q.source_id=q.target_id AND json_extract(q.input_origin,'$.kind') IN ('operator','scheduled')
              AND o.tool='operator_prompt' AND o.state='failed' AND o.turn_id IS NULL AND o.request_id IS NULL",
             params![self.owner_id(), session, id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

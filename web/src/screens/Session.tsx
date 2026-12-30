@@ -81,6 +81,7 @@ import UsagePanel, { UsageMeter } from '../components/SessionUsage'
 import { useClient } from '../app-client'
 import { Composer, type ComposerHandle } from '../components/Composer'
 import { ANSWER_LABEL, answerAsMessage } from '../components/composerWords'
+import ScheduledTurns from '../components/ScheduledTurns'
 import SessionFooter, { type FirstMessageState } from '../components/SessionFooter'
 import WorkConfigProposals from '../components/WorkConfigProposals'
 import SessionHeader, { titleOf, type HeaderInfo } from '../components/SessionHeader'
@@ -780,6 +781,7 @@ function SelectedSession({ id, work, summary, awaitSummary = false, tail = TAIL,
         hatName={actualHat?.name}
         hostConnected={connectedOf(hostItems, info?.host_id)}
         delivery={mcp.detail?.mcp_delivery}
+        nextTurn={s.scheduled[0]?.at}
         detailsOpen={detailsOpen}
         toggleDetails={toggleDetails}
         openFamily={openFamily}
@@ -849,8 +851,10 @@ function SelectedSession({ id, work, summary, awaitSummary = false, tail = TAIL,
       )}
       {work && info?.hat_id && <WorkConfigProposals key={info.hat_id} sessionId={id} hatId={info.hat_id} hatName={actualHat?.name ?? info.hat_id} />}
       {sessionFooter}
+      <ScheduledTurns key={`scheduled-${id}`} sessionId={id} turns={s.scheduled} changed={s.refreshScheduled}
+        state={{ lifecycle: info?.lifecycle, activity: info?.activity, hostAway, hostName: info ? hosts.get(info.host_id) : undefined, queued: s.queue.some(item => item.state === 'queued' || item.state === 'delivering') }} />
       <Composer
-        placeholder={info?.lifecycle === 'parked' ? 'Write to continue' : hostAway && info?.lifecycle === 'active' ? `Write now, it is sent when ${hosts.get(info.host_id) ?? 'the host'} is back` : openPending ? 'Or write what to do instead' : undefined}
+        placeholder={info?.lifecycle === 'parked' ? 'Write to continue' : hostAway && info?.lifecycle === 'active' ? `Write now, it is sent when ${hosts.get(info.host_id) ?? 'the host'} is back` : openPending ? 'Or write what to do instead' : s.scheduled.length > 0 ? `Write to the agent. The scheduled ${s.scheduled.length === 1 ? 'turn stays' : 'turns stay'}.` : undefined}
         usageMeter={<UsageMeter context={usage.data?.context} away={hostAway || !!info?.presumed_parked || connectedOf(hostItems, info?.host_id) === false} onClick={openUsage} />}
         onSent={info?.review ? () => void acknowledgeResult() : undefined}
         handle={composer}

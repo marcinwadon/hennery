@@ -652,6 +652,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "A turn the session scheduled for itself, by its own words.",
+          "properties": {
+            "kind": {
+              "const": "scheduled",
+              "type": "string"
+            },
+            "schedule_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "schedule_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "client_id": {
               "type": "string"
@@ -1966,6 +1984,14 @@
           "description": "The current model and mode, as the host last reported them.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "next_scheduled_at": {
+          "description": "When the next turn the session scheduled for itself is due, in Unix\nmilliseconds. None while the operator holds the session parked.",
+          "format": "int64",
+          "type": [
+            "integer",
             "null"
           ]
         },

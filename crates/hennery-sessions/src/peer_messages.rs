@@ -134,6 +134,13 @@ impl Store {
                 self.fail_operator_item_in(tx, id, "work_assignment_changed")?;
                 return Ok(None);
         }
+        // Turned off between the release and the handoff.
+        if let InputOrigin::Scheduled { .. } = &origin
+            && !crate::scheduled_turns::allowed_in(tx, self.owner_id(), target)?
+        {
+            self.fail_operator_item_in(tx, id, "scheduling_disabled")?;
+            return Ok(None);
+        }
         if let InputOrigin::Peer {
             session_id,
             operation_id,

@@ -685,6 +685,7 @@ test.describe('redesigned session', () => {
       if (path === '/api/view/sessions/worker') return json({ items, epoch: 'items', revision: 1, older: false })
       if (path === '/api/sessions/worker') return json({ ...info, pending: [], mcp_delivery: { mode: 'unisolated', servers: 2, at: now } })
       if (path === '/api/sessions/worker/usage') return json({ session_id: 'worker', source: 'acp', context: null, last_turn: null, session: { tokens: null, models: [], turns: 0, reported_turns: 0, since: null, cost: null, partial: true }, family: { totals: { tokens: null, models: [], turns: 0, reported_turns: 0, since: null, cost: null, partial: true }, sessions: 1, reporting_sessions: 0, cost_reporting_sessions: 0, truncated: false }, retention: { supported: false, requested: 'inherit', attached_request: null } })
+      if (path.endsWith('/scheduled-turns')) return json([])
       if (path.endsWith('/queue')) return json([])
       if (path.endsWith('/catalog')) return json(catalog())
       if (path.endsWith('/family')) return json({ summary: info, children: [], questions: [], routing: taken ? 'detached' : 'active' })

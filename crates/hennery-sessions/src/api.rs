@@ -116,6 +116,15 @@ pub fn router(state: AppState) -> Router {
             "/api/sessions/{id}/queue/{queue_id}",
             axum::routing::patch(edit_queued_prompt).delete(remove_queued_prompt),
         )
+        .route("/api/sessions/{id}/scheduled-turns", get(scheduled_turns))
+        .route(
+            "/api/sessions/{id}/scheduled-turns/{turn}",
+            axum::routing::patch(edit_scheduled_turn).delete(cancel_scheduled_turn),
+        )
+        .route(
+            "/api/sessions/{id}/scheduled-turns/{turn}/run",
+            post(run_scheduled_turn),
+        )
         .route("/api/sessions/{id}/cancel", post(cancel))
         .route("/api/sessions/{id}/park", post(park))
         .route("/api/sessions/{id}/idle-hold", get(idle_hold).patch(set_idle_pin))
@@ -134,6 +143,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/hats/{id}/auto-continue",
             get(auto_continue).put(set_auto_continue),
+        )
+        .route(
+            "/api/hats/{id}/scheduled-turns",
+            get(scheduled_turns_setting).put(set_scheduled_turns_setting),
         )
         .route("/api/settings/attachments", get(attachment_usage))
         .route("/api/usage/accounts", get(crate::account_usage::accounts))
@@ -1720,6 +1733,102 @@ fn auto_continue_setting(state: &AppState, hat: &str, change: Option<bool>) -> R
         Ok(None) => error(StatusCode::NOT_FOUND, "not_found", "No such hat."),
         Err(err) => internal(err),
     }
+}
+
+async fn scheduled_turns_setting(State(state): State<AppState>, Path(hat): Path<String>) -> Response {
+    hat_scheduled_turns(&state, &hat, None)
+}
+
+async fn set_scheduled_turns_setting(
+    State(state): State<AppState>,
+    Path(hat): Path<String>,
+    ApiJson(request): ApiJson<AutoContinue>,
+) -> Response {
+    hat_scheduled_turns(&state, &hat, Some(request.enabled))
+}
+
+fn hat_scheduled_turns(state: &AppState, hat: &str, change: Option<bool>) -> Response {
+    match state.store.hat_scheduled_turns(hat, change) {
+        Ok(Some(enabled)) => {
+            if change.is_some()
+                && let Err(err) = state.store.flush_prompt_queue_changes(&state.hub)
+            {
+                tracing::warn!(error = %err, "scheduled turn notification deferred");
+            }
+            (
+                [(header::CACHE_CONTROL, "private, no-store")],
+                Json(AutoContinue { enabled }),
+            )
+                .into_response()
+        }
+        Ok(None) => error(StatusCode::NOT_FOUND, "not_found", "No such hat."),
+        Err(err) => internal(err),
+    }
+}
+
+/// What waits in the session, after `change` when there is one.
+fn scheduled_turns_after(state: &AppState, id: &str, change: impl FnOnce() -> anyhow::Result<()>) -> Response {
+    match state.store.find_session(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, "not_found", "no such session"),
+        Err(err) => return internal(err),
+    }
+    if let Err(err) = change() {
+        return match err.to_string().as_str() {
+            "scheduled_turn_gone" => error(
+                StatusCode::CONFLICT,
+                "scheduled_turn_gone",
+                "This turn has started or was cancelled.",
+            ),
+            "schedule_time" => error(
+                StatusCode::BAD_REQUEST,
+                "schedule_time",
+                "Choose a time in the future, at most 30 days ahead.",
+            ),
+            "schedule_text" => error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "schedule_text",
+                "A scheduled turn takes at most 16 KiB of text.",
+            ),
+            "empty_prompt" => error(StatusCode::BAD_REQUEST, "empty_prompt", "Write some text."),
+            _ => internal(err),
+        };
+    }
+    if let Err(err) = state.store.flush_prompt_queue_changes(&state.hub) {
+        tracing::warn!(session_id = id, error = %err, "scheduled turn notification deferred");
+    }
+    match state.store.scheduled_turns(id) {
+        Ok(turns) => Json(turns).into_response(),
+        Err(err) => internal(err),
+    }
+}
+
+async fn scheduled_turns(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    scheduled_turns_after(&state, &id, || Ok(()))
+}
+
+async fn edit_scheduled_turn(
+    State(state): State<AppState>,
+    Path((id, turn)): Path<(String, String)>,
+    ApiJson(req): ApiJson<hennery_proto::rest::EditScheduledTurn>,
+) -> Response {
+    scheduled_turns_after(&state, &id, || {
+        state
+            .store
+            .edit_scheduled_turn(&id, &turn, req.at, &req.text, crate::scheduled_turns::now_ms())
+    })
+}
+
+async fn run_scheduled_turn(State(state): State<AppState>, Path((id, turn)): Path<(String, String)>) -> Response {
+    scheduled_turns_after(&state, &id, || {
+        state
+            .store
+            .run_scheduled_turn(&id, &turn, crate::scheduled_turns::now_ms())
+    })
+}
+
+async fn cancel_scheduled_turn(State(state): State<AppState>, Path((id, turn)): Path<(String, String)>) -> Response {
+    scheduled_turns_after(&state, &id, || state.store.cancel_scheduled_turn(&id, &turn))
 }
 
 #[derive(Deserialize)]

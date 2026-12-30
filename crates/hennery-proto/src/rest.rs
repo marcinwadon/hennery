@@ -126,6 +126,32 @@ pub struct EditQueuedPrompt {
     pub text: String,
 }
 
+/// A turn that waits in a session until its time, scheduled by the agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ScheduledTurn {
+    pub id: String,
+    /// Unix milliseconds. Past: it is due and waits until it can start.
+    #[ts(type = "number")]
+    pub at: i64,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    pub text: String,
+    /// Which scheduled turn in a row it is since the operator or their client
+    /// last wrote, from 1.
+    pub in_a_row: u32,
+    /// The operator changed its text.
+    pub edited: bool,
+}
+
+/// Replace a waiting turn's time and text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct EditScheduledTurn {
+    #[ts(type = "number")]
+    pub at: i64,
+    pub text: String,
+}
+
 /// One block of a prompt as the collector stores it (ACP core §7, plan 6a):
 /// in `turns.content` and in the `user_turn` event's `content`. Text as it
 /// was sent; an image as the attachment it was stored as, never its bytes.

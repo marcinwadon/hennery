@@ -1,4 +1,9 @@
 -- Test-only rollback of newer session schema additions before historical fixtures.
+-- The scheduled turns, a schema component of their own.
+DROP TRIGGER scheduled_turn_session_end;
+DROP TABLE scheduled_turns;
+DROP TABLE hat_scheduled_turns;
+DELETE FROM schema_versions WHERE component = 'scheduled_turns';
 DROP TABLE deleted_workspaces;
 DROP TRIGGER work_deleted_sources_hat_purge;
 DROP TABLE work_deleted_sources;

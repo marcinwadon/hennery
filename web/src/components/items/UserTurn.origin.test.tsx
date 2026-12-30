@@ -70,3 +70,15 @@ it('labels a truncated child report and keeps its source link', () => {
   expect(screen.getByText('This report was cut.', { exact: true })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Source session' })).toHaveAttribute('href', '/sessions/child')
 })
+
+it('closes a turn the session scheduled for itself, as neither the operator nor another session', () => {
+  const text = 'Check <b>CI</b> again\nand report'
+  const { container } = render(<UserTurn item={{ id: 'u1', ts: '2026-12-29T10:00:00Z', version: 1, first_event_id: 1, kind: 'user_turn', origin: { kind: 'scheduled', schedule_id: 't1' }, content: [{ type: 'text', text }], truncated: true }} env={{ sessionId: 's1', agent: 'Claude' }} />)
+  const block = container.querySelector('details')!
+  expect(block).not.toHaveAttribute('open')
+  expect(block).toHaveTextContent('Scheduled turn')
+  expect(block.querySelector('p')?.textContent).toBe(text)
+  expect(container.querySelector('b')).toBeNull()
+  expect(screen.queryByText('You', { exact: true })).toBeNull()
+  expect(block).toHaveTextContent('This prompt was cut.')
+})

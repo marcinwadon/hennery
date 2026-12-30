@@ -364,14 +364,19 @@ impl Store {
         if delegated != Some(false) {
             return Ok(());
         }
-        if matches!(edge.kind, PushEdge::TurnEnded(_)) {
+        if let PushEdge::TurnEnded(outcome) = &edge.kind {
             let origin:Option<String>=conn.query_row("SELECT t.input_origin FROM events e JOIN turns t
                 ON t.owner_id = ?1 AND t.session_id = e.session_id AND t.turn_id = json_extract(e.body,'$.turn_id')
                 WHERE e.owner_id = ?1 AND e.session_id = ?2 AND e.event_id = ?3 AND e.kind = 'turn_ended' AND e.applied = 1",
                 params![self.owner_id(),edge.session.id,edge.source_event_id],|r|r.get(0)).optional()?;
             if !origin
                 .and_then(|raw| serde_json::from_str::<InputOrigin>(&raw).ok())
-                .is_some_and(|origin| matches!(origin, InputOrigin::Operator {}))
+                .is_some_and(|origin| match origin {
+                    InputOrigin::Operator {} => true,
+                    // Nobody watches a loop: its failure is news, each round is not.
+                    InputOrigin::Scheduled { .. } => *outcome == hennery_proto::frames::TurnOutcome::Failed,
+                    _ => false,
+                })
             {
                 return Ok(());
             }

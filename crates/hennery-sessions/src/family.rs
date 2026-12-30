@@ -160,6 +160,7 @@ fn summary_in(conn: &Connection, owner: &str, s: SessionItem) -> Result<SessionS
     });
     let review = crate::review::unread(conn, owner, &s.session_id)?;
     let unseen = crate::unseen::unseen(conn, owner, &s.session_id)?;
+    let next_scheduled_at = crate::scheduled_turns::next_in(conn, owner, &s.session_id)?;
     Ok(SessionSummary {
         work: crate::work::snapshot_in(conn, owner, &s.session_id, false, None)?,
         configuration_error: conn.query_row(
@@ -174,6 +175,7 @@ fn summary_in(conn: &Connection, owner: &str, s: SessionItem) -> Result<SessionS
         unseen,
         parent_handled_questions,
         family,
+        next_scheduled_at,
     })
 }
 impl Store {

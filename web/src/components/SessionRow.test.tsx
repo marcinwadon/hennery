@@ -2,6 +2,7 @@ import { render as renderView, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { SessionSummary } from '../generated/view'
+import { dueTime } from '../lib/scheduled'
 import SessionRow, { rowText } from './SessionRow'
 import { json, routed } from '../test-stream'
 const rowServer = routed(() => json({ code: 'not_found', message: 'no' }, 404))
@@ -48,6 +49,21 @@ describe('rowText', () => {
 })
 
 describe('SessionRow', () => {
+  it.each([false, true])('names the next scheduled turn of a session at rest only (phone %s)', phone => {
+    const at = NOW + 12 * 60_000
+    const view = (over: Partial<SessionSummary>) => <SessionRow now={NOW} phone={phone} session={summary({ lifecycle: 'active', activity: 'idle', next_scheduled_at: at, ...over })} selected={false} />
+    const { container, rerender } = render(view({}))
+    const next = () => container.querySelector('.sess-next')?.textContent
+    expect(next()).toBe(`Next turn ${dueTime(at, NOW)}`)
+    rerender(view({ lifecycle: 'parked', activity: undefined }))
+    expect(next()).toBe(`Next turn ${dueTime(at, NOW)}`)
+    rerender(view({ next_scheduled_at: NOW - 1 }))
+    expect(next()).toBe('Next turn is due')
+    for (const other of [{ activity: 'running' }, { next_scheduled_at: undefined }, { lifecycle: 'parked', presumed_parked: true }]) {
+      rerender(view(other))
+      expect(next(), JSON.stringify(other)).toBeUndefined()
+    }
+  })
   it('shows unseen independently of status and removes the dot and weight after reading', () => {
     const row = summary({ title: 'A result', unseen: { event_id: 10 } })
     const view = render(<SessionRow now={NOW} session={row} selected={false} />)

@@ -374,7 +374,7 @@ export type PluginLease = { namespace_epoch: string, lease_until: number, };
  */
 export type PluginDeletionReceipt = { owner_id: string, hat_id: string, request_id: string, status: ForgetStatus, };
 
-export type InputOrigin = { "kind": "operator", } | { "kind": "work", ticket_id: string, generation: number, } | { "kind": "external_client", client_id: string, operation_id: string,
+export type InputOrigin = { "kind": "operator", } | { "kind": "work", ticket_id: string, generation: number, } | { "kind": "scheduled", schedule_id: string, } | { "kind": "external_client", client_id: string, operation_id: string,
 /**
  * Explicit operator marker (never inferred): this client is a
  * background inbox watch/worker automation. Defaulted for events
@@ -1254,6 +1254,29 @@ external_client?: string, };
  * Replace a queued item's text while retaining its stored images.
  */
 export type EditQueuedPrompt = { text: string, };
+
+/**
+ * A turn that waits in a session until its time, scheduled by the agent.
+ */
+export type ScheduledTurn = { id: string,
+/**
+ * Unix milliseconds. Past: it is due and waits until it can start.
+ */
+at: number, created_at: number, text: string,
+/**
+ * Which scheduled turn in a row it is since the operator or their client
+ * last wrote, from 1.
+ */
+in_a_row: number,
+/**
+ * The operator changed its text.
+ */
+edited: boolean, };
+
+/**
+ * Replace a waiting turn's time and text.
+ */
+export type EditScheduledTurn = { at: number, text: string, };
 
 /**
  * One block of a prompt as the collector stores it (ACP core §7, plan 6a):

@@ -38,6 +38,7 @@ export default function Hat({ hat, hosts, push, banner }: { hat: HatItem; hosts:
     {banner}
     {hat.purging && <p className="form-error" role="alert">This hat is being deleted. Its settings are read-only.</p>}
     <AutoContinue key={`limits-${hat.id}`} hat={hat} />
+    <ScheduledTurns key={`scheduled-${hat.id}`} hat={hat} />
     <Collaboration key={hat.id} hat={hat} />
     <Agents key={`a-${hat.id}`} hat={hat} hosts={hosts} />
     <History key={`h-${hat.id}`} hat={hat} />
@@ -45,9 +46,10 @@ export default function Hat({ hat, hosts, push, banner }: { hat: HatItem; hosts:
   </SettingsPage>
 }
 
-function AutoContinue({ hat }: { hat: HatItem }) {
+/** One switch of the hat with a route of its own, off until it says on. */
+function HatSwitch({ hat, setting: name, title, hint }: { hat: HatItem; setting: string; title: string; hint: string }) {
   const client = useClient()
-  const path = `/api/hats/${encodeURIComponent(hat.id)}/auto-continue`
+  const path = `/api/hats/${encodeURIComponent(hat.id)}/${name}`
   const setting = useResource(() => client.request<{ enabled: boolean }>('GET', path), [client, path])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -61,13 +63,26 @@ function AutoContinue({ hat }: { hat: HatItem }) {
       setting.reload()
     } finally { setBusy(false) }
   }
-  return <Group title="Usage limits" hint="Applies to all agents in this hat.">
-    {setting.error ? <Row title="Auto continue could not be read" hint={<Text>{setting.error}</Text>}>
-      <Button small variant="ghost" onClick={setting.reload}>Retry auto continue</Button>
-    </Row> : <SwitchRow title="Auto continue"
-      hint="When an agent hits a usage limit and reports a reset time, automatically queue a message to continue the task then, also for a task an external MCP client started. You can close the browser. Turning this off leaves your queued messages in place and cancels the ones waiting for external clients."
+  return <>
+    {setting.error ? <Row title={`${title} could not be read`} hint={<Text>{setting.error}</Text>}>
+      <Button small variant="ghost" onClick={setting.reload}>Retry {title.toLowerCase()}</Button>
+    </Row> : <SwitchRow title={title} hint={hint}
       checked={setting.data?.enabled ?? false} disabled={!setting.data || busy || hat.purging} onChange={on => void save(on)} />}
     {error && <div className="ui-row"><Outcome error={error} notice={null} /></div>}
+  </>
+}
+
+function AutoContinue({ hat }: { hat: HatItem }) {
+  return <Group title="Usage limits" hint="Applies to all agents in this hat.">
+    <HatSwitch hat={hat} setting="auto-continue" title="Auto continue"
+      hint="When an agent hits a usage limit and reports a reset time, automatically queue a message to continue the task then, also for a task an external MCP client started. You can close the browser. Turning this off leaves your queued messages in place and cancels the ones waiting for external clients." />
+  </Group>
+}
+
+function ScheduledTurns({ hat }: { hat: HatItem }) {
+  return <Group title="Scheduled turns" hint="A session that runs now gets the tools at its next start or resume.">
+    <HatSwitch hat={hat} setting="scheduled-turns" title="Sessions can schedule their own turns"
+      hint={`An agent can set a message for later, such as another look at CI in 15 minutes. Off cancels the turns that wait in ${visible(hat.name)}.`} />
   </Group>
 }
 

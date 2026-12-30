@@ -56,6 +56,7 @@ async function fixture(context: BrowserContext) {
     if (path === '/api/view/sessions/grok') return json(page)
     if (path === '/api/sessions/grok') return json({ ...summary, pending: [], mcp_delivery: { mode: 'unisolated', servers: 0, at: TS } })
     if (path === '/api/sessions/grok/usage') return json({ session_id: 'grok', source: 'acp', context: null, last_turn: null, session: { tokens: null, models: [], turns: 1, reported_turns: 0, since: null, cost: null, partial: true }, family: { totals: { tokens: null, models: [], turns: 1, reported_turns: 0, since: null, cost: null, partial: true }, sessions: 1, reporting_sessions: 0, cost_reporting_sessions: 0, truncated: false }, retention: { supported: false, requested: 'inherit', attached_request: null } })
+    if (path.endsWith('/scheduled-turns')) return json([])
     if (path === '/api/sessions/grok/events' || path === '/api/sessions/grok/queue') return json([])
     if (path === '/api/sessions/grok/catalog') return json({ session_id: 'grok', config_options: [], commands: [] })
     if (path === '/api/sessions/grok/files') return json({ artifacts: [], next_cursor: null, attachments: [], attachments_truncated: false })
