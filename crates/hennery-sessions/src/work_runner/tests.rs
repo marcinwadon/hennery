@@ -1020,6 +1020,7 @@ fn ordinary_question_requires_the_current_safe_generation_and_live_expiry() {
     assert_eq!(answer(changed).unwrap_err().to_string(), "ticket_request_conflict");
     assert!(read().unwrap().is_none());
     tx.commit().unwrap();
+    drop(conn);
     f.assign();
     assert_eq!(f.count(), 1);
 }
