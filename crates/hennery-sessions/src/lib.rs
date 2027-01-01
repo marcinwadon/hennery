@@ -62,6 +62,8 @@ pub mod scheduled_turns;
 mod steering;
 pub mod usage;
 pub mod usage_recount;
+mod work_decision_peers;
+mod work_decisions;
 
 #[cfg(test)]
 mod prompt_queue_head_tests {

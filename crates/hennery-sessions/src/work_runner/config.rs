@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) fn access(
+pub(crate) fn access(
     tx: &Transaction<'_>,
     store: &Store,
     identity: &SessionIdentity,

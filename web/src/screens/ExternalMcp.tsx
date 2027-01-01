@@ -157,6 +157,7 @@ const permissions = [
   ['intake', 'paused intake', 'Create and import paused tickets, dependencies and manual gates.'],
   ['edit', 'next-step edits', 'Change only the next step on paused tickets with no attempts or manual gate.'],
   ['events', 'change feed', 'Follow ticket, attempt, readiness and proposal changes by polling.'],
+  ['answer', 'ordinary Work answers', 'Read and answer ordinary ticket questions. Replies are attributed to this app.'],
 ] as const
 type Permission = typeof permissions[number][0]
 
@@ -203,7 +204,7 @@ function WorkAccess({ grant, hatName }: { grant: Grant; hatName: (id: string) =>
           {row.consent_id ? 'Remove access' : 'Allow read access'}
         </button>
         {row.consent_id && <div className="work-permissions">
-          <p>Each permission applies to this project only. None can start work, approve GO or change the runner. Removing read access removes all three.</p>
+          <p>Each permission applies to this project. Manual starts, GO approval and runner changes require their own authorization. Removing read access removes every permission for this project.</p>
           {permissions.map(([key, label, explanation]) => <div key={key}>
             <span>{explanation}</span>
             <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void load(row, key)}>

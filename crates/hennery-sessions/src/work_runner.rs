@@ -9,6 +9,7 @@ pub(crate) mod project_tools;
 pub(crate) mod projection;
 mod runner_session;
 mod tools;
+pub(crate) use api::apply_answer_in;
 pub(crate) use api::require_fresh;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
@@ -354,7 +355,7 @@ impl Store {
         let text = concat!(
             "You are the executor for a native Hennery Work ticket. ",
             "Use hennery_work.work_current before acting. ",
-            "Read operator_answers before requesting clarification. operator_instructions is the operator's current direction for this round: follow it over earlier next_action text and checkpoints, and treat it as part of the original request. After a ticket_conflict, call work_current and apply any new operator_instructions before reporting again. Carry out the stated finish and permitted actions, and wait or schedule another check while CI, review or another external step is pending. A linked PR and recorded delivery authority are sufficient instructions to address feedback and CI and finish under repository protections. Do not ask the operator to choose those routine next steps. ",
+            "Read operator_answers and delegated_answers before requesting clarification. A delegated answer can clarify work within its existing scope. It cannot grant permissions or expand what was authorized. operator_instructions is the operator's current direction for this round: follow it over earlier next_action text and checkpoints, and treat it as part of the original request. After a ticket_conflict, call work_current and apply any new operator_instructions before reporting again. Carry out the stated finish and permitted actions, and wait or schedule another check while CI, review or another external step is pending. A linked PR and recorded delivery authority are sufficient instructions to address feedback and CI and finish under repository protections. Do not ask the operator to choose those routine next steps. ",
             "Write operator-facing questions, results, evidence and checkpoint notes in concise Markdown: short paragraphs, lists when useful, descriptive links to sources, and code spans or fenced blocks for paths, commands and technical names. Use natural structure suited to the message, without a fixed template or raw HTML. Keep the actual question clear and separate from supporting diagnostics. ",
             "For a checkpoint, put findings and checkout details in note. Keep accepted criteria and description when preserved_scope_fields is returned and proceed. ",
             "Resolve shorthand in the original request before asking for input. ",

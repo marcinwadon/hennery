@@ -2403,3 +2403,368 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
     );
     h.state.shutdown.cancel();
 }
+
+#[tokio::test]
+async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session() {
+    use hennery_proto::frames::SessionBody;
+
+    let h = Harness::new().await;
+    let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
+    let owner = h.state.store.owner_id();
+    conn.execute(
+        "INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency)
+         VALUES(?1,?2,'alpha','host','claude','/project',1,1)",
+        [owner, &h.hat],
+    )
+    .unwrap();
+    let attach = |id: &str, cwd: &str| {
+        let session = h
+            .state
+            .store
+            .create_session_with_mcp(
+                id,
+                "host",
+                "claude",
+                cwd,
+                &h.hat,
+                None,
+                McpContext {
+                    source_policy: false,
+                    native_sources: false,
+                    capable: true,
+                    isolation: McpIsolation::ClaudeStrict,
+                    rules_name_other_hats: false,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        h.state
+            .store
+            .ingest(id, 1, &SessionBody::session_started("r", id))
+            .unwrap();
+        session
+            .servers
+            .into_iter()
+            .find_map(|s| match s {
+                McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                    Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let worker = attach("worker", "/project");
+    let peer = attach("peer", "/other-folder");
+    let neighbor = attach("neighbor", "/other-folder");
+    let input =
+        serde_json::from_value(json!({"project":"alpha","title":"Synthetic Work","request_key":"create"})).unwrap();
+    let ticket = h.state.store.create_ticket(&h.hat, "operator", &input).unwrap();
+    let assignment = serde_json::from_value(json!({
+        "request_key":"assignment","expected_version":ticket.version,"status":"working"
+    }))
+    .unwrap();
+    let working = h
+        .state
+        .store
+        .update_ticket(&h.hat, &ticket.id, "controller", &assignment)
+        .unwrap();
+    conn.execute(
+        "INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget)
+          VALUES(?1,?2,1,'worker','host','claude','/project','running',1)",
+        [owner, &ticket.id],
+    )
+    .unwrap();
+
+    let browser = Client::new();
+    let endpoint = h.url.replace("/mcp/builtin/hennery", "/mcp/builtin/work");
+    let call = async |token: &str, name: &str, arguments: Value| {
+        browser
+            .post(&endpoint)
+            .bearer_auth(token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["result"]
+            .clone()
+    };
+    let asked = call(
+        &worker,
+        "work_report",
+        json!({
+            "outcome":"ask","note":"Use the compact or wide layout?",
+            "request_key":"ordinary-question","expected_version":working.version
+        }),
+    )
+    .await;
+    assert_eq!(asked["isError"], false, "{asked}");
+    assert_eq!(asked["structuredContent"]["status"], "blocked");
+    for index in 0..41 {
+        let input = serde_json::from_value(json!({
+            "project":"alpha","title":format!("Other synthetic ticket {index}"),"request_key":format!("other-{index}")
+        }))
+        .unwrap();
+        let other = h.state.store.create_ticket(&h.hat, "operator", &input).unwrap();
+        let pause = serde_json::from_value(json!({
+            "request_key":format!("pause-{index}"),"expected_version":other.version,"status":"paused",
+            "next_action":"Held for explicit release"
+        }))
+        .unwrap();
+        assert_eq!(
+            h.state
+                .store
+                .update_ticket(&h.hat, &other.id, "operator", &pause)
+                .unwrap()
+                .status,
+            "paused"
+        );
+    }
+    conn.execute(
+        "UPDATE work_runners SET enabled=0 WHERE owner_id=?1 AND hat_id=?2 AND project='alpha'",
+        [owner, &h.hat],
+    )
+    .unwrap();
+
+    let password = h
+        .state
+        .operator
+        .verify_password("correct horse battery")
+        .unwrap()
+        .unwrap();
+    let cookie = h
+        .state
+        .operator
+        .open_session("test", &password, unix_now())
+        .unwrap()
+        .unwrap();
+    let consent_url = h.url.replace(
+        "/mcp/builtin/hennery",
+        &format!("/api/hats/{}/work/decision-peers?project=alpha", h.hat),
+    );
+    let request = |method| {
+        browser
+            .request(method, &consent_url)
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+    };
+    let initial = request(reqwest::Method::GET)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let project = &initial["project_id"];
+    let question_input = json!({"project_id":project,"ticket_id":ticket.id});
+    assert_eq!(
+        call(&peer, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
+        "not_found"
+    );
+    assert!(
+        initial["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "peer")
+    );
+    assert!(
+        !initial["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "worker")
+    );
+    let grant = |prior: Value| {
+        json!({"project_id":project,"binding":initial["binding"],
+        "session_id":"peer","expected_consent_id":prior,"action":"grant","ttl_seconds":900})
+    };
+    let consent = async |body: Value| request(reqwest::Method::POST).json(&body).send().await.unwrap();
+    let no_cookie = browser
+        .post(&consent_url)
+        .header("origin", ORIGIN)
+        .json(&grant(Value::Null))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(no_cookie.status(), StatusCode::UNAUTHORIZED);
+
+    let first = consent(grant(Value::Null))
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(first["grants"][0]["status"], "active");
+    let first_id = first["grants"][0]["id"].clone();
+    assert_eq!(consent(grant(Value::Null)).await.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        call(&neighbor, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
+        "not_found"
+    );
+    assert_eq!(
+        call(&peer, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "peer",
+                "operator-turn",
+                &[json!({"type":"text","text":"Read the layout question and respond compact."})]
+            )
+            .unwrap()
+    );
+
+    // The test injects the durable origin fixture. The MCP request still goes
+    // through authentication and the ordinary-question endpoint.
+    conn.execute(
+        "UPDATE turns SET input_origin=?1 WHERE owner_id=?2 AND session_id='peer' AND turn_id='operator-turn'",
+        rusqlite::params![
+            json!({"kind":"external_client","client_id":"test-client","operation_id":"test-op"}).to_string(),
+            owner
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        call(&peer, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
+    conn.execute("UPDATE turns SET input_origin='{\"kind\":\"operator\"}' WHERE owner_id=?1 AND session_id='peer' AND turn_id='operator-turn'", [owner]).unwrap();
+    let inventory = call(&peer, "work_decision_projects", json!({})).await;
+    assert_eq!(inventory["structuredContent"]["projects"][0]["consent_id"], first_id);
+
+    conn.execute(
+        "UPDATE work_decision_peer_consents SET expires_at=0 WHERE owner_id=?1 AND id=?2",
+        [owner, first_id.as_str().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(
+        call(&peer, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
+        "not_found"
+    );
+    let rotated = consent(grant(first_id.clone()))
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let consent_id = &rotated["grants"][0]["id"];
+    assert_ne!(consent_id, &first_id);
+    let read = call(&peer, "work_get_question", question_input.clone()).await;
+    assert_eq!(read["isError"], false, "{read}");
+    let payload = &read["structuredContent"];
+    let question = &payload["question"];
+    assert_eq!(payload["consent_id"], *consent_id);
+    assert_eq!(question["kind"], "ordinary_work_question");
+    assert_eq!(question["text"], "Use the compact or wide layout?");
+    let answer = json!({"project_id":project,"consent_id":consent_id,"ticket_id":ticket.id,
+        "decision_id":question["decision_id"],"generation":question["generation"],
+        "expected_version":question["version"],"request_key":"selected-answer","answer":"Use compact."});
+    let mut stale = answer.clone();
+    stale["consent_id"] = first_id;
+    assert_eq!(
+        call(&peer, "work_answer", stale).await["structuredContent"]["code"],
+        "not_found"
+    );
+    let accepted = call(&peer, "work_answer", answer.clone()).await;
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    assert_eq!(accepted["structuredContent"]["status"], "queued");
+    assert_eq!(accepted["structuredContent"]["execution"], "manual_start_required");
+    assert_eq!(
+        call(&peer, "work_answer", answer.clone()).await["structuredContent"],
+        accepted["structuredContent"]
+    );
+
+    let revoked = consent(json!({"project_id":project,"binding":initial["binding"],
+        "session_id":"peer","expected_consent_id":consent_id,"action":"revoke"}))
+    .await
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(revoked["grants"][0]["status"], "revoked");
+    assert_ne!(revoked["grants"][0]["id"], *consent_id);
+    assert_eq!(
+        call(&peer, "work_answer", answer).await["structuredContent"]["code"],
+        "not_found"
+    );
+    assert_eq!(consent(grant(Value::Null)).await.status(), StatusCode::CONFLICT);
+    let remaining: (i64, i64, i64) = conn
+        .query_row(
+            "SELECT count(*),sum(status='paused'),sum(status='queued' AND id=?3) FROM work_tickets
+         WHERE owner_id=?1 AND hat_id=?2 AND project='alpha'",
+            rusqlite::params![owner, h.hat, ticket.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(remaining, (42, 41, 1));
+    let (attempts, enabled): (i64, bool) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM work_attempts WHERE owner_id=r.owner_id),r.enabled
+         FROM work_runners r WHERE r.owner_id=?1 AND r.hat_id=?2 AND r.project='alpha'",
+            [owner, &h.hat],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((attempts, enabled), (1, false));
+
+    // The operator may separately enable autostart. The same scheduler resumes
+    // this ticket after the original host attests that its worker closed.
+    h.state.store.ingest("worker", 2, &SessionBody::SessionClosed).unwrap();
+    let runner_path = h.url.replace(
+        "/mcp/builtin/hennery",
+        &format!("/api/hats/{}/work/runner?project=alpha", h.hat),
+    );
+    let runner = browser
+        .put(runner_path)
+        .header("origin", ORIGIN)
+        .header("cookie", format!("__Host-hennery_session={cookie}"))
+        .json(&json!({"revision":1,"host_id":"host","agent":"claude","cwd":"/project","enabled":true,"concurrency":1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(runner.status(), StatusCode::OK, "{}", runner.text().await.unwrap());
+    let (sender, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let registration = h
+        .state
+        .hub
+        .register(
+            "host",
+            sender,
+            Capabilities(vec![Capability::McpServers, Capability::ResolvePath]),
+            AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
+        )
+        .unwrap();
+    h.state.hub.mark_ready("host", registration.conn_id);
+    hennery_sessions::work_runner::start(&h.state);
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let later: (i64, i64) = conn
+                .query_row(
+                    "SELECT count(*),sum(ticket_id=?2 AND generation=2) FROM work_attempts WHERE owner_id=?1",
+                    [owner, &ticket.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            if later != (1, 0) {
+                assert_eq!(later, (2, 1));
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    h.state.shutdown.cancel();
+}

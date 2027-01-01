@@ -1,6 +1,7 @@
 //! Work permissions are independent of session and source access.
 mod changes;
 mod commands;
+mod decisions;
 use crate::{
     AppState,
     external_clients::{self, ExternalIdentity},
@@ -21,7 +22,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 const PROJECTS: &str = "SELECT p.id,p.hat_id,p.project,p.binding,c.revision,g.consent_id,g.cursor_key,g.intake_id,g.edit_id,g.events_id,g.events_from,
- coalesce((SELECT revision FROM work_runners r WHERE r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project),0)
+ coalesce((SELECT revision FROM work_runners r WHERE r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project),0),g.answer_id
  FROM work_project_ids p JOIN external_clients c ON c.owner_id=p.owner_id
  LEFT JOIN external_work_reads g ON g.owner_id=p.owner_id AND g.project_id=p.id AND g.client_id=c.id AND g.client_revision=c.revision
  WHERE p.owner_id=?1 AND c.id=?2 AND c.revoked_at IS NULL AND c.expires_at>unixepoch()
@@ -34,6 +35,7 @@ pub(crate) struct Access {
     intake: bool,
     edit: bool,
     events: bool,
+    answer: bool,
 }
 
 struct Scope {
@@ -47,6 +49,7 @@ struct Scope {
     events: Option<String>,
     events_from: i64,
     runner: i64,
+    answer: Option<String>,
 }
 
 impl Scope {
@@ -66,6 +69,7 @@ impl Scope {
                     events: r.get(9)?,
                     events_from: r.get(10)?,
                     runner: r.get(11)?,
+                    answer: r.get(12)?,
                 })
             },
         )
@@ -84,7 +88,7 @@ fn projects(tx: &Transaction<'_>, owner: &str, id: &str, operator: bool) -> Resu
             "project": row.get::<_, String>(2)?,
         });
         let mut permissions = serde_json::Map::new();
-        for (index, cap) in [(7, "intake"), (8, "edit"), (9, "events")] {
+        for (index, cap) in [(7, "intake"), (8, "edit"), (9, "events"), (12, "answer")] {
             if let Some(grant) = row.get::<_, Option<String>>(index)? {
                 permissions.insert(cap.into(), grant.into());
             }
@@ -142,10 +146,12 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                 let mut intake = scope.intake.clone();
                 let mut edit = scope.edit.clone();
                 let mut events = scope.events.clone();
+                let mut answer = scope.answer.clone();
                 let mut start = scope.events_from;
                 let slot = match cap.as_str() {
                     "intake" => &mut intake,
                     "edit" => &mut edit,
+                    "answer" => &mut answer,
                     "events" => {
                         start = changes::watermark(&tx, owner, &scope)?;
                         &mut events
@@ -155,7 +161,7 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                 ensure!(slot.is_none() == input.allow, "stale_consent");
                 *slot = input.allow.then(|| uuid::Uuid::now_v7().to_string());
                 tx.execute(
-                    "UPDATE external_work_reads SET intake_id=?4,edit_id=?5,events_id=?6,events_from=?7,consent_id=?8
+                    "UPDATE external_work_reads SET intake_id=?4,edit_id=?5,events_id=?6,events_from=?7,consent_id=?8,answer_id=?9
                     WHERE owner_id=?1 AND client_id=?2 AND project_id=?3",
                     params![
                         owner,
@@ -165,7 +171,8 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                         edit,
                         events,
                         start,
-                        uuid::Uuid::now_v7().to_string()
+                        uuid::Uuid::now_v7().to_string(),
+                        answer,
                     ],
                 )?;
             } else if input.allow {
@@ -224,6 +231,7 @@ pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<A
         intake: any("intake"),
         edit: any("edit"),
         events: any("events"),
+        answer: any("answer"),
     })
 }
 
@@ -283,6 +291,9 @@ pub(crate) fn tools(access: Access) -> Vec<Value> {
         tools.push(json!({"name":"work_changes","description":"Poll project changes from the first ticket page snapshot_cursor. Advance with next_cursor even at the tail. On resync_required restart the snapshot.","inputSchema":{"type":"object","properties":{"project_id":string,"after":cursor,"limit":limit},"required":["project_id","after"],"additionalProperties":false}}));
     }
     tools.extend(commands::tools(&access));
+    if access.answer {
+        tools.extend(decisions::tools());
+    }
     tools
 }
 
@@ -328,6 +339,9 @@ impl Page<'_> {
 }
 
 pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, args: Value) -> Result<Value> {
+    if decisions::handles(name) {
+        return decisions::invoke(state, identity, name, args);
+    }
     if commands::handles(name) {
         return commands::invoke(state, identity, name, args);
     }
@@ -506,7 +520,7 @@ mod tests {
         drop(conn);
         let store = crate::store::Store::open(&db).unwrap();
         let mut c = store.conn();
-        assert!(c.query_row("SELECT consent_id='original' AND cursor_key=X'0011' AND intake_id IS NULL AND edit_id IS NULL AND events_id IS NULL
+        assert!(c.query_row("SELECT consent_id='original' AND cursor_key=X'0011' AND intake_id IS NULL AND edit_id IS NULL AND events_id IS NULL AND answer_id IS NULL
           FROM external_work_reads WHERE owner_id=?1",[&owner],|r|r.get::<_,bool>(0)).unwrap());
         hennery_kernel::db::migrate_component(&mut c, "external_work", old).unwrap();
     }

@@ -20,6 +20,7 @@ import { useWorkMutation } from './useWorkMutation'
 import Dialog from '../../components/Dialog'
 import WorkMarkdown from './WorkMarkdown'
 import { sourceIcons } from './WorkList'
+import PeerAnswerAccess from './PeerAnswerAccess'
 
 export function SourceDialog(props: Parameters<typeof TakeOver>[0]) {
   const [busy, setBusy] = useState(false)
@@ -189,6 +190,7 @@ export function ProjectRules({
           <div className="ui-group-head"><h2>What quick requests may do</h2><p>Used when you add a task from the box on the Work page.</p></div>
           {runner.data && <QuickRequestPolicy key={'q' + (runner.data.runner?.revision ?? 0)} path={runnerPath} value={runner.data.runner} reload={runner.reload} />}
         </section>
+        <PeerAnswerAccess hat={hat} project={scope} />
         <section>
           <div className="wk-sec-row">
             <div className="ui-group-head"><h2>Where tickets come from</h2><p>Hennery checks these places and opens a ticket for each match.</p></div>
