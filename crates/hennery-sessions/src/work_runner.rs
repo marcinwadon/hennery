@@ -216,16 +216,26 @@ impl Store {
             "DELETE FROM work_config_proposals WHERE owner_id=?1 AND session_id=?2",
             params![owner, session],
         )?;
+        // A tombstone keeps the session row, so its peer consents do not cascade.
+        tx.execute(
+            "DELETE FROM work_decision_peer_consents WHERE owner_id=?1 AND session_id=?2",
+            params![owner, session],
+        )?;
         // Session tool replay receipts cascade from the grant. The ticket store
         // also records that actor's retry keys independently of the timeline.
         let actor = format!("session:{session}");
+        let answer_actor = format!("work-answer:{actor}");
         tx.execute(
-            "DELETE FROM work_ticket_receipts WHERE owner_id=?1 AND hat_id=?2 AND actor=?3",
-            params![owner, hat, actor],
+            "DELETE FROM work_decision_receipts WHERE owner_id=?1 AND principal=?2",
+            params![owner, actor],
         )?;
         tx.execute(
-            "UPDATE work_ticket_history SET actor='deleted-session' WHERE owner_id=?1 AND hat_id=?2 AND actor=?3",
-            params![owner, hat, actor],
+            "DELETE FROM work_ticket_receipts WHERE owner_id=?1 AND hat_id=?2 AND actor IN (?3,?4)",
+            params![owner, hat, actor, answer_actor],
+        )?;
+        tx.execute(
+            "UPDATE work_ticket_history SET actor='deleted-session' WHERE owner_id=?1 AND hat_id=?2 AND actor IN (?3,?4)",
+            params![owner, hat, actor, answer_actor],
         )?;
         let assignment=tx.query_row("SELECT ticket_id,generation,phase,effect_pending,runtime_pending IS NOT NULL FROM work_attempts WHERE owner_id=?1 AND session_id=?2",params![owner,session],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?))).optional()?;
         let Some((id, generation, phase, uncertain, runtime_gate)) = assignment else {

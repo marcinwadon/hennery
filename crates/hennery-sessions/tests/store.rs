@@ -3128,6 +3128,8 @@ fn rows_of(
             "delegation_attention" => format!("child_id = '{id}'"),
             "delegation_notices" => format!("child_id = '{id}' OR parent_id = '{id}' OR root_id = '{id}'"),
             "external_operations" => format!("session_id = '{id}' OR source_session_id = '{id}'"),
+            "work_decision_receipts" => format!("principal = 'session:{id}'"),
+            "work_ticket_receipts" => format!("actor IN ('session:{id}', 'work-answer:session:{id}')"),
             // Deliveries reference subscriptions indirectly; retain an independent
             // key after their subscription has been deleted to detect orphan rows.
             "external_event_deliveries" => format!("subscription_id = 'events-sub-{id}'"),
@@ -3349,7 +3351,20 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
         let hat = store.find_session(session).unwrap().unwrap().hat_id;
         let actor = format!("session:{session}");
         let ticket=store.create_ticket(&hat,&actor,&serde_json::from_value(json!({"title":"Keep the independently owned report","project":"delete-test","request_key":"capture"})).unwrap()).unwrap();
-        store.update_ticket(&hat,&ticket.id,"controller",&serde_json::from_value(json!({"status":"working","request_key":format!("assign-{session}"),"expected_version":ticket.version})).unwrap()).unwrap();
+        let response = store
+            .update_ticket(
+                &hat,
+                &ticket.id,
+                &format!("work-answer:{actor}"),
+                &serde_json::from_value(json!({
+                    "next_action":"Use the existing design",
+                    "request_key":"answer",
+                    "expected_version":ticket.version
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        store.update_ticket(&hat,&ticket.id,"controller",&serde_json::from_value(json!({"status":"working","request_key":format!("assign-{session}"),"expected_version":response.version})).unwrap()).unwrap();
         conn.execute(
             "INSERT INTO work_config_session_grants(owner_id,session_id) SELECT owner_id,id FROM sessions WHERE id=?1",
             [session],
@@ -3359,6 +3374,27 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
         conn.execute("INSERT INTO work_session_grants(owner_id,hat_id,project,session_id) SELECT owner_id,hat_id,'delete-test',id FROM sessions WHERE id=?1",[session]).unwrap();
         conn.execute("INSERT INTO work_agent_receipts(owner_id,session_id,request_key,request,response) SELECT owner_id,id,'req','private session request','private response' FROM sessions WHERE id=?1",[session]).unwrap();
         conn.execute("INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget,checkpoint,effect_pending) SELECT owner_id,?2,1,id,host_id,agent,cwd,'running',1,'private checkpoint',1 FROM sessions WHERE id=?1",rusqlite::params![session,ticket.id]).unwrap();
+        conn.execute(
+            "INSERT INTO work_decision_peer_consents(owner_id,id,project_id,project_binding,session_id,host_id,agent,cwd,action,created_at,expires_at)
+             SELECT s.owner_id,'consent-'||s.id,p.id,p.binding,s.id,s.host_id,s.agent,s.cwd,'grant',0,9999999999
+             FROM sessions s JOIN work_project_ids p ON p.owner_id=s.owner_id AND p.hat_id=s.hat_id AND p.project='delete-test'
+             WHERE s.id=?1",
+            [session],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO work_ordinary_questions(owner_id,id,ticket_id,generation,ticket_version,expires_at)
+             SELECT owner_id,'decision-'||session_id,ticket_id,generation,1,9999999999
+             FROM work_attempts WHERE session_id=?1",
+            [session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO work_decision_receipts(owner_id,principal,consent_id,request_key,decision_id,digest,response)
+             SELECT owner_id,'session:'||session_id,id,'answer','decision-'||session_id,'digest','{}'
+             FROM work_decision_peer_consents WHERE session_id=?1",
+            [session],
+        )
+        .unwrap();
         tickets.push((hat, ticket.id));
     }
     // Seed both a deletion target and an independent retained Events queue,
@@ -3404,7 +3440,10 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
         "work_agent_receipts",
         "work_config_proposals",
         "work_config_session_grants",
+        "work_decision_peer_consents",
+        "work_decision_receipts",
         "work_session_grants",
+        "work_ticket_receipts",
         "work_attempts",
         "acp_view_entities",
         "acp_view_refs",
@@ -3485,7 +3524,12 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
             .iter()
             .any(|entry| entry.summary == "Assignment session deleted")
     );
-    assert!(held.history.iter().all(|entry| entry.actor != "session:s1"));
+    assert!(
+        held.history
+            .iter()
+            .all(|entry| !matches!(entry.actor.as_str(), "session:s1" | "work-answer:session:s1"))
+    );
+    assert!(held.history.iter().any(|entry| entry.actor == "deleted-session"));
     let preserved:bool=conn.query_row("SELECT session_id IS NULL AND phase='stopped' AND checkpoint='' AND agent='' AND cwd='' AND host_id='' AND effect_pending=1 FROM work_attempts WHERE ticket_id=?1",[deleted_ticket],|r|r.get(0)).unwrap();
     assert!(
         preserved,
@@ -3494,6 +3538,12 @@ fn a_deleted_session_leaves_only_its_tombstone_row_and_one_event() {
     let other = store.get_ticket(&tickets[1].0, &tickets[1].1).unwrap();
     assert_eq!(other.status, "working");
     assert!(other.history.iter().any(|entry| entry.actor == "session:s2"));
+    assert!(
+        other
+            .history
+            .iter()
+            .any(|entry| entry.actor == "work-answer:session:s2")
+    );
     let after = rows_of(&conn, "s1", &events, &turns, &hashes, &s1_uploads);
     for (table, n) in &after {
         let left = match table.as_str() {
