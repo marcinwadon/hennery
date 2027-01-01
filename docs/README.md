@@ -14,6 +14,7 @@ and [repo-local skill](../.agents/skills/hennery-work/SKILL.md). The
    boundaries, testing. Authoritative where subsystem specs disagree.
 2. Subsystem specs:
    - [Native Work](specs/2026-12-16-native-work-domain.md) — durable tickets, execution, rules and operator decisions. See the [operator guide](native-work.md).
+   - [Work execution control](specs/2027-01-01-work-execution.md) — proposed project modes, scoped client access and execution contracts. See [flows](specs/2027-01-01-work-execution-flows.md) and [delivery plan](plans/2027-01-01-work-execution.md).
    - [Native standalone session creation](specs/2026-12-01-native-session-create.md) — session-bound creation with a durable initial task and independent operator lifecycle.
    - [Same-hat peer sessions](specs/2026-11-27-peer-sessions.md) — native agent discovery, bounded canonical history reads and attributed messages between independent sessions, with a separate per-hat policy.
    - [Session files](specs/2026-11-18-session-files.md) — generic prompt files and explicitly published immutable artifact revisions.
