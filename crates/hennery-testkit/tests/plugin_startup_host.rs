@@ -250,6 +250,7 @@ async fn startup_context_does_not_leak_to_owned_child_or_bypass_config_and_close
             request_id: request.into(),
             turn_id: request.into(),
             content: vec![json!({"type":"text","text":"must stay fenced"})],
+            plugin_context: None,
             expected: PromptFence {
                 attach_generation: generation,
                 config_revision: revision
@@ -264,6 +265,7 @@ async fn startup_context_does_not_leak_to_owned_child_or_bypass_config_and_close
         request_id: "parent".into(),
         turn_id: "parent-turn".into(),
         content: vec![json!({"type":"text","text":"owned child task"})],
+        plugin_context: None,
         expected: PromptFence {
             attach_generation: 7,
             config_revision: evidence.config_revision
@@ -288,6 +290,7 @@ async fn startup_context_does_not_leak_to_owned_child_or_bypass_config_and_close
         request_id: "after-close-intent".into(),
         turn_id: "after-close-intent".into(),
         content: vec![json!({"type":"text","text":"must not reach adapter"})],
+        plugin_context: None,
         expected: PromptFence {
             attach_generation: 7,
             config_revision: evidence.config_revision + 1

@@ -306,6 +306,7 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_import_dependency",
         "work_import_duplicate",
         "work_import_manifest",
+        "work_runner_revision",
         "ticket_dependency_cycle",
         "ticket_not_found",
         "invalid_ticket",
@@ -401,6 +402,12 @@ pub fn error_message(error: &anyhow::Error) -> String {
             Some("Capture requires a current operator turn with a text request of at most 32768 bytes.")
         }
         "work_request_url" => Some("Use the exact source URL in the current operator request."),
+        "work_runner_revision" => Some("Read the latest runner revision with work_config_read and retry."),
+        "work_import_manifest" => Some("Provide 1 to 128 tickets with stable external keys and paused initial status."),
+        "work_import_duplicate" => Some("Remove duplicate ticket keys or repeated dependencies."),
+        "work_import_dependency" => Some("A dependency is missing from this project and the supplied manifest."),
+        "work_import_conflict" => Some("An import key already belongs to a different definition or a deleted ticket."),
+        "ticket_dependency_cycle" => Some("Resolve the dependency cycle before retrying."),
         "work_effect_unresolved" => {
             Some("Resolve the previous operation with verified evidence or ask the operator before continuing.")
         }

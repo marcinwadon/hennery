@@ -1078,6 +1078,7 @@ fn handle(
             turn_id,
             content,
             expected,
+            plugin_context,
         } => match live_session(sessions, &session_id) {
             Some(handle)
                 if handle.send(SessionCmd::FencedPrompt {
@@ -1085,6 +1086,7 @@ fn handle(
                     turn_id,
                     content,
                     expected,
+                    plugin_context,
                 }) => {}
             _ => not_attached(uplink, request_id),
         },

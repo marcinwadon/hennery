@@ -846,6 +846,12 @@ export function TicketDetail({
                 {attempts.map((a) => (
                   <li key={a.generation}>
                     <div><strong>Attempt {a.generation} · {a.phase}</strong><span className="wk-muted">{when(a.started_at)} · <AttemptSession sessionId={a.session_id} /></span></div>
+                    {a.launch && <p className="wk-muted">
+                      {a.launch.error ? 'Runtime settings rejected' : a.launch.confirmed ? 'Runtime settings confirmed' : 'Runtime settings awaiting confirmation'}
+                      {a.launch.requested.model ? ` · ${a.launch.requested.model}` : ''}
+                      {a.launch.requested.mode ? ` · ${a.launch.requested.mode === 'agent-full-access' ? 'Full Access' : a.launch.requested.mode}` : ''}
+                      {a.launch.error ? ` · ${a.launch.error.replaceAll('_', ' ')}` : ''}
+                    </p>}
                     {a.checkpoint && <details><summary aria-label={`Checkpoint for attempt ${a.generation}`}>Checkpoint</summary><WorkMarkdown>{a.checkpoint}</WorkMarkdown></details>}
                   </li>
                 ))}

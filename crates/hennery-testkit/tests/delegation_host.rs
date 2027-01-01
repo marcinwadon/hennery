@@ -85,6 +85,7 @@ fn prompt(expected: PromptFence, request: &str) -> SessionCmd {
         turn_id: request.into(),
         content: vec![json!({"type":"text","text":"brief"})],
         expected,
+        plugin_context: None,
     }
 }
 async fn stop(handle: session::SessionHandle) {
@@ -758,7 +759,18 @@ async fn host_wire_routes_catalog_attach_and_fenced_prompt() {
         HostKey::from_seed([8; 32]),
         cwd.join("host"),
     );
-    cfg.roster.add("chosen".into(), fake(script(), &cwd));
+    let mut chosen = script();
+    for option in &mut chosen.config_options {
+        match option["id"].as_str() {
+            Some("mode") => option["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"value":"agent-full-access","name":"Full Access"})),
+            Some("effort") => option["id"] = json!("reasoning_effort"),
+            _ => {}
+        }
+    }
+    cfg.roster.add("chosen".into(), fake(chosen, &cwd));
     let cancelled_pid = cwd.join("cancelled.pid");
     let disconnected_pid = cwd.join("disconnected.pid");
     for (agent, pid_file) in [("hanging", &cancelled_pid), ("hanging-disconnect", &disconnected_pid)] {
@@ -959,7 +971,12 @@ async fn host_wire_routes_catalog_attach_and_fenced_prompt() {
         committed_seq: 0,
         agent: "chosen".into(),
         cwd: cwd.display().to_string(),
-        config: SessionConfig::default(),
+        config: SessionConfig {
+            model: Some("large".into()),
+            mode: Some("agent-full-access".into()),
+            axes: [("reasoning_effort".into(), ConfigValue::Id("high".into()))].into(),
+            ..Default::default()
+        },
         hat_id: "hat-test".into(),
         mcp: Default::default(),
         hooks: None,
@@ -975,6 +992,10 @@ async fn host_wire_routes_catalog_attach_and_fenced_prompt() {
         other => panic!("{other:?}"),
     };
     assert_eq!(evidence.attach_generation, 3);
+    assert_eq!(evidence.completeness, ConfigCompleteness::Complete);
+    assert_eq!(evidence.actual.model.as_deref(), Some("large"));
+    assert_eq!(evidence.actual.mode.as_deref(), Some("agent-full-access"));
+    assert_eq!(evidence.actual.axes["reasoning_effort"], ConfigValue::Id("high".into()));
     let root = read(&mut ws).await;
     assert!(
         matches!(&root, HostFrame::Session { session_id, seq: 2, body: SessionBody::ProjectRoot { project_root }, .. }
@@ -992,6 +1013,7 @@ async fn host_wire_routes_catalog_attach_and_fenced_prompt() {
             attach_generation: generation,
             config_revision: evidence.config_revision,
         },
+        plugin_context: None,
     };
     send(&mut ws, prompt(2, "stale")).await;
     assert!(matches!(read(&mut ws).await,HostFrame::Error{code,..} if code=="config_fence"));

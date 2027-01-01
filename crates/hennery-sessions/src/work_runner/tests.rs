@@ -776,3 +776,109 @@ fn deleting_a_ticket_requires_no_active_session_children_or_dependents() {
         assert_eq!(n, 0, "{table}");
     }
 }
+
+#[test]
+fn runtime_overrides_survive_legacy_edits_and_fence_superseded_attempts() {
+    let f = Fixture::new();
+    let owner = f.store.owner_id();
+    let change = |revision, overrides: Option<serde_json::Value>, cwd: &str| {
+        let mut input = json!({"revision":revision,"host_id":"host","cwd":cwd,
+            "agent":"codex","enabled":true,"concurrency":2});
+        if let Some(overrides) = overrides {
+            input["session_config"] = overrides;
+        }
+        let mut conn = f.store.conn();
+        let tx = conn.transaction().unwrap();
+        let saved = api::save_runner_in(&tx, owner, &f.hat, "alpha", serde_json::from_value(input).unwrap())?;
+        tx.commit()?;
+        Ok::<_, anyhow::Error>(saved)
+    };
+    let config = json!({"mode":"agent-full-access","model":"test-model",
+        "effort":{"axis":"reasoning_effort","value":"high"}});
+    assert_eq!(change(1, Some(config.clone()), "/scratch").unwrap().revision, 2);
+    let unchanged = change(2, None, "/scratch").unwrap();
+    assert_eq!(serde_json::to_value(&unchanged).unwrap()["session_config"], config);
+    assert_eq!(
+        change(3, None, "/moved").unwrap_err().to_string(),
+        "work_runner_config_binding"
+    );
+    f.assign();
+    let target = f.session();
+    assert_eq!(f.ticket().status, "working");
+    assert!(change(3, Some(json!({})), "/scratch").unwrap().session_config.is_none());
+    let mut conn = f.store.conn();
+    let tx = conn.transaction().unwrap();
+    assert!(f.store.independent_origin_in(&tx, &target, &target).unwrap().is_none());
+    let phase: String = tx
+        .query_row("SELECT phase FROM work_attempts WHERE session_id=?1", [target], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(phase, "stopping");
+}
+
+#[test]
+fn enabled_runner_waits_for_both_paused_import_release_and_go() {
+    let f = Fixture::new();
+    let (gate, child) =
+        {
+            let mut conn = f.store.conn();
+            let tx = conn.transaction().unwrap();
+            let gate = f
+                .store
+                .create_paused_ticket_in(
+                    &tx,
+                    &f.hat,
+                    "test-import",
+                    &serde_json::from_value(json!({"request_key":"gate","project":"alpha","title":"Gate"})).unwrap(),
+                    true,
+                )
+                .unwrap();
+            let child = f.store.create_paused_ticket_in(&tx, &f.hat, "test-import", &serde_json::from_value(
+            json!({"request_key":"child","project":"alpha","title":"Dependent work","dependencies":[gate.id]})
+        ).unwrap(),false).unwrap();
+            tx.commit().unwrap();
+            (gate, child)
+        };
+    let assign = |ticket: &Ticket| f.store.assign_work(&f.hat, "alpha", &ticket.id, "host").unwrap();
+    assign(&gate);
+    assign(&child);
+    assert_eq!(f.count(), 0);
+    f.store
+        .update_ticket(
+            &f.hat,
+            &child.id,
+            "operator",
+            &UpdateTicket {
+                request_key: "resume".into(),
+                expected_version: child.version,
+                status: Some("queued".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assign(&child);
+    assert_eq!(f.count(), 0);
+    f.store
+        .update_ticket(
+            &f.hat,
+            &gate.id,
+            "operator:go",
+            &UpdateTicket {
+                request_key: "go".into(),
+                expected_version: gate.version,
+                status: Some("done".into()),
+                result: Some("GO".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assign(&child);
+    assert_eq!(f.count(), 1);
+    let id: String = f
+        .store
+        .conn()
+        .query_row("SELECT ticket_id FROM work_attempts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(id, child.id);
+}

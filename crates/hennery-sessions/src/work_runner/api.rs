@@ -1,4 +1,4 @@
-use super::{Attempt, Runner, runner_in};
+use super::{Runner, runner_in};
 use crate::{
     AppState,
     api::{error, internal},
@@ -70,6 +70,11 @@ pub(super) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
                 StatusCode::CONFLICT,
                 "effect_uncertain",
                 "The instruction was not saved: verify the previous external action before starting a round",
+            ),
+            "work_runner_config_binding" => error(
+                StatusCode::CONFLICT,
+                "work_runner_config_binding",
+                "Review or clear the runtime settings when changing the runner host, folder or agent",
             ),
             "work_gate_state" => error(
                 StatusCode::CONFLICT,
@@ -172,16 +177,30 @@ pub(super) fn save_runner_in(
         "invalid"
     );
     ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM hats h WHERE owner_id=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=?1 AND hat_id=h.id))",params![o,hat],|r|r.get::<_,bool>(0))?,"not_found");
-    if r.enabled {
+    let previous = runner_in(tx, o, hat, project)?;
+    ensure!(previous.as_ref().map_or(0, |p| p.revision) == r.revision, "conflict");
+    let binding_changed = previous
+        .as_ref()
+        .is_some_and(|p| p.host_id != r.host_id || p.agent != r.agent || p.cwd != r.cwd);
+    if let Some(config) = &r.session_config {
+        config.validate()?;
+        if config == &super::runner_session::Overrides::default() {
+            r.session_config = None;
+        }
+    } else if let Some(config) = previous.as_ref().and_then(|p| p.session_config.as_ref()) {
+        ensure!(!binding_changed, "work_runner_config_binding");
+        r.session_config = Some(config.clone());
+    }
+    if r.enabled || r.session_config.is_some() {
         ensure!(
             crate::delegation_runtime::same_hat_in(tx, o, &r.host_id, hat, &r.cwd)?,
             "source_hat"
         );
+    }
+    if r.enabled {
         ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM work_runners WHERE owner_id=?1 AND hat_id=?2 AND project<>?3 AND host_id=?4 AND agent=?5 AND cwd=?6 AND enabled=1)",
                 params![o,hat,project,r.host_id,r.agent,r.cwd],|r|r.get::<_,bool>(0))?,"runner_overlap");
     }
-    let previous = runner_in(tx, o, hat, project)?;
-    ensure!(previous.as_ref().map_or(0, |p| p.revision) == r.revision, "conflict");
     if let Some(value) = r.quick_request_authority.as_mut() {
         *value = value.trim().to_owned();
         ensure!(value.len() <= 2000 && !value.contains('\0'), "invalid");
@@ -190,18 +209,17 @@ pub(super) fn save_runner_in(
         r.quick_request_authority = previous.as_ref().and_then(|p| p.quick_request_authority.clone());
     }
     r.quick_request_authority = r.quick_request_authority.filter(|a| !a.is_empty());
-    if previous
-        .is_some_and(|p| p.enabled && (!r.enabled || p.host_id != r.host_id || p.agent != r.agent || p.cwd != r.cwd))
-    {
+    if previous.is_some_and(|p| p.enabled && (!r.enabled || binding_changed || p.session_config != r.session_config)) {
         tx.execute(
             "DELETE FROM work_session_grants WHERE owner_id=?1 AND hat_id=?2 AND project=?3",
             params![o, hat, project],
         )?;
         tx.execute("UPDATE work_attempts SET phase='stopping' WHERE owner_id=?1 AND phase IN ('starting','running') AND ticket_id IN (SELECT id FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3)",params![o,hat,project])?;
     }
-    tx.execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,quick_request_authority) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-            ON CONFLICT(owner_id,hat_id,project) DO UPDATE SET host_id=excluded.host_id,agent=excluded.agent,cwd=excluded.cwd,enabled=excluded.enabled,concurrency=excluded.concurrency,quick_request_authority=excluded.quick_request_authority,revision=revision+1",
-            params![o,hat,project,r.host_id,r.agent,r.cwd,r.enabled,r.concurrency,r.quick_request_authority])?;
+    let session_config = r.session_config.as_ref().map(serde_json::to_string).transpose()?;
+    tx.execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,quick_request_authority,session_config) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+            ON CONFLICT(owner_id,hat_id,project) DO UPDATE SET host_id=excluded.host_id,agent=excluded.agent,cwd=excluded.cwd,enabled=excluded.enabled,concurrency=excluded.concurrency,quick_request_authority=excluded.quick_request_authority,session_config=excluded.session_config,revision=revision+1",
+            params![o,hat,project,r.host_id,r.agent,r.cwd,r.enabled,r.concurrency,r.quick_request_authority,session_config])?;
     r.revision += 1;
     Ok(r)
 }
@@ -240,23 +258,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
         let tx = c.transaction()?;
         let t = state.store.get_ticket_in(&tx, &hat, &id)?;
         let runner = runner_in(&tx, state.store.owner_id(), &hat, &t.project)?;
-        let attempts = {
-            let mut s=tx.prepare("SELECT generation,session_id,phase,checkpoint,coalesce(next_check,retry_after),started_at,host_id,agent,cwd FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 100")?;
-            s.query_map(params![state.store.owner_id(), id], |r| {
-                Ok(Attempt {
-                    generation: r.get(0)?,
-                    session_id: r.get(1)?,
-                    phase: r.get(2)?,
-                    checkpoint: r.get(3)?,
-                    next_check: r.get(4)?,
-                    started_at: r.get(5)?,
-                    host_id: r.get(6)?,
-                    agent: r.get(7)?,
-                    cwd: r.get(8)?,
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-        };
+        let attempts = super::runner_session::attempts_in(&tx, state.store.owner_id(), &id, i64::MAX, 100)?;
         let stop_verification=tx.query_row("SELECT generation,session_id FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 AND phase='stopping' AND stopping_since<=unixepoch()-180",
             params![state.store.owner_id(),id],|r|Ok(json!({"generation":r.get::<_,i64>(0)?,"session_id":r.get::<_,Option<String>>(1)?}))).optional()?;
         let runtime_question=tx.query_row("SELECT a.session_id,p.pending_id,p.kind FROM work_attempts a JOIN pending p ON p.session_id=a.session_id AND p.state='open' AND p.owner_id=a.owner_id

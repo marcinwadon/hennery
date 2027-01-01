@@ -1416,7 +1416,7 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
     let mut stale = manual.clone();
     stale["params"]["arguments"]["expected_runner_revision"] = json!(1);
     let response = rpc(manual_token.clone(), stale).await.json::<Value>().await.unwrap();
-    assert_eq!(response["result"]["structuredContent"]["code"], "ticket_conflict");
+    assert_eq!(response["result"]["structuredContent"]["code"], "work_runner_revision");
     let wrong_root = rpc(token.clone(), manual.clone()).await;
     let wrong_root = wrong_root.json::<Value>().await.unwrap();
     assert_eq!(wrong_root["result"]["structuredContent"]["code"], "not_found");
@@ -1763,7 +1763,7 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     stale["expected_runner_revision"] = json!(1);
     assert_eq!(
         rpc(&token, "work_import", stale).await["structuredContent"]["code"],
-        "ticket_conflict"
+        "work_runner_revision"
     );
     assert_eq!(
         rpc(&wrong, "work_import", manifest.clone()).await["structuredContent"]["code"],
@@ -1966,6 +1966,48 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     assert_eq!(next.status, "paused");
     assert_eq!(counts(), (42, 42, 1, 0));
 
+    // Existing operator-created dependencies can cross projects within a
+    // hat. The project-scoped reader exposes only the blocker count.
+    let outside = h
+        .state
+        .store
+        .create_ticket(
+            &h.hat,
+            "operator",
+            &serde_json::from_value(json!({
+                "project":"other","request_key":"existing-outside","title":"Existing work","dependencies":[second]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let outside_list = rpc(
+        &wrong,
+        "work_list_tickets",
+        json!({
+            "project":"other","expected_runner_revision":2
+        }),
+    )
+    .await;
+    assert_eq!(
+        outside_list["structuredContent"]["tickets"][0]["dependencies"],
+        json!([])
+    );
+    assert_eq!(
+        outside_list["structuredContent"]["tickets"][0]["blocked_dependency_count"],
+        1
+    );
+    let additional = rpc(
+        &wrong,
+        "work_import",
+        json!({
+            "project":"other","expected_runner_revision":2,"request_key":"existing-native-dependency",
+            "tickets":[{"external_key":"NEXT","title":"Follow up","dependencies":[{"id":outside.id}]}]
+        }),
+    )
+    .await;
+    assert_eq!(additional["structuredContent"]["created"], 1, "{additional}");
+    assert_eq!(counts(), (44, 43, 2, 0));
+
     // The same project key in another hat is a different project.
     use hennery_kernel::hats::{HatChange, NewRule};
     let HatChange::Done(foreign) = h.state.hosts.create_hat("Other test hat", None, unix_now()).unwrap() else {
@@ -2001,5 +2043,344 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     )
     .await;
     assert_eq!(attempts["structuredContent"]["code"], "not_found");
-    assert_eq!(counts(), (42, 42, 1, 0));
+    assert_eq!(counts(), (44, 43, 2, 0));
+}
+
+#[tokio::test]
+async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
+    use hennery_proto::{
+        delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
+        frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig},
+    };
+    let h = Harness::new().await;
+    let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
+    let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    let capabilities = Capabilities(vec![
+        Capability::McpServers,
+        Capability::ResolvePath,
+        Capability::CatalogProbe,
+        Capability::DelegationConfig,
+        Capability::OperatorResume,
+    ]);
+    let isolation = AgentIsolation(
+        [
+            ("claude".into(), McpIsolation::ClaudeStrict),
+            ("codex".into(), McpIsolation::None),
+        ]
+        .into(),
+    );
+    h.state
+        .hosts
+        .record_hello("host", "test", &capabilities, unix_now())
+        .unwrap();
+    h.state.hosts.record_mcp_isolation("host", &isolation).unwrap();
+    let registered = h.state.hub.register("host", sender, capabilities, isolation).unwrap();
+    h.state.hub.mark_ready("host", registered.conn_id);
+    h.state
+        .store
+        .ingest("session", 1, &SessionBody::session_started("r", "operator-session"))
+        .unwrap();
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "session",
+                "configure-work",
+                &[json!({"type":"text","text":"Propose the project-specific settings for my review."})]
+            )
+            .unwrap()
+    );
+
+    let browser = Client::new();
+    let password = h
+        .state
+        .operator
+        .verify_password("correct horse battery")
+        .unwrap()
+        .unwrap();
+    let cookie = h
+        .state
+        .operator
+        .open_session("test", &password, unix_now())
+        .unwrap()
+        .unwrap();
+    let endpoint = h.url.replace("/mcp/builtin/hennery", "/mcp/builtin/work");
+    let rpc = async |token: &str, name: &str, args: Value| {
+        browser
+            .post(&endpoint)
+            .bearer_auth(token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["result"]
+            .clone()
+    };
+    let mut tickets = Vec::new();
+    for (project, mode) in [("explicit", "agent-full-access"), ("unoffered", "unavailable-mode")] {
+        let cwd = h._dir.path().join(project);
+        std::fs::create_dir(&cwd).unwrap();
+        let runtime = json!({"model":"test-model","mode":mode,"effort":{"axis":"reasoning_effort","value":"high"}});
+        let proposal = rpc(&h.token,"work_config_propose",json!({
+            "project":project,"request_key":project,"kind":"runner",
+            "config":{"revision":0,"host_id":"host","cwd":cwd,"agent":"codex","enabled":true,"concurrency":1,"session_config":runtime}
+        })).await;
+        assert_eq!(proposal["isError"], false, "{proposal}");
+        let id = proposal["structuredContent"]["id"].as_str().unwrap();
+        let settings = rpc(&h.token, "work_config_read", json!({"project":project})).await;
+        assert!(settings["structuredContent"]["runner"].is_null());
+        let accept = h.url.replace(
+            "/mcp/builtin/hennery",
+            &format!("/api/sessions/session/work-config-proposals/{id}/accept"),
+        );
+        assert!(
+            !browser
+                .post(&accept)
+                .header("origin", ORIGIN)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .is_success()
+        );
+        let approved = browser
+            .post(accept)
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(approved.status(), StatusCode::OK, "{}", approved.text().await.unwrap());
+        let settings = rpc(&h.token, "work_config_read", json!({"project":project})).await;
+        assert_eq!(settings["structuredContent"]["runner"]["session_config"], runtime);
+        let create = serde_json::from_value(json!({"project":project,"title":project,"request_key":project})).unwrap();
+        let ticket = h.state.store.create_ticket(&h.hat, "operator", &create).unwrap();
+        tickets.push((ticket.id, cwd));
+    }
+    let good = &tickets[0].0;
+    let bad = &tickets[1].0;
+    let options = vec![
+        json!({"type":"select","id":"model","category":"model","currentValue":"other-model","options":[{"value":"test-model"},{"value":"other-model"}]}),
+        json!({"type":"select","id":"mode","category":"mode","currentValue":"workspace-write","options":[{"value":"workspace-write"},{"value":"agent-full-access"}]}),
+        json!({"type":"select","id":"reasoning_effort","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}),
+    ];
+    let catalog = HostCatalog {
+        agent: "codex".into(),
+        adapter_revision: "fixture".into(),
+        config_options: options.clone(),
+        defaults: SessionConfig {
+            model: Some("other-model".into()),
+            mode: Some("workspace-write".into()),
+            axes: [("reasoning_effort".into(), ConfigValue::Id("low".into()))].into(),
+            ..Default::default()
+        },
+        security: SecurityClassification {
+            known: true,
+            axes: Default::default(),
+        },
+        freshness: CatalogFreshness::Fresh,
+        saved_at: None,
+    };
+    let reply = |frame| {
+        let response = match frame {
+            CollectorFrame::ResolvePath { request_id, path } => HostFrame::ResolvedPath {
+                request_id,
+                canonical: path,
+                exists: true,
+                is_dir: true,
+            },
+            CollectorFrame::ProbeCatalog { request_id, .. } => HostFrame::Catalog {
+                request_id,
+                catalog: catalog.clone(),
+            },
+            _ => return,
+        };
+        h.state.hub.probe_reply("host", registered.conn_id, response);
+    };
+    hennery_sessions::work_runner::start(&h.state);
+    let (session, request, generation, config) = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        loop {
+            let frame = frames.recv().await.unwrap();
+            if let CollectorFrame::DelegatedAttach {
+                session_id,
+                request_id,
+                config,
+                attach_generation,
+                agent,
+                cwd,
+                operator_initiated,
+                ..
+            } = frame
+            {
+                assert!(!operator_initiated, "Work keeps the workspace root fence");
+                assert_eq!(agent, "codex");
+                assert_eq!(
+                    cwd,
+                    tickets[0].1.to_str().unwrap(),
+                    "Unconfirmed modes must never attach"
+                );
+                break (session_id, request_id, attach_generation, config);
+            }
+            reply(frame);
+        }
+    })
+    .await
+    .unwrap();
+    let attempt: String = conn
+        .query_row(
+            "SELECT ticket_id FROM work_attempts WHERE session_id=?1",
+            [&session],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(&attempt, good);
+    assert_eq!(config.model.as_deref(), Some("test-model"));
+    assert_eq!(config.mode.as_deref(), Some("agent-full-access"));
+    assert_eq!(config.axes["reasoning_effort"], ConfigValue::Id("high".into()));
+    let mut lower = config.clone();
+    lower.mode = Some("workspace-write".into());
+    let proof = |revision, actual| Indexed {
+        config_evidence: Some(Box::new(ConfigEvidence {
+            attach_generation: generation,
+            config_revision: revision,
+            completeness: ConfigCompleteness::Complete,
+            actual,
+        })),
+        config_options: Some(options.clone()),
+        ..Default::default()
+    };
+    h.state
+        .store
+        .ingest(
+            &session,
+            1,
+            &SessionBody::SessionStarted {
+                request_id: request,
+                agent_session_id: "mock-codex".into(),
+                indexed: proof(1, lower),
+                agent_home: None,
+            },
+        )
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(650);
+    while let Ok(Some(frame)) = tokio::time::timeout_at(deadline, frames.recv()).await {
+        assert!(
+            !matches!(
+                frame,
+                CollectorFrame::Prompt { .. }
+                    | CollectorFrame::DelegatedPrompt { .. }
+                    | CollectorFrame::DelegatedAttach { .. }
+            ),
+            "The configured ticket must wait for exact proof and the unoffered ticket must never attach"
+        );
+        reply(frame);
+    }
+    h.state
+        .store
+        .ingest(
+            &session,
+            2,
+            &SessionBody::AcpUpdate {
+                indexed: proof(2, config),
+                payload: json!({"sessionUpdate":"config_option_update"}),
+            },
+        )
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let frame = frames.recv().await.unwrap();
+            if let CollectorFrame::DelegatedPrompt {
+                session_id, expected, ..
+            } = frame
+            {
+                assert_eq!(session_id, session);
+                assert_eq!(expected.attach_generation, generation);
+                assert_eq!(expected.config_revision, 2);
+                break;
+            }
+            assert!(!matches!(frame, CollectorFrame::DelegatedAttach { .. }));
+            reply(frame);
+        }
+    })
+    .await
+    .unwrap();
+    let execution = async |id| {
+        let path = h.url.replace(
+            "/mcp/builtin/hennery",
+            &format!("/api/hats/{}/work/tickets/{id}/execution", h.hat),
+        );
+        browser
+            .get(path)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let succeeded = execution(good).await;
+    assert_eq!(succeeded["attempts"][0]["launch"]["confirmed"], true, "{succeeded}");
+    assert_eq!(
+        succeeded["attempts"][0]["launch"]["actual"]["mode"],
+        "agent-full-access"
+    );
+    let verifier = h
+        .state
+        .store
+        .create_session_with_mcp(
+            "verifier",
+            "host",
+            "codex",
+            tickets[0].1.to_str().unwrap(),
+            &h.hat,
+            None,
+            McpContext {
+                source_policy: false,
+                native_sources: false,
+                capable: true,
+                isolation: McpIsolation::None,
+                rules_name_other_hats: false,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .servers
+        .into_iter()
+        .find_map(|s| match s {
+            McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .unwrap();
+    h.state
+        .store
+        .ingest("verifier", 1, &SessionBody::session_started("r", "verify-work"))
+        .unwrap();
+    let attempts = rpc(
+        &verifier,
+        "work_list_attempts",
+        json!({
+            "project":"explicit","expected_runner_revision":1,"ticket_id":good
+        }),
+    )
+    .await;
+    assert_eq!(attempts["structuredContent"]["total"], 1, "{attempts}");
+    assert_eq!(
+        attempts["structuredContent"]["attempts"][0]["launch"]["confirmed"],
+        true
+    );
+    let rejected = execution(bad).await;
+    assert_eq!(rejected["attempts"][0]["launch"]["confirmed"], false, "{rejected}");
+    assert_eq!(
+        rejected["attempts"][0]["launch"]["error"], "configuration_unavailable",
+        "{rejected}"
+    );
+    h.state.shutdown.cancel();
 }

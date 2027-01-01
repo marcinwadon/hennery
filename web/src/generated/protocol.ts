@@ -1132,7 +1132,7 @@ mcp_servers?: Array<McpServer>,
  * umbrella §8.5). Absent, the host refuses servers for such an agent
  * (`mcp_isolation_unavailable`): isolation is never lost by omission.
  */
-isolation_waived?: boolean, } | { "type": "delegated_prompt", request_id: string, session_id: string, turn_id: string, content: unknown[], expected: PromptFence, } | { "type": "hello_ack", protocol_version: string, collector_version: string,
+isolation_waived?: boolean, } | { "type": "delegated_prompt", request_id: string, session_id: string, turn_id: string, content: unknown[], expected: PromptFence, plugin_context?: StartupContext, } | { "type": "hello_ack", protocol_version: string, collector_version: string,
 /**
  * Highest committed seq per session listed in `hello`; the host
  * fast-forwards its counters if they are lower (lost outbox).

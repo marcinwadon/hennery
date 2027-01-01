@@ -134,6 +134,7 @@ pub enum SessionCmd {
         turn_id: String,
         content: Vec<Value>,
         expected: PromptFence,
+        plugin_context: Option<hennery_proto::plugin::StartupContext>,
     },
     Prompt {
         request_id: String,
@@ -1897,7 +1898,7 @@ impl Actor {
                         let _pending_prompt = PendingPromptGuard::for_command(&self.turns, &command);
                         let (request_id, turn_id, content, expected, plugin_context) = match command {
                             SessionCmd::Prompt {request_id,turn_id,content,plugin_context} => (request_id,turn_id,content,None,plugin_context),
-                            SessionCmd::FencedPrompt {request_id,turn_id,content,expected} => (request_id,turn_id,content,Some(expected),None),
+                            SessionCmd::FencedPrompt {request_id,turn_id,content,expected,plugin_context} => (request_id,turn_id,content,Some(expected),plugin_context),
                             _ => unreachable!(),
                         };
                         let mut blocks = match self.parse_prompt(content) {
@@ -3902,6 +3903,7 @@ mod tests {
                 attach_generation: 1,
                 config_revision: 1
             },
+            plugin_context: None,
         }));
         assert_eq!(commands.len(), 1);
         assert_eq!(handle.open_turn_id().as_deref(), Some("q1"));
@@ -3983,6 +3985,7 @@ mod tests {
                 attach_generation: 1,
                 config_revision: 1
             },
+            plugin_context: None,
         }));
         tokio::time::timeout(Duration::from_secs(3), handle.finished())
             .await

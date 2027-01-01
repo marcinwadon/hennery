@@ -1453,6 +1453,9 @@ pub enum CollectorFrame {
         #[ts(type = "unknown[]")]
         content: Vec<Value>,
         expected: crate::delegation_host::PromptFence,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        plugin_context: Option<crate::plugin::StartupContext>,
     },
     HelloAck {
         protocol_version: String,

@@ -220,6 +220,9 @@ impl HostConn {
             CollectorFrame::Prompt {
                 plugin_context: Some(_),
                 ..
+            } | CollectorFrame::DelegatedPrompt {
+                plugin_context: Some(_),
+                ..
             }
         ) && !self.capabilities.has(Capability::PluginContext)
         {

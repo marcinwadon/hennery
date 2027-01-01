@@ -85,8 +85,9 @@ project settings have changed.
 
 Call `work_list_tickets` with `project`, `expected_runner_revision`, and optional
 `limit` (1–50) and `after`. The result includes a total and compact ticket
-records with status, external key, dependency IDs, criterion count and
-attempt count. Pass `next_cursor` as `after` until it is null.
+records with status, external key, in-project dependency IDs and counts of blocked dependencies, criteria and
+attempts. Dependencies in another project contribute to the blocked count
+without exposing their IDs. Pass `next_cursor` as `after` until it is null.
 `work_list_attempts` takes the same project and revision plus `ticket_id`,
 optional `limit` and `before` (pass its numeric `next_cursor`).
 It returns only attempts for that project's ticket. Reads require the same
@@ -102,6 +103,57 @@ prerequisites are complete. A GO satisfies the dependency for successors.
 Each successor still needs its own release if paused. The browser uses
 `POST /api/hats/{hat}/work/tickets/{id}/go` with `expected_version`,
 `request_key`, and `note`. Session tools have no GO action.
+
+### Set the runner's model, mode and effort
+
+In **Project rules**, choose the host, agent and folder. Select **Load runtime
+options** and choose the values for this project's launches. **From Settings**
+uses the existing defaults. Saving settings requires fresh operator
+authentication. Codex **Full Access** is available when the runtime offers
+`agent-full-access`. It applies to this project's attempts and does not change
+the hat, host or global defaults.
+
+A standalone session may propose the same settings through `work_config_propose`
+with `kind: "runner"`. Use the live revision and the full runner configuration.
+The operator must review and apply the proposal in the conversation.
+
+```json
+{
+  "project": "local-project",
+  "kind": "runner",
+  "request_key": "runner-runtime-v1",
+  "config": {
+    "revision": 2,
+    "host_id": "paired-host",
+    "agent": "codex",
+    "cwd": "/projects/local-project",
+    "enabled": false,
+    "concurrency": 1,
+    "session_config": {
+      "model": "gpt-6.1-sol",
+      "mode": "agent-full-access",
+      "effort": {"axis": "reasoning_effort", "value": "high"}
+    }
+  }
+}
+```
+
+Use the adapter's actual option IDs from the runtime catalog. Effort accepts
+the `reasoning_effort` or `effort` axis, depending on the adapter. Omit
+`session_config` to preserve overrides on the current binding, or send an
+empty object to clear them. If a runner with overrides moves to a different
+host, folder or agent, explicitly choose or clear the runtime values.
+Changing runtime overrides stops the previous active attempts before admitting
+new ones.
+
+Each configured launch checks a fresh host catalog before attach and waits
+for matching adapter read-back before sending the assignment. The host checks
+the same configuration revision immediately before admitting the prompt. Unavailable
+settings or a reported mismatch leave a visible attempt failure instead of
+substituting another model, mode or effort. Review the attempt under
+**Activity** or through `work_list_attempts`. Configured attempts include
+`launch.requested`, `launch.actual`, `launch.confirmed` and `launch.error`.
+The original host workspace-root and hat checks still apply to Work launches.
 
 ## Follow an assignment
 

@@ -150,7 +150,7 @@ pub(super) fn bound_project(
     let runner = runner_in(tx, store.owner_id(), c.hat_id(), project)?
         .filter(|r| r.host_id == c.host_id() && r.agent == c.agent() && r.cwd == c.canonical_cwd())
         .context("not_found")?;
-    ensure!(runner.revision == revision, "ticket_conflict");
+    ensure!(runner.revision == revision, "work_runner_revision");
     Ok(runner)
 }
 
@@ -372,9 +372,15 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
     let mut statement = tx.prepare(
         "SELECT t.id,t.status,t.version,json_extract(t.body,'$.title'),json_extract(t.body,'$.archived'),
                 coalesce(json_extract(t.body,'$.manual_gate'),0),
-                coalesce(json_extract(t.body,'$.dependencies'),'[]'),k.external_key,
+                (SELECT json_group_array(d.dependency_id) FROM work_ticket_dependencies d
+                 JOIN work_tickets dep ON dep.id=d.dependency_id AND dep.owner_id=t.owner_id
+                    AND dep.hat_id=t.hat_id AND dep.project=t.project
+                 WHERE d.owner_id=t.owner_id AND d.hat_id=t.hat_id AND d.ticket_id=t.id),k.external_key,
                 json_array_length(t.body,'$.criteria'),
-                (SELECT count(*) FROM work_attempts a WHERE a.owner_id=t.owner_id AND a.ticket_id=t.id)
+                (SELECT count(*) FROM work_attempts a WHERE a.owner_id=t.owner_id AND a.ticket_id=t.id),
+                (SELECT count(*) FROM work_ticket_dependencies d JOIN work_tickets dep
+                    ON dep.id=d.dependency_id AND dep.owner_id=t.owner_id AND dep.hat_id=t.hat_id
+                 WHERE d.owner_id=t.owner_id AND d.hat_id=t.hat_id AND d.ticket_id=t.id AND dep.status<>'done')
          FROM work_tickets t LEFT JOIN work_import_keys k
             ON k.owner_id=t.owner_id AND k.hat_id=t.hat_id AND k.project=t.project AND k.ticket_id=t.id
          WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.project=?3 AND t.id>?4 ORDER BY t.id LIMIT ?5",
@@ -394,6 +400,7 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, i64>(8)?,
                     r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
                 ))
             },
         )?
@@ -402,11 +409,11 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
     let tickets = rows
         .into_iter()
         .take(limit)
-        .map(|(id, status, version, title, archived, gate, deps, key, criteria, attempts)| {
+        .map(|(id, status, version, title, archived, gate, deps, key, criteria, attempts, blockers)| {
             let dependencies: Vec<String> = serde_json::from_str(&deps)?;
             Ok(
                 json!({"id":id,"status":status,"version":version,"title":title,"archived":archived,
-            "manual_gate":gate,"dependencies":dependencies,"external_key":key,"criterion_count":criteria,"attempt_count":attempts}),
+            "manual_gate":gate,"dependencies":dependencies,"external_key":key,"criterion_count":criteria,"attempt_count":attempts,"blocked_dependency_count":blockers}),
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -438,28 +445,16 @@ fn list_attempts(tx: &Transaction<'_>, owner: &str, hat: &str, input: AttemptPag
     );
     ensure!(project.contains(&ticket_id)?, "not_found");
     let limit = page_limit(limit)?;
-    let mut statement = tx.prepare(
-        "SELECT generation,session_id,phase,started_at,coalesce(next_check,retry_after)
-         FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 AND generation<?3 ORDER BY generation DESC LIMIT ?4",
-    )?;
-    let rows = statement
-        .query_map(
-            params![owner, ticket_id, before.unwrap_or(i64::MAX), limit as i64 + 1],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, Option<i64>>(4)?,
-                ))
-            },
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let next = (rows.len() > limit).then(|| rows[limit - 1].0);
-    let attempts: Vec<_> = rows.into_iter().take(limit).map(|(generation,session_id,phase,started_at,next_check)| {
-        json!({"generation":generation,"session_id":session_id,"phase":phase,"started_at":started_at,"next_check":next_check})
-    }).collect();
+    let rows = super::runner_session::attempts_in(tx, owner, &ticket_id, before.unwrap_or(i64::MAX), limit as i64 + 1)?;
+    let next = (rows.len() > limit).then(|| rows[limit - 1].generation);
+    let attempts: Vec<_> = rows
+        .into_iter()
+        .take(limit)
+        .map(|a| {
+            json!({"generation":a.generation,"session_id":a.session_id,"phase":a.phase,
+            "started_at":a.started_at,"next_check":a.next_check,"launch":a.launch})
+        })
+        .collect();
     let total: i64 = tx.query_row(
         "SELECT count(*) FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2",
         params![owner, ticket_id],

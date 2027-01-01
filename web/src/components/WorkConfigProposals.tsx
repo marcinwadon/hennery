@@ -24,6 +24,7 @@ const labels: Record<string, string> = {
   name: 'Name', project: 'Project', provider: 'Provider', source: 'Source', repositories: 'Repositories',
   author: 'Author filter', finish: 'Finish condition', authority: 'Authority', include_existing: 'Include existing work',
   expected_version: 'Current version', expected_revision: 'Current revision', expected: 'Current categories',
+  session_config: 'Runtime overrides', model: 'Model', mode: 'Permission mode', effort: 'Effort', axis: 'Runtime setting', value: 'Value',
   labels: 'Labels', milestones: 'Milestones', change: 'Proposed change', action: 'Action', kind: 'Category', new_name: 'New name',
 }
 
@@ -32,6 +33,8 @@ function ConfigValue({ field, value }: { field: string; value: unknown }) {
     if (!value.length) return 'None'
     return <ul>{value.map((entry, i) => <li key={i}><ConfigValue field={field} value={entry} /></li>)}</ul>
   }
+  if (field === 'mode' && value === 'agent-full-access') return 'Full Access (agent-full-access)'
+  if (field === 'session_config' && value !== null && typeof value === 'object' && !Object.keys(value).length) return 'From Settings'
   if (value !== null && typeof value === 'object') return <ConfigFields values={value as Record<string, unknown>} />
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (field === 'quick_request_authority' && value === '') return 'Project default'
