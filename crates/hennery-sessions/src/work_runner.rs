@@ -5,8 +5,6 @@ mod api;
 mod approval;
 pub(crate) mod config;
 mod config_batch;
-pub(crate) mod daily;
-mod decisions;
 pub(crate) mod project_tools;
 pub(crate) mod projection;
 mod runner_session;
@@ -14,6 +12,10 @@ mod tools;
 pub(crate) use api::require_fresh;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
+
+// Operator reads and reviews are separate from the session tool catalogue.
+pub(crate) mod daily;
+mod decisions;
 
 use crate::{
     AppState,
