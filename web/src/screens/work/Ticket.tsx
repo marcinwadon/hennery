@@ -435,11 +435,13 @@ function sourceState(s: SourceRow): string {
 }
 
 export function TicketDetail({
-  hat,
+  hat, hatName, stale,
   id,
   list,
   onChange,
 }: {
+  hatName?: string
+  stale?: boolean
   hat: string
   id: string
   list: Ticket[]
@@ -447,9 +449,9 @@ export function TicketDetail({
 }) {
   const client = useClient()
   const now = useNow(60_000)
-  const ticket = useResource(() => client.request<Ticket>('GET', ticketsApi(hat, id)), [hat, id], true)
-  const execution = useResource(() => client.request<Execution>('GET', execApi(hat, id) + '/execution'), [hat, id])
-  const sources = useResource(() => client.request<{ sources: SourceRow[] }>('GET', ticketsApi(hat, id) + '/sources'), [hat, id])
+  const ticket = useResource(() => client.request<Ticket>('GET', ticketsApi(hat, id)), [hat, id], true, true)
+  const execution = useResource(() => client.request<Execution>('GET', execApi(hat, id) + '/execution'), [hat, id], true, true)
+  const sources = useResource(() => client.request<{ sources: SourceRow[] }>('GET', ticketsApi(hat, id) + '/sources'), [hat, id], true, true)
   const [edit, setEdit] = useState<Ticket | null>(null)
   const [tab, setTab] = useState<'Overview' | 'Activity' | 'Scope and permissions'>('Overview')
   const [answer, setAnswer] = useState('')
@@ -465,7 +467,7 @@ export function TicketDetail({
   const [notice, setNotice] = useState('')
   const [handoff, setHandoff] = useState<{ url: string; version: number; snapshot: string } | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
-  const action = useWorkMutation()
+  const action = useWorkMutation(Boolean(stale || ticket.error || execution.error || sources.error))
   const { reload } = ticket
   const reloadExecution = execution.reload
   const reloadSources = sources.reload
@@ -504,15 +506,24 @@ export function TicketDetail({
         {ticket.error || 'Loading ticket…'} {ticket.error && <Button small onClick={reload}>Retry</Button>}
       </p>
     )
-  const children = list.filter((child) => child.parent_id === id)
+  const projection = execution.data?.projection
+  const mismatch = projection && projection.ticket_version !== t.version
+  const refresh = () => { reload(); reloadExecution(); reloadSources(); onChange() }
+  if (execution.accessDenied || sources.accessDenied) return <p role="alert">Access unavailable. <Button onClick={refresh}>Refresh</Button></p>
+  if (stale || ticket.error || execution.error || sources.error || mismatch) return <>
+    <p role="alert">Stale · {ticket.error || execution.error || sources.error || 'Refresh before acting.'} <Button onClick={refresh}>Refresh</Button></p>
+    <h2>{t.title}</h2><p>{hatName} / {t.project} · v{t.version}</p><p>{t.next_action}</p>
+  </>
+  const children = list.filter((child) => child.hat_id === hat && child.parent_id === id)
   const parent = list.find((item) => item.id === t.parent_id)
   const attempts = [...(execution.data?.attempts ?? [])].sort((a, b) => b.generation - a.generation)
   const current = attempts[0]
+  const proofAttempt = attempts.find(a => a.session_id && t.delivery?.actor === 'session:' + a.session_id)
   const uncertain = Boolean(execution.data?.uncertain_effect)
   const previousAnswer = execution.data?.previous_answer
   const sessionActive = t.status === 'working' || ['reserved', 'starting', 'running', 'stopping'].includes(current?.phase ?? '')
   const resolvingPause = t.status === 'paused' && uncertain
-  const question = t.status === 'blocked' ? t.next_action : resolvingPause ? 'Verify the outcome of the previous external action before resuming.' : ''
+  const question = projection?.primary_reason === 'wait.delivery' ? '' : t.status === 'blocked' ? t.next_action : resolvingPause ? 'Verify the outcome of the previous external action before resuming.' : ''
   const finished = t.status === 'done' || t.status === 'cancelled'
   const state = ticketState[t.status]
   function startTransition(status: TicketStatus) {
@@ -531,7 +542,7 @@ export function TicketDetail({
     ...(finished ? [{ label: t.archived ? 'Restore from archive' : 'Archive', run: () => void patch(t, { archived: !t.archived }), disabled: action.busy }] : []),
     { label: 'Delete ticket', run: () => setDeleting(t.version), disabled: action.busy, danger: true },
   ]
-  const linked = sources.data?.sources ?? (t.source ? [{ url: t.source.url, external_owner: null, observation: '' }] : [])
+  const linked: SourceRow[] = sources.data?.sources ?? (t.source ? [{ url: t.source.url, external_owner: null, observation: '' }] : [])
   const checkpoint = current?.checkpoint?.split(/\n\s*\n/)[0] ?? ''
   const tabs = ['Overview', 'Activity', 'Scope and permissions'] as const
   return (
@@ -552,6 +563,7 @@ export function TicketDetail({
                     <SourceMark url={s.url} />
                   )}
                   <span className="tk-how">{s.url === t.source?.url ? 'Ticket came from here' : 'Linked later'}</span>
+                  {projection && <span className="tk-how">{s.last_checked_at ? 'Checked ' + when(s.last_checked_at) : 'Link only · unverified'}</span>}
                   <span className={'tk-state' + (s.issue ? ' tk-state-warn' : '')}>{sourceState(s)}</span>
                 </li>
               )
@@ -577,7 +589,7 @@ export function TicketDetail({
               </div>
             )}
             <div className="tk-line tk-meta-line">
-              <span>{t.project}</span>
+              <span>{hatName} / {t.project}</span>
               <span>{priorityLabels[t.priority] ?? 'Normal'}</span>
               {t.milestone && <span>{t.milestone}</span>}
               {t.labels.map((l) => <span className="ui-label" key={l}>{l}</span>)}
@@ -589,19 +601,32 @@ export function TicketDetail({
           </div>
         </div>
       </header>
+      {projection && <section className="daily-facts" aria-label="Execution timeline">
+        <strong>{projection.task_state} · {projection.execution_state}</strong>
+        <span>{projection.primary_reason}{projection.next_check ? ' · Next check ' + when(projection.next_check) : ''}</span>
+        <span>Last worker progress · {projection.last_progress_at ? when(projection.last_progress_at) : 'No report yet'}</span>
+        {current && <span>Attempt {current.generation} · {current.phase} · {current.host_id || 'Host unavailable'} · {current.agent}</span>}
+        {current?.launch && <span>Requested {current.launch.requested.model || 'default'} · Actual {current.launch.actual?.model || 'unknown'} · {current.launch.confirmed ? 'confirmed' : 'unconfirmed'}</span>}
+        {t.status === 'done' && t.delivery && <span>Proof recorded {when(t.delivery.at)} · v{t.delivery.version}{proofAttempt ? ' · attempt ' + proofAttempt.generation : ''}</span>}
+        {t.criteria.length > 0 && <span>{t.criteria.filter(c => c.evidence?.trim()).length}/{t.criteria.length} criteria with evidence</span>}
+        {t.dependency_blockers?.map(b => <Link key={b.id} to={workLink(hat, {ticket: b.id})}>{b.title} · {statusLabel[b.status]}</Link>)}
+        <Button small onClick={() => setTab('Activity')}>View attempts and activity</Button>
+      </section>}
       {(ticket.error || action.error || execution.error) && (
         <p className="form-error wk-note" role="alert">
           {action.error || ticket.error || execution.error}{' '}
           <Button small onClick={() => { reload(); reloadExecution() }}>Refresh</Button>
         </p>
       )}
-      {t.status === 'blocked' && execution.data?.runtime_question && (
+      {execution.data?.runtime_question && (
         <section className="ui-group wk-decision" aria-labelledby="dec">
           <div className="wk-dec-head"><Icon name="hand-raised" variant="16/solid" size={16} /><div><h3 id="dec">Your decision</h3><WorkMarkdown>{question}</WorkMarkdown></div></div>
-          <div className="wk-dec-body"><Link className="btn btn-primary" to={'/sessions/' + encodeURIComponent(execution.data.runtime_question.session_id)}>Answer in session</Link><span className="ui-hint">The session asked for a permission; it waits there.</span></div>
+          <div className="wk-dec-body"><Link className="btn btn-primary" to={'/sessions/' + encodeURIComponent(execution.data.runtime_question.session_id) + '?pending=' + encodeURIComponent(execution.data.runtime_question.pending_id)}>Answer in session</Link><span className="ui-hint">The session asked for a permission; it waits there.</span></div>
         </section>
       )}
-      {question && execution.data && !execution.data.runtime_question && !execution.data.stop_verification && (
+      {projection?.worker_question && projection.primary_reason === 'operator.answer' && !uncertain
+        ? <Link className="btn btn-primary" to={workLink(hat, { decision: 'answer', target: id })}>Review worker question</Link>
+        : question && execution.data && !execution.data.runtime_question && !execution.data.stop_verification && (
         <section className="ui-group wk-decision work-question" aria-labelledby="dec">
           <div className="wk-dec-head"><Icon name="hand-raised" variant="16/solid" size={16} /><div><h3 id="dec">Your decision</h3><WorkMarkdown>{question}</WorkMarkdown></div></div>
           <form
@@ -721,8 +746,11 @@ export function TicketDetail({
         <p className="ui-callout ui-callout-warn">Automatic execution is disabled. <Link to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link></p>
       )}
       {t.manual_gate && t.status === 'paused' && (
-        gateVersion === null
-          ? <Button small disabled={action.busy || Boolean(t.dependency_blockers?.length)} onClick={() => setGateVersion(t.version)}>Review GO</Button>
+        projection ? projection.primary_reason === 'operator.go'
+          ? <Link className="btn btn-primary" to={workLink(hat, { decision: 'go', target: id })}>Review GO</Link>
+          : <p>GO unavailable · {projection.label}</p>
+        : gateVersion === null
+          ? <Button small disabled={!execution.data || action.busy || Boolean(t.dependency_blockers?.length)} onClick={() => setGateVersion(t.version)}>Review GO</Button>
           : <form className="ui-group wk-form-group" aria-label="Approve GO" onSubmit={async (event) => {
               event.preventDefault()
               const approved = await action.send<Ticket>('POST', execApi(hat, id) + '/go', {
@@ -786,7 +814,7 @@ export function TicketDetail({
       {finished && (
         <div className="wk-actions wk-finish">
           {t.status === 'done' && !t.archived && <Button variant="primary" disabled={action.busy} onClick={() => void patch(t, { archived: true })}>Accept and archive</Button>}
-          {!resolvingPause && <Button disabled={action.busy} onClick={() => startTransition('queued')}>{t.status === 'done' ? 'Send back with a note' : 'Reopen'}</Button>}
+          {!t.manual_gate && !resolvingPause && <Button disabled={action.busy} onClick={() => startTransition('queued')}>{t.status === 'done' ? 'Send back with a note' : 'Reopen'}</Button>}
           {t.status === 'cancelled' && !t.archived && <Button disabled={action.busy} onClick={() => void patch(t, { archived: true })}>Archive</Button>}
           {t.archived && <Button disabled={action.busy} onClick={() => void patch(t, { archived: false })}>Restore from archive</Button>}
         </div>
@@ -858,6 +886,7 @@ export function TicketDetail({
                       {a.launch.error ? 'Runtime settings rejected' : a.launch.confirmed ? 'Runtime settings confirmed' : 'Runtime settings awaiting confirmation'}
                       {a.launch.requested.model ? ` · ${a.launch.requested.model}` : ''}
                       {a.launch.requested.mode ? ` · ${a.launch.requested.mode === 'agent-full-access' ? 'Full Access' : a.launch.requested.mode}` : ''}
+                      {` · Actual model: ${a.launch.actual?.model || 'unknown'} · Mode: ${a.launch.actual?.mode || 'unknown'}`}
                       {a.launch.error ? ` · ${a.launch.error.replaceAll('_', ' ')}` : ''}
                     </p>}
                     {a.checkpoint && <details><summary aria-label={`Checkpoint for attempt ${a.generation}`}>Checkpoint</summary><WorkMarkdown>{a.checkpoint}</WorkMarkdown></details>}

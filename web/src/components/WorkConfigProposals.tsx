@@ -43,7 +43,7 @@ function ConfigValue({ field, value }: { field: string; value: unknown }) {
   return <Text>{String(value)}</Text>
 }
 
-function ConfigFields({ values }: { values: Record<string, unknown> }) {
+export function ConfigFields({ values }: { values: Record<string, unknown> }) {
   return <dl>{Object.entries(values).map(([field, value]) => <Fragment key={field}>
     <dt><Text>{labels[field] ?? field}</Text></dt>
     <dd><ConfigValue field={field} value={value} /></dd>

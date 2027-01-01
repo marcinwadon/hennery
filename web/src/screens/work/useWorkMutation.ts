@@ -4,7 +4,9 @@ import { useClient } from '../../app-client'
 import { sha256 } from '../../pwa/shell'
 
 /** Repeating the same still-uncertain request reuses its key. Changing its intent starts a new operation. */
-export function useWorkMutation() {
+export function useWorkMutation(disabled = false) {
+  const blocked = useRef(disabled)
+  blocked.current = disabled
   const client = useClient()
   const last = useRef<{ signature: string; key: string } | null>(null)
   const active = useRef(false)
@@ -18,7 +20,7 @@ export function useWorkMutation() {
     }
   }, [])
   async function send<T>(method: string, path: string, fields: object, keyed = true): Promise<T | null | undefined> {
-    if (active.current) return
+    if (active.current || blocked.current) return
     active.current = true
     setBusy(true)
     setError('')
@@ -41,7 +43,10 @@ export function useWorkMutation() {
       const result = await client.request<T>(
         method,
         path,
-        keyed ? { ...fields, request_key: last.current.key } : fields
+        keyed ? { ...fields, request_key: last.current.key } : fields,
+        { beforeSend: async () => {
+          if (!mounted.current || blocked.current) throw new Error('Review the current Work scope before submitting.')
+        } }
       )
       try {
         if (storageKey) sessionStorage.removeItem(storageKey)
