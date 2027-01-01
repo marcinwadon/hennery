@@ -181,10 +181,22 @@ impl Store {
     }
 
     pub fn get_ticket(&self, hat: &str, id: &str) -> Result<Ticket> {
+        self.get_ticket_with_host(hat, id, None)
+    }
+
+    pub(crate) fn get_ticket_with_host(
+        &self,
+        hat: &str,
+        id: &str,
+        ready: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<Ticket> {
         let mut c = self.conn();
         let tx = c.transaction()?;
         let mut t = self.get_ticket_in(&tx, hat, id)?;
         t.dependency_blockers = self.blocking_dependencies(&tx, &t)?;
+        if let Some(ready) = ready {
+            t.projection = crate::work_runner::projection::page(&tx, self.owner_id(), hat, &[id], ready)?.remove(id);
+        }
         t.history = self.history_in(&tx, hat, id, i64::MAX, 200)?;
         tx.commit()?;
         Ok(t)
@@ -223,6 +235,16 @@ impl Store {
     }
 
     pub fn ticket_page(&self, hat: &str, after: &str, limit: usize) -> Result<TicketPage> {
+        self.ticket_page_with_host(hat, after, limit, None)
+    }
+
+    pub(crate) fn ticket_page_with_host(
+        &self,
+        hat: &str,
+        after: &str,
+        limit: usize,
+        ready: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<TicketPage> {
         ensure!((1..=200).contains(&limit) && after.len() <= 128, INVALID);
         let mut c = self.conn();
         let tx = c.transaction()?;
@@ -238,20 +260,27 @@ impl Store {
         } else {
             None
         };
-        for ticket in &mut tickets {
-            if !ticket.dependencies.is_empty() {
-                ticket.dependency_blockers = self.blocking_dependencies(&tx, ticket)?;
+        let ids: Vec<_> = tickets.iter().map(|t| t.id.as_str()).collect();
+        let mut projections = match ready {
+            Some(ready) => crate::work_runner::projection::page(&tx, self.owner_id(), hat, &ids, ready)?,
+            None => Default::default(),
+        };
+        // Aggregate both card decorations in one bounded query for the whole page.
+        {
+            let mut query=tx.prepare("SELECT t.id,
+                (SELECT count(*) FROM native_work_links l WHERE l.owner_id=t.owner_id AND l.hat_id=t.hat_id AND l.ticket_id=t.id AND l.url<>coalesce(json_extract(t.body,'$.source.url'),'')),
+                (SELECT json_group_array(json_object('id',p.id,'title',json_extract(p.body,'$.title'),'status',p.status) ORDER BY p.id)
+                 FROM work_ticket_dependencies d CROSS JOIN work_tickets p ON p.owner_id=d.owner_id AND p.hat_id=d.hat_id AND p.id=d.dependency_id
+                 WHERE d.owner_id=t.owner_id AND d.hat_id=t.hat_id AND d.ticket_id=t.id AND p.status<>'done')
+                FROM work_tickets t WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.id IN(SELECT value FROM json_each(?3)) ORDER BY t.id")?;
+            let mut rows = query.query(params![self.owner_id(), hat, serde_json::to_string(&ids)?])?;
+            for ticket in &mut tickets {
+                let row = rows.next()?.ok_or_else(|| anyhow::anyhow!(NOT_FOUND))?;
+                ensure!(row.get::<_, String>(0)? == ticket.id, NOT_FOUND);
+                ticket.linked_sources = row.get(1)?;
+                ticket.dependency_blockers = serde_json::from_str(&row.get::<_, String>(2)?)?;
+                ticket.projection = projections.remove(&ticket.id);
             }
-            ticket.linked_sources = tx.query_row(
-                "SELECT count(*) FROM native_work_links WHERE owner_id=?1 AND hat_id=?2 AND ticket_id=?3 AND url<>?4",
-                params![
-                    self.owner_id(),
-                    hat,
-                    ticket.id,
-                    ticket.source.as_ref().map_or("", |s| s.url.as_str())
-                ],
-                |r| r.get(0),
-            )?;
         }
         tx.commit()?;
         Ok(TicketPage { tickets, next_cursor })
@@ -339,6 +368,7 @@ impl Store {
         }
         let now = timestamp();
         let t = Ticket {
+            projection: None,
             id: uuid::Uuid::now_v7().to_string(),
             hat_id: hat.into(),
             project: input.project.clone(),

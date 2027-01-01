@@ -568,6 +568,14 @@ export function TicketDetail({
               {t.archived && <span className="tk-when">Archived</span>}
             </div>
             <h2 className="tk-h">{t.title}</h2>
+            {execution.data?.projection?.ticket_version === t.version && (
+              <div className="tk-line tk-meta-line" aria-label="Execution status">
+                {execution.data.projection.external_key && <bdi>{execution.data.projection.external_key}</bdi>}
+                <span>{execution.data.projection.manual && 'Manual · '}{execution.data.projection.label}</span>
+                {execution.data.projection.host_ready !== null && <span>{execution.data.projection.host_ready ? 'Host online' : 'Host offline'}</span>}
+                {execution.data.projection.launch_confirmed !== null && <span>{execution.data.projection.launch_confirmed ? 'Runtime confirmed' : 'Runtime unconfirmed'}</span>}
+              </div>
+            )}
             <div className="tk-line tk-meta-line">
               <span>{t.project}</span>
               <span>{priorityLabels[t.priority] ?? 'Normal'}</span>
@@ -709,7 +717,7 @@ export function TicketDetail({
           </div>
         </div>
       )}
-      {execution.data?.enabled === false && ['working', 'waiting'].includes(t.status) && (
+      {execution.data?.enabled === false && !execution.data.projection?.manual && ['working', 'waiting'].includes(t.status) && (
         <p className="ui-callout ui-callout-warn">Automatic execution is disabled. <Link to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link></p>
       )}
       {t.manual_gate && t.status === 'paused' && (

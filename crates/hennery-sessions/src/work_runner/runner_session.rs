@@ -66,8 +66,8 @@ impl Overrides {
 #[derive(Serialize)]
 pub(super) struct Launch {
     requested: SessionConfig,
-    actual: Option<SessionConfig>,
-    confirmed: bool,
+    pub(super) actual: Option<SessionConfig>,
+    pub(super) confirmed: bool,
     error: Option<String>,
 }
 

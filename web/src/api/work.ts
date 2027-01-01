@@ -23,7 +23,21 @@ export interface TicketFields {
   dependencies: string[]
   parent_id: string | null
 }
+export interface WorkProjection {
+  external_key: string | null
+  task_state: string
+  execution_state: string
+  primary_reason: string
+  label: string
+  host_ready: boolean | null
+  manual: boolean
+  launch_confirmed: boolean | null
+  generation: number | null
+  ticket_version: number
+}
+
 export interface Ticket extends TicketFields {
+  projection?: WorkProjection
   id: string
   hat_id: string
   original_request: string
@@ -59,6 +73,7 @@ export interface OperatorInstruction {
   text: string
 }
 export interface Execution {
+  projection?: WorkProjection
   /** The operator's direction the next round follows: the latest replacement and later additions. */
   instructions?: OperatorInstruction[]
   previous_answer?: { version: number; answer: string } | null

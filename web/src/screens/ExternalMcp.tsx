@@ -139,6 +139,7 @@ export default function ExternalMcp() {
             <dt>Where</dt><dd>{where(g)}</dd>
             <dt>Ends</dt><dd>{grantEnds(g)}</dd>
           </dl>}
+          {!g.revoked && <WorkAccess grant={g} hatName={hatName} />}
         </div>
         <div className="ar-end">
           {g.revoked ? <span className="ui-status ui-status-idle">Revoked</span> : <>
@@ -150,4 +151,50 @@ export default function ExternalMcp() {
       </li>)}</ul>}
     </Group>
   </SettingsPage>
+}
+
+interface ProjectAccess {
+  project_id: string
+  project: string
+  hat_id: string
+  binding: string
+  revision: number
+  consent_id: string | null
+}
+
+function WorkAccess({ grant, hatName }: { grant: Grant; hatName: (id: string) => string }) {
+  const client = useClient()
+  const [rows, setRows] = useState<ProjectAccess[]>()
+  const [problem, setProblem] = useState('')
+  const [busy, setBusy] = useState(false)
+  const path = '/api/external-clients/' + encodeURIComponent(grant.client_id) + '/work'
+  async function load(row?: ProjectAccess) {
+    setBusy(true)
+    setProblem('')
+    try {
+      const body = row && { project_id: row.project_id, binding: row.binding, revision: row.revision, consent_id: row.consent_id, allow: !row.consent_id }
+      setRows(await client.request<ProjectAccess[]>(row ? 'POST' : 'GET', path, body))
+    } catch (e) {
+      setRows(undefined)
+      setProblem(messageOf(e))
+    } finally { setBusy(false) }
+  }
+  return <div className="work-access">
+    <button type="button" className="btn btn-link btn-sm" aria-expanded={!!rows} disabled={busy}
+      onClick={() => rows ? setRows(undefined) : void load()}>Work projects</button>
+    {problem && <p role="alert" className="form-error">{problem}</p>}
+    {rows && <>
+      <p>Connection <bdi>{grant.client_id}</bdi></p>
+      <p>Allow <bdi>{visible(grant.label)}</bdi> to read current and future ticket summaries, criteria, evidence, attempt metadata and proposal states in each selected project until this connection ends or you revoke access. This adds no session or write permissions.</p>
+      {!rows.length && <p>No available projects.</p>}
+      {rows.map(row => <div key={row.project_id} className="work-access-row">
+        <bdi>{visible(hatName(row.hat_id))} / {visible(row.project)}</bdi>
+        <small>{row.project_id}</small>
+        <span>{row.consent_id ? 'Read only' : 'No access'}</span>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void load(row)}>
+          {row.consent_id ? 'Remove access' : 'Allow read access'}
+        </button>
+      </div>)}
+    </>}
+  </div>
 }
