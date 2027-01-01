@@ -63,8 +63,8 @@
 .tk-fil button[aria-pressed="true"] { background:var(--hn-accent-wash); border-color:var(--hn-accent); color:var(--hn-accent-fg); }
 
 /* The detail card: the sources strip in the hat's wash, then state, id, title, meta. */
-.tk-card { border:1px solid var(--hn-line); border-radius:14px; background:var(--hn-surface); box-shadow:var(--shadow-card); overflow:clip; }
-.tk-srcs { display:flex; align-items:flex-start; gap:12px; padding:6px 8px 6px 16px; background:var(--hn-accent-wash); border-bottom:1px solid var(--hn-line); }
+.tk-card { border:1px solid var(--hn-line); border-radius:14px; background:var(--hn-surface); box-shadow:var(--shadow-card); }
+.tk-srcs { display:flex; align-items:flex-start; gap:12px; padding:6px 8px 6px 16px; background:var(--hn-accent-wash); border-start-start-radius:inherit; border-start-end-radius:inherit; border-bottom:1px solid var(--hn-line); }
 .tk-srcs ul { flex:1; min-width:0; margin:0; padding:0; list-style:none; }
 .tk-srcs li { display:flex; flex-wrap:wrap; align-items:center; gap:0 16px; min-height:28px; font:400 12px/18px var(--font-body); color:var(--hn-fg-2); }
 .tk-srcs .btn { flex:none; margin-top:1px; white-space:nowrap; }
@@ -190,8 +190,8 @@
 .wk-result-more details { display:flex; flex-direction:column; gap:6px; }
 
 /* Project rules: a page with groups of rows. */
-.wk-rules-head { display:flex; flex-direction:column; align-items:stretch; box-sizing:border-box; min-height:56px; padding:10px 24px; background:var(--hn-panel); border-bottom:1px solid var(--hn-line); }
-.wk-rules-head > div { display:flex; flex-direction:column; gap:6px; }
+.wk-rules-head { display:flex; flex:none; flex-direction:column; align-items:stretch; box-sizing:border-box; min-height:56px; padding:10px 24px; background:var(--hn-panel); border-bottom:1px solid var(--hn-line); }
+.wk-rules-head > div { display:flex; flex:none; flex-direction:column; gap:6px; }
 .wk-rules-title { display:flex; align-items:center; gap:12px; }
 .wk-rules-title h1 { font:500 20px/26px var(--font-display); }
 .wk-project-pick { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; padding:8px 0 4px; }
