@@ -355,6 +355,7 @@ impl Store {
                     attach_generation: u64::try_from(generation)?,
                     config_revision: evidence.config_revision,
                 },
+                plugin_context: None,
             };
             tx.commit()?;
             // Retain the owner gate through handoff: neither endpoint can close in

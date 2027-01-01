@@ -15,7 +15,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 pub const CONFIG_CONFIRMATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-fn configuration_mismatch(wanted: &SessionConfig, actual: &SessionConfig) -> Option<String> {
+pub(crate) fn configuration_mismatch(wanted: &SessionConfig, actual: &SessionConfig) -> Option<String> {
     let mut differences = Vec::new();
     for (axis, requested, reported) in [
         ("model", wanted.model.as_deref(), actual.model.as_deref()),
@@ -455,6 +455,7 @@ impl Store {
                 attach_generation: u64::try_from(generation)?,
                 config_revision: evidence.config_revision,
             },
+            plugin_context: None,
         };
         tx.commit()?;
         if !self.handoff_delegated(&conn, &source, &host, frame, hub)? {
@@ -522,7 +523,9 @@ impl Store {
                 tx.execute("INSERT INTO session_attach_evidence(owner_id,session_id,attach_generation,requested_config,launch_sent)
                     VALUES (?1,?2,0,?3,1) ON CONFLICT(owner_id,session_id) DO UPDATE SET attach_generation = 0,
                     config_revision = 0,evidence = NULL,launch_sent = 1
-                    WHERE session_attach_evidence.owner_id = ?1",params![self.owner_id(),session,serde_json::to_string(&evidence.actual)?])?;
+                    WHERE session_attach_evidence.owner_id = ?1
+                    AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.owner_id=?1 AND a.session_id=?2 AND a.launch_config IS NOT NULL)",
+                    params![self.owner_id(),session,serde_json::to_string(&evidence.actual)?])?;
             }
             let changed=tx.execute("UPDATE session_attach_evidence SET config_revision = ?4,evidence = ?5,config_updated_at=?6,config_checked=0 WHERE owner_id = ?1 AND session_id = ?2 AND attach_generation = ?3 AND config_revision < ?4
                 AND EXISTS (SELECT 1 FROM sessions WHERE owner_id = ?1 AND id = ?2 AND lifecycle = 'active' AND close_requested = 0 AND presumed_parked = 0)",params![self.owner_id(),session,i64::try_from(evidence.attach_generation)?,i64::try_from(evidence.config_revision)?,serde_json::to_string(evidence)?,hennery_kernel::secret::unix_now()])?;
@@ -541,7 +544,9 @@ impl Store {
                     requested.protocol = crate::background::requested_protocol(tx, self.owner_id(), session)?;
                     tx.execute(
                         "UPDATE session_attach_evidence SET requested_config=?3 WHERE owner_id = ?1 AND session_id=?2
-                         AND EXISTS(SELECT 1 FROM sessions s WHERE s.owner_id = ?1 AND s.id=?2 AND s.delegated_child=0)",
+                         AND EXISTS(SELECT 1 FROM sessions s WHERE s.owner_id = ?1 AND s.id=?2 AND s.delegated_child=0)
+                         AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.owner_id=?1 AND a.session_id=?2 AND a.launch_config IS NOT NULL
+                            AND EXISTS(SELECT 1 FROM session_dispatch_queue q WHERE q.owner_id=?1 AND q.operation_id=?2 AND q.state IN ('queued','waiting_config')))",
                         params![self.owner_id(), session, serde_json::to_string(&requested)?],
                     )?;
                 }

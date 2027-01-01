@@ -1271,6 +1271,16 @@
             "expected": {
               "$ref": "#/$defs/PromptFence"
             },
+            "plugin_context": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StartupContext"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "request_id": {
               "type": "string"
             },

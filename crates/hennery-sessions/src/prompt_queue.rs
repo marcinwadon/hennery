@@ -91,7 +91,7 @@ pub fn failure_reason(code: &str) -> String {
         }
         "hat_changed" => "The session moved to another hat. Review it before sending again.",
         "auth_required" | "agent_not_logged_in" => "The agent is signed out. Sign in before sending again.",
-        "configuration_mismatch" | "configuration_unavailable" => {
+        "configuration_mismatch" | "configuration_unavailable" | "config_fence" => {
             "The agent could not confirm the session settings. Review them before sending again."
         }
         "not_delivered" => "The host did not confirm delivery. Check the transcript before sending again.",
@@ -927,8 +927,15 @@ impl Store {
         // A resumed adapter confirms the requested configuration before the
         // first queued prompt. Already attached ordinary prompts need no new
         // adapter capability or model catalog probe.
-        if queue_state == "waiting_config" {
-            let Some(_catalog) = catalog else { return Ok(false) };
+        let configured_work: bool = id == session && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?1 AND session_id=?2 AND launch_config IS NOT NULL)",
+            params![self.owner_id(),session], |r| r.get(0),
+        )?;
+        let mut fence = None;
+        if configured_work || queue_state == "waiting_config" {
+            if !configured_work && catalog.is_none() {
+                return Ok(false);
+            }
             let evidence:Option<(i64,String,String)>=tx.query_row(
                 "SELECT e.attach_generation,e.evidence,q.required_config FROM session_attach_evidence e JOIN session_dispatch_queue q
                  ON q.owner_id = ?1 AND q.operation_id=?2 WHERE e.owner_id = ?1 AND e.session_id=?3 AND e.evidence IS NOT NULL",
@@ -966,6 +973,12 @@ impl Store {
             if !confirmed {
                 return Ok(false);
             };
+            if configured_work {
+                fence = Some(hennery_proto::delegation_host::PromptFence {
+                    attach_generation: u64::try_from(generation)?,
+                    config_revision: evidence.config_revision,
+                });
+            }
         }
         // Known before its first refusal, which would make an unmarked one
         // look like an ordinary message.
@@ -1025,12 +1038,24 @@ impl Store {
             params![self.owner_id(), id],
         )?;
         tx.commit()?;
-        let frame = CollectorFrame::Prompt {
-            request_id: request.into(),
-            session_id: session.into(),
-            turn_id: turn.clone(),
-            content: sent,
-            plugin_context: startup.as_ref().and_then(|s| s.block.clone()),
+        let plugin_context = startup.as_ref().and_then(|s| s.block.clone());
+        let frame = if let Some(expected) = fence {
+            CollectorFrame::DelegatedPrompt {
+                request_id: request.into(),
+                session_id: session.into(),
+                turn_id: turn.clone(),
+                content: sent,
+                expected,
+                plugin_context,
+            }
+        } else {
+            CollectorFrame::Prompt {
+                request_id: request.into(),
+                session_id: session.into(),
+                turn_id: turn.clone(),
+                content: sent,
+                plugin_context,
+            }
         };
         if !hub.notify(&host, frame) {
             let tx = conn.transaction()?;

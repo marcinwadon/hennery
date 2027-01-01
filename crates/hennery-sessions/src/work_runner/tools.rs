@@ -58,7 +58,7 @@ pub(super) fn grant_proposer_capture_in(
     Ok(())
 }
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+pub(super) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
 pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
@@ -70,8 +70,8 @@ pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
     let steps = json!({"type":"array","items":{"type":"object","properties":{"text":string,"done":{"type":"boolean"}},"required":["text"],"additionalProperties":false}});
     let capture = tool(
         "work_capture",
-        "Requires a matching enabled project runner. Capture an operator's new ticket from a normal project session, or add a child of your own active assignment. A broader proposal waits for the operator. When the operator includes a ticket URL, pass source_url for source identity, criteria and authority. The saved original request comes from their actual turn. Supply a stable request_key.",
-        json!({"request_key":key,"title":string,"description":string,"criteria":criteria,"steps":steps,"proposal":{"type":"boolean"},"source_url":string,"related_urls":{"type":"array","maxItems":16,"items":string}}),
+        "Omit project for normal capture with a matching enabled runner. To capture a paused ticket in a matching disabled project, supply project and expected_runner_revision from work_config_read. Capture an operator's new ticket from a normal project session, or add a child of your own active assignment. A broader proposal waits for the operator. When the operator includes a ticket URL, pass source_url for source identity, criteria and authority. The saved original request comes from their actual turn. Supply a stable request_key.",
+        json!({"project":string,"expected_runner_revision":ver,"request_key":key,"title":string,"description":string,"criteria":criteria,"steps":steps,"proposal":{"type":"boolean"},"source_url":string,"related_urls":{"type":"array","maxItems":16,"items":string}}),
         &["request_key", "title"],
     );
     if !runner_access {
@@ -103,6 +103,8 @@ pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Capture {
+    project: Option<String>,
+    expected_runner_revision: Option<i64>,
     source_url: Option<String>,
     #[serde(default)]
     related_urls: Vec<String>,
@@ -185,6 +187,15 @@ fn capture(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, project:
         }
     }
     let actor = format!("session:{}", c.session_id());
+    if a.project.is_some() {
+        return Ok(serde_json::to_value(store.create_paused_ticket_in(
+            tx,
+            c.hat_id(),
+            &actor,
+            &input,
+            false,
+        )?)?);
+    }
     let mut t = store.create_ticket_in(tx, c.hat_id(), &actor, &input)?;
     if a.proposal {
         t = store.update_ticket_in(
@@ -402,6 +413,10 @@ async fn execute_tool(state: &crate::AppState, identity: &SessionIdentity, name:
     }
     let request = serde_json::to_string(&(name, &args))?;
     let a: Capture = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+    ensure!(
+        a.project.is_none() && a.expected_runner_revision.is_none(),
+        "invalid_arguments"
+    );
     let url = a.source_url.context("invalid_arguments")?;
     ensure!(
         !a.request_key.trim().is_empty()
@@ -463,7 +478,31 @@ async fn execute_tool(state: &crate::AppState, identity: &SessionIdentity, name:
 fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
     let mut conn = store.conn();
     let tx = conn.transaction()?;
-    let (c, project) = access(&tx, store, identity, true)?;
+    let capture_input = if name == "work_capture" {
+        Some(serde_json::from_value::<Capture>(args.clone()).map_err(|_| anyhow::anyhow!("invalid_arguments"))?)
+    } else {
+        None
+    };
+    let (c, project) = if let Some(input) = &capture_input
+        && args.get("project").is_some()
+    {
+        let c = super::config::access(&tx, store, identity, true)?;
+        let project = input.project.as_deref().context("invalid_arguments")?;
+        let revision = input.expected_runner_revision.context("invalid_arguments")?;
+        ensure!(!input.proposal, "invalid_arguments");
+        let runner = super::project_tools::bound_project(&tx, store, &c, project, revision)?;
+        ensure!(!runner.enabled, "ticket_conflict");
+        operator_turn(&tx, store, &c)?.context("operator_required")?;
+        (c, project.to_owned())
+    } else {
+        ensure!(
+            capture_input
+                .as_ref()
+                .is_none_or(|a| a.expected_runner_revision.is_none()),
+            "invalid_arguments"
+        );
+        access(&tx, store, identity, true)?
+    };
     if name == "work_current" {
         ensure!(args.as_object().is_some_and(|o| o.is_empty()), "invalid_arguments");
         let t = bound(&tx, store, &c)?;
@@ -502,18 +541,21 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
         .filter(|k| !k.trim().is_empty() && k.len() <= 160)
         .context("invalid_arguments")?
         .to_owned();
+    // Manual intake uses the ticket creation receipt. Worker tool receipts
+    // require a runner session grant, which manual intake does not confer.
+    if let Some(input) = capture_input.as_ref()
+        && input.project.is_some()
+    {
+        let value = capture(&tx, store, &c, &project, capture_input.context("invalid_arguments")?)?;
+        tx.commit()?;
+        return Ok(value);
+    }
     let request = serde_json::to_string(&(name, &args))?;
     if let Some(prior) = receipt(&tx, store, c.session_id(), &key, &request)? {
         return Ok(prior);
     }
     let value = match name {
-        "work_capture" => capture(
-            &tx,
-            store,
-            &c,
-            &project,
-            serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?,
-        )?,
+        "work_capture" => capture(&tx, store, &c, &project, capture_input.context("invalid_arguments")?)?,
         "work_report" => report(
             &tx,
             store,

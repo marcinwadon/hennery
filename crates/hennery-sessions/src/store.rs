@@ -2200,6 +2200,11 @@ impl Store {
         hennery_kernel::db::migrate(&mut conn, MIGRATIONS)?;
         hennery_kernel::db::migrate_component(
             &mut conn,
+            crate::work_runner::COMPONENT,
+            crate::work_runner::MIGRATIONS,
+        )?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
             crate::scheduled_turns::COMPONENT,
             crate::scheduled_turns::MIGRATIONS,
         )?;

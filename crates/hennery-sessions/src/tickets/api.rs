@@ -83,6 +83,7 @@ fn fail(e: anyhow::Error) -> Response {
         ),
         "ticket_dependency_incomplete" => (StatusCode::CONFLICT, "Required tickets are still open"),
         "ticket_scope_confirmation" => (StatusCode::CONFLICT, "The operator must confirm the revised scope"),
+        "work_gate_state" => (StatusCode::CONFLICT, "Use Approve GO for a manual gate"),
         "ticket_assignment_required" => (StatusCode::CONFLICT, "A running ticket requires an assigned session"),
         "ticket_active_attempt" => (StatusCode::CONFLICT, "Wait for the current attempt to stop"),
         "ticket_effect_uncertain" => (

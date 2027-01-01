@@ -5,6 +5,8 @@ mod api;
 mod approval;
 pub(crate) mod config;
 mod config_batch;
+pub(crate) mod project_tools;
+mod runner_session;
 mod tools;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
@@ -21,6 +23,14 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+// Keep the legacy store's schema version readable by older collectors.
+pub(crate) const COMPONENT: &str = "work_projects";
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("work_import.sql"),
+    "ALTER TABLE work_runners ADD COLUMN session_config TEXT CHECK(session_config IS NULL OR json_valid(session_config));
+     ALTER TABLE work_attempts ADD COLUMN launch_config TEXT CHECK(launch_config IS NULL OR json_valid(launch_config));",
+];
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Runner {
@@ -31,6 +41,8 @@ struct Runner {
     concurrency: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quick_request_authority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_config: Option<runner_session::Overrides>,
     revision: i64,
 }
 
@@ -45,6 +57,8 @@ struct Attempt {
     host_id: String,
     agent: String,
     cwd: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch: Option<runner_session::Launch>,
 }
 
 fn projects_in(tx: &Transaction<'_>, owner: &str, hat: &str) -> Result<Vec<String>> {
@@ -54,9 +68,16 @@ fn projects_in(tx: &Transaction<'_>, owner: &str, hat: &str) -> Result<Vec<Strin
 }
 
 fn runner_in(tx: &Transaction<'_>, owner: &str, hat: &str, project: &str) -> Result<Option<Runner>> {
-    Ok(tx.query_row("SELECT host_id,agent,cwd,enabled,concurrency,revision,quick_request_authority FROM work_runners
+    let record = tx.query_row("SELECT host_id,agent,cwd,enabled,concurrency,revision,quick_request_authority,session_config FROM work_runners
         WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=?1 AND hat_id=?2)",
-        params![owner,hat,project],|r|Ok(Runner{host_id:r.get(0)?,agent:r.get(1)?,cwd:r.get(2)?,enabled:r.get(3)?,concurrency:r.get(4)?,revision:r.get(5)?,quick_request_authority:r.get(6)?})).optional()?)
+        params![owner,hat,project],|r|Ok((Runner{host_id:r.get(0)?,agent:r.get(1)?,cwd:r.get(2)?,enabled:r.get(3)?,concurrency:r.get(4)?,revision:r.get(5)?,quick_request_authority:r.get(6)?,session_config:None},
+            r.get::<_,Option<String>>(7)?))).optional()?;
+    record
+        .map(|(mut runner, config)| {
+            runner.session_config = config.map(|raw| serde_json::from_str(&raw)).transpose()?;
+            Ok(runner)
+        })
+        .transpose()
 }
 
 const STEWARD_WAIT: &str = "Waiting for the current external steward to hand off the linked object";
@@ -260,7 +281,12 @@ impl Store {
             return Ok(());
         };
         let ticket = self.get_ticket_in(&tx, hat, id)?;
-        if !r.enabled || r.host_id != host || ticket.project != project || ticket.status != "queued" {
+        if !r.enabled
+            || r.host_id != host
+            || ticket.project != project
+            || ticket.status != "queued"
+            || ticket.manual_gate
+        {
             return Ok(());
         }
         let can:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?4)
@@ -310,10 +336,15 @@ impl Store {
             tx.commit()?;
             return Ok(());
         }
+        let mut config = hennery_kernel::session_defaults::effective_defaults_in(&tx, owner, hat, &r.agent)?;
+        if let Some(overrides) = &r.session_config {
+            overrides.apply(&mut config);
+        }
+        let config = serde_json::to_string(&config)?;
         let session = uuid::Uuid::now_v7().to_string();
         let ts = crate::store::now();
-        tx.execute("INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8)",
-          params![owner,id,generation,session,host,r.agent,r.cwd,budget])?;
+        tx.execute("INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget,launch_config) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9)",
+          params![owner,id,generation,session,host,r.agent,r.cwd,budget,r.session_config.as_ref().map(|_| &config)])?;
         tx.execute("INSERT INTO sessions(id,owner_id,host_id,hat_id,agent,cwd,lifecycle,created_at,last_event_at,title,agent_title,title_source)
             VALUES(?1,?2,?3,?4,?5,?6,'starting',?7,?7,?8,?8,'agent')",params![session,owner,host,hat,r.agent,r.cwd,ts,crate::store::one_line(&ticket.title,100,256)])?;
         // Never render untrusted issue descriptions as operator-authored text.
@@ -350,11 +381,6 @@ impl Store {
             ticket_id: id.into(),
             generation,
         })?;
-        // The hat's saved values over the owner's (redesign 2026-12 §9), as a
-        // launcher's start gets them.
-        let config = serde_json::to_string(&hennery_kernel::session_defaults::effective_defaults_in(
-            &tx, owner, hat, &r.agent,
-        )?)?;
         tx.execute("INSERT INTO session_operations(owner_id,caller_id,operation_key,operation_id,digest,tool,child_id,state) VALUES(?1,?2,?2,?2,'','operator_prompt',?2,'queued')",params![owner,session])?;
         tx.execute("INSERT INTO session_dispatch_queue(owner_id,operation_id,source_id,target_id,accepted_revision,payload,required_config,origin,input_origin,image_bytes) VALUES(?1,?2,?2,?2,0,?3,?4,'operator',?5,0)",params![owner,session,content,config,origin])?;
         tx.execute("INSERT INTO session_attach_evidence(owner_id,session_id,attach_generation,requested_config) VALUES(?1,?2,1,?3)",params![owner,session,config])?;
@@ -545,11 +571,16 @@ impl Store {
                     )?;
                 }
             }
+            let startup_timed_out =
+                ready(&host) && !presumed && phase == "starting" && turn.is_none() && now - changed > 180;
             let startup_failed = config_error.is_some()
                 || matches!(operation.as_deref(), Some("failed" | "cancelled"))
-                || (ready(&host) && !presumed && phase == "starting" && turn.is_none() && now - changed > 180);
+                || startup_timed_out;
             if active && ticket.status == "working" {
                 if startup_failed {
+                    if startup_timed_out {
+                        self.fail_operator_item_in(&tx, &session, "configuration_unavailable")?;
+                    }
                     change(
                         self,
                         &tx,

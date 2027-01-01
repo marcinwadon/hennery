@@ -77,6 +77,8 @@ pub struct Ticket {
     pub linked_sources: i64,
     pub priority: i32,
     pub status: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_gate: bool,
     pub archived: bool,
     pub next_action: String,
     pub result: String,

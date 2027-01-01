@@ -316,7 +316,7 @@ function NextRoundInstructions({
   const [writing, setWriting] = useState(false)
   const [startNow, setStartNow] = useState(false)
   const [baseVersion, setBaseVersion] = useState<number | null>(null)
-  const canStart = ticket.status === 'waiting' || ticket.status === 'paused'
+  const canStart = !ticket.manual_gate && (ticket.status === 'waiting' || ticket.status === 'paused')
   const stale = baseVersion !== null && baseVersion !== ticket.version
   async function send(mode: 'append' | 'replace') {
     const updated = await action.send<Ticket>('POST', execApi(hat, ticket.id) + '/instruction', {
@@ -458,6 +458,8 @@ export function TicketDetail({
   const [baseVersion, setBaseVersion] = useState<number | null>(null)
   const [transition, setTransition] = useState<{ status: TicketStatus; version: number } | null>(null)
   const [reason, setReason] = useState('')
+  const [gateVersion, setGateVersion] = useState<number | null>(null)
+  const [gateNote, setGateNote] = useState('')
   const [verification, setVerification] = useState('')
   const [expiry, setExpiry] = useState('')
   const [notice, setNotice] = useState('')
@@ -522,8 +524,10 @@ export function TicketDetail({
   const menu = [
     { label: 'Edit ticket', run: () => setEdit(t) },
     ...(!finished && t.status !== 'paused' ? [{ label: 'Pause', run: () => startTransition('paused'), disabled: action.busy }] : []),
-    ...(['paused', 'done', 'cancelled'].includes(t.status) && !resolvingPause ? [{ label: t.status === 'paused' ? 'Resume' : 'Reopen', run: () => startTransition('queued'), disabled: action.busy }] : []),
-    ...(!finished ? [{ label: 'Complete', run: () => startTransition('done'), disabled: action.busy }, { label: 'Cancel ticket', run: () => startTransition('cancelled'), disabled: action.busy }] : []),
+    ...(!t.manual_gate && ['paused', 'done', 'cancelled'].includes(t.status) && !resolvingPause ? [{ label: t.status === 'paused' ? 'Resume' : 'Reopen', run: () => startTransition('queued'), disabled: action.busy }] : []),
+    ...(!finished && !t.manual_gate ? [{ label: 'Complete', run: () => startTransition('done'), disabled: action.busy }] : []),
+    ...(!finished ? [{ label: 'Cancel ticket', run: () => startTransition('cancelled'), disabled: action.busy }] : []),
+    ...(finished && t.manual_gate ? [{ label: 'Reopen gate', run: () => startTransition('paused'), disabled: action.busy }] : []),
     ...(finished ? [{ label: t.archived ? 'Restore from archive' : 'Archive', run: () => void patch(t, { archived: !t.archived }), disabled: action.busy }] : []),
     { label: 'Delete ticket', run: () => setDeleting(t.version), disabled: action.busy, danger: true },
   ]
@@ -693,20 +697,39 @@ export function TicketDetail({
               </>
             ) : (
               <>
-                <strong>Paused</strong>
+                <strong>{t.manual_gate ? 'Manual GO gate' : 'Paused'}</strong>
                 <span>{t.next_action ? <WorkMarkdown inline>{t.next_action}</WorkMarkdown> : 'Nothing runs until you resume.'}</span>
               </>
             )}
           </div>
           <div>
             {t.status === 'working' && <Button small disabled={action.busy} onClick={() => startTransition('paused')}>Pause</Button>}
-            {t.status === 'paused' && !resolvingPause && <Button small disabled={action.busy} onClick={() => startTransition('queued')}>Resume</Button>}
+            {t.status === 'paused' && !resolvingPause && !t.manual_gate && <Button small disabled={action.busy} onClick={() => startTransition('queued')}>Resume</Button>}
             {t.status === 'queued' && !execution.data.enabled && <Link className="btn btn-secondary btn-sm" to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link>}
           </div>
         </div>
       )}
       {execution.data?.enabled === false && ['working', 'waiting'].includes(t.status) && (
         <p className="ui-callout ui-callout-warn">Automatic execution is disabled. <Link to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link></p>
+      )}
+      {t.manual_gate && t.status === 'paused' && (
+        gateVersion === null
+          ? <Button small disabled={action.busy || Boolean(t.dependency_blockers?.length)} onClick={() => setGateVersion(t.version)}>Review GO</Button>
+          : <form className="ui-group wk-form-group" aria-label="Approve GO" onSubmit={async (event) => {
+              event.preventDefault()
+              const approved = await action.send<Ticket>('POST', execApi(hat, id) + '/go', {
+                expected_version: gateVersion, note: gateNote.trim(),
+              })
+              if (approved) {
+                accepted(approved)
+                setGateVersion(null)
+                setGateNote('')
+              }
+            }}>
+              <label>Verification note<textarea required maxLength={8000} value={gateNote} onChange={(event) => setGateNote(event.target.value)} /></label>
+              <Button type="submit" disabled={action.busy || !gateNote.trim()}>Approve GO</Button>
+              <Button type="button" onClick={() => setGateVersion(null)}>Back</Button>
+            </form>
       )}
       {transition && (
         <form
@@ -823,6 +846,12 @@ export function TicketDetail({
                 {attempts.map((a) => (
                   <li key={a.generation}>
                     <div><strong>Attempt {a.generation} · {a.phase}</strong><span className="wk-muted">{when(a.started_at)} · <AttemptSession sessionId={a.session_id} /></span></div>
+                    {a.launch && <p className="wk-muted">
+                      {a.launch.error ? 'Runtime settings rejected' : a.launch.confirmed ? 'Runtime settings confirmed' : 'Runtime settings awaiting confirmation'}
+                      {a.launch.requested.model ? ` · ${a.launch.requested.model}` : ''}
+                      {a.launch.requested.mode ? ` · ${a.launch.requested.mode === 'agent-full-access' ? 'Full Access' : a.launch.requested.mode}` : ''}
+                      {a.launch.error ? ` · ${a.launch.error.replaceAll('_', ' ')}` : ''}
+                    </p>}
                     {a.checkpoint && <details><summary aria-label={`Checkpoint for attempt ${a.generation}`}>Checkpoint</summary><WorkMarkdown>{a.checkpoint}</WorkMarkdown></details>}
                   </li>
                 ))}

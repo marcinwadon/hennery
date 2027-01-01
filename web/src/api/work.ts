@@ -1,3 +1,4 @@
+import type { SessionConfig } from '../generated/protocol'
 import type { Client } from './client'
 
 export type TicketStatus = 'queued' | 'working' | 'waiting' | 'blocked' | 'paused' | 'done' | 'cancelled'
@@ -31,6 +32,7 @@ export interface Ticket extends TicketFields {
   dependency_blockers?: { id: string; status: TicketStatus; title: string }[]
   reviewed_version: number
   status: TicketStatus
+  manual_gate?: boolean
   next_action: string
   result: string
   archived: boolean
@@ -48,6 +50,7 @@ export interface Attempt {
   checkpoint: string
   next_check: number | null
   started_at: number
+  launch?: { requested: SessionConfig; actual: SessionConfig | null; confirmed: boolean; error: string | null }
 }
 export interface OperatorInstruction {
   version: number
@@ -89,7 +92,13 @@ export interface WorkRule {
   issue: string | null
   has_token: boolean
 }
+export interface RunnerSessionConfig {
+  model?: string
+  mode?: string
+  effort?: { axis: 'effort' | 'reasoning_effort'; value: string }
+}
 export interface Runner {
+  session_config?: RunnerSessionConfig
   quick_request_authority?: string | null
   revision: number
   host_id: string

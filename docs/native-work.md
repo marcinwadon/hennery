@@ -10,6 +10,151 @@ In **Project rules**, choose the project and configure its runner. Select the pa
 
 When you approve an enabled runner proposed by this conversation, the session can immediately capture tickets if its host, agent and working directory match. Other sessions receive ticket tools when they start or resume in the configured runner directory. The Work board also accepts tickets through **Quick request**. Ask it to capture an instruction as a ticket, optionally including the source URL in your message. The tool returns the ticket ID. Hennery retains the original request when it imports source details. A session executing a ticket can enrich it from the request, save checkpoints, check off steps and create children. Put the result you expect in the request, including whether the worker may change a remote system. The worker's runtime credentials determine which external operations it can perform.
 
+To capture a single paused ticket while **Start work automatically** is off, use
+a standalone session in the project's configured host, agent and canonical
+working directory. In your current turn, ask the session to read
+`work_config_read({"project":"local-project"})` and use the returned runner
+revision in `work_capture`:
+
+```json
+{
+  "project": "local-project",
+  "expected_runner_revision": 2,
+  "request_key": "review-checklist-1",
+  "title": "Review the local checklist",
+  "criteria": [{"text": "Confirm all required steps are documented"}]
+}
+```
+
+This form requires the session's Work configuration grant and an open operator
+turn. It checks the current project binding within the session's hat and checks
+that the runner is still disabled at the supplied revision. It works with a
+local directory without a Git remote. Repeat the same arguments and key in
+the same operator turn and session for a retry. The ticket is saved as paused. Use **Start the
+next round now** on the Work board when you intend to queue it. Source URL
+intake and proposals use the regular capture workflow.
+
+## Import a local backlog
+
+Open a standalone session on the configured host, with the configured agent
+and canonical project folder. Use `work_config_read` for the project key and
+current runner revision. Ask the session to import the manifest in the current
+operator turn. Native Work checks the live binding in the session's hat and
+works with automatic start disabled and a folder without a Git remote.
+
+```json
+{
+  "project": "local-project",
+  "expected_runner_revision": 2,
+  "request_key": "backlog-v1",
+  "tickets": [
+    {
+      "external_key": "PLAN",
+      "title": "Approve the rollout plan",
+      "status": "paused",
+      "manual_gate": true,
+      "criteria": [{"text": "The rollback procedure is verified"}]
+    },
+    {
+      "external_key": "BUILD",
+      "title": "Implement the approved plan",
+      "description": "Use the criteria in the approved plan.",
+      "dependencies": [{"key": "PLAN"}]
+    }
+  ]
+}
+```
+
+Send the object as arguments to `work_import`. Each batch supports 1–128
+tickets and up to 512 KiB of arguments. Each ticket has an `external_key` and
+`title`, optional `description`, `criteria` (text entries), `manual_gate`, and
+`dependencies`. The only initial status is `paused`, which is also the default.
+A dependency is either `{"key":"PLAN"}` referring to the batch or a previously
+imported key, or `{"id":"<ticket-id>"}` referring to an existing ticket in the
+same project. Keys are project-scoped and case-sensitive. If any row has a
+conflicting definition or the graph has duplicate, missing, or cyclic edges,
+the whole operation is refused. No runner settings are accepted by import.
+
+The response contains `ticket_ids` (external key to native ID) and `created`.
+Retry the same batch key and manifest to recover the same IDs. A different
+batch may reference or repeat a previously imported definition. A changed
+definition is a conflict, even if its native ticket was edited or deleted by
+the operator. Use ordinary ticket operations for edits. Those edits and
+ticket statuses survive import retries. Refresh the runner revision if the
+project settings have changed.
+
+Call `work_list_tickets` with `project`, `expected_runner_revision`, and optional
+`limit` (1–50) and `after`. The result includes a total and compact ticket
+records with status, external key, in-project dependency IDs and counts of blocked dependencies, criteria and
+attempts. Dependencies in another project contribute to the blocked count
+without exposing their IDs. Pass `next_cursor` as `after` until it is null.
+`work_list_attempts` takes the same project and revision plus `ticket_id`,
+optional `limit` and `before` (pass its numeric `next_cursor`).
+It returns only attempts for that project's ticket. Reads require the same
+project binding and can run outside an open operator turn. Counts and pages
+reflect current state.
+
+All imported tickets start paused. For an executable ticket, explicitly
+resume it on the board when ready. A manual gate never runs a session. Open
+its ticket, select **Review GO**, enter a verification note and select
+**Approve GO**. The authenticated operator action records the note and version
+in ticket history. It succeeds only when the gate is paused and its
+prerequisites are complete. A GO satisfies the dependency for successors.
+Each successor still needs its own release if paused. The browser uses
+`POST /api/hats/{hat}/work/tickets/{id}/go` with `expected_version`,
+`request_key`, and `note`. Session tools have no GO action.
+
+### Set the runner's model, mode and effort
+
+In **Project rules**, choose the host, agent and folder. Select **Load runtime
+options** and choose the values for this project's launches. **From Settings**
+uses the existing defaults. Saving settings requires fresh operator
+authentication. Codex **Full Access** is available when the runtime offers
+`agent-full-access`. It applies to this project's attempts and does not change
+the hat, host or global defaults.
+
+A standalone session may propose the same settings through `work_config_propose`
+with `kind: "runner"`. Use the live revision and the full runner configuration.
+The operator must review and apply the proposal in the conversation.
+
+```json
+{
+  "project": "local-project",
+  "kind": "runner",
+  "request_key": "runner-runtime-v1",
+  "config": {
+    "revision": 2,
+    "host_id": "paired-host",
+    "agent": "codex",
+    "cwd": "/projects/local-project",
+    "enabled": false,
+    "concurrency": 1,
+    "session_config": {
+      "model": "gpt-6.1-sol",
+      "mode": "agent-full-access",
+      "effort": {"axis": "reasoning_effort", "value": "high"}
+    }
+  }
+}
+```
+
+Use the adapter's actual option IDs from the runtime catalog. Effort accepts
+the `reasoning_effort` or `effort` axis, depending on the adapter. Omit
+`session_config` to preserve overrides on the current binding, or send an
+empty object to clear them. If a runner with overrides moves to a different
+host, folder or agent, explicitly choose or clear the runtime values.
+Changing runtime overrides stops the previous active attempts before admitting
+new ones.
+
+Each configured launch checks a fresh host catalog before attach and waits
+for matching adapter read-back before sending the assignment. The host checks
+the same configuration revision immediately before admitting the prompt. Unavailable
+settings or a reported mismatch leave a visible attempt failure instead of
+substituting another model, mode or effort. Review the attempt under
+**Activity** or through `work_list_attempts`. Configured attempts include
+`launch.requested`, `launch.actual`, `launch.confirmed` and `launch.error`.
+The original host workspace-root and hat checks still apply to Work launches.
+
 ## Follow an assignment
 
 The ticket links to its attempts. If a session ends before reporting completion, the collector reconciles the recorded session state with the assignment. A successor reads the ticket and its checkpoints. If the worker has recorded the start of an external action whose outcome is unknown, the ticket asks for verification before retry. Use **Needs you** to answer questions. If a ticket asks again and the displayed previous answer still applies, choose **Resume with previous answer**. Hennery records which answer you reused and queues the ticket again. Pausing the ticket or disabling a project runner suspends new execution. Keep the collector and a compatible host available for automatic progress.

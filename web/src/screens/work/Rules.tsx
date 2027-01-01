@@ -5,8 +5,12 @@
 // preview. Add source (take over existing work) is a dialog too.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useClient } from '../../app-client'
-import { ago, workApi, workLink, type Runner, type Ticket, type WorkRule } from '../../api/work'
+import { ago, workApi, workLink, type Runner, type RunnerSessionConfig, type Ticket, type WorkRule } from '../../api/work'
 import { navigate } from '../../router'
+import { runtimeCatalog } from '../../api/delegation'
+import { messageOf } from '../../api/errors'
+import { fieldsOf } from '../../lib/defaults'
+import type { HostCatalog } from '../../generated/protocol'
 import { Link } from '../../router'
 import { useSessionScope } from '../../components/SessionScope'
 import { Button, Icon, Input, Select, StatusBadge, Textarea } from '../../components/ui'
@@ -179,7 +183,7 @@ export function ProjectRules({
         <section>
           <div className="ui-group-head"><h2>How agents work on tickets</h2><p>Decide where the sessions run and how many at once.</p></div>
           {runner.error && <p className="form-error" role="alert">{runner.error} <Button small onClick={runner.reload}>Retry</Button></p>}
-          {runner.data && <RunnerRows key={runner.data.runner?.revision ?? 0} path={runnerPath} value={runner.data.runner} hosts={hosts} reload={runner.reload} />}
+          {runner.data && <RunnerRows key={runnerPath + "#" + (runner.data.runner?.revision ?? 0)} path={runnerPath} value={runner.data.runner} hosts={hosts} reload={runner.reload} />}
         </section>
         <section>
           <div className="ui-group-head"><h2>What quick requests may do</h2><p>Used when you add a task from the box on the Work page.</p></div>
@@ -251,17 +255,53 @@ function feedHost(source: string) {
 
 function RunnerRows({ path, value, hosts, reload }: { path: string; value: Runner | null; hosts: { host_id: string; name: string; connected: boolean }[]; reload: () => void }) {
   const action = useWorkMutation()
+  const client = useClient()
   const [host, setHost] = useState(value?.host_id ?? '')
   const [cwd, setCwd] = useState(value?.cwd ?? '')
   const [agent, setAgent] = useState(value?.agent ?? '')
   const [enabled, setEnabled] = useState(value?.enabled ?? false)
   const [concurrency, setConcurrency] = useState(value?.concurrency ?? 1)
   const [notice, setNotice] = useState('')
-  const dirty = host !== (value?.host_id ?? '') || cwd !== (value?.cwd ?? '') || agent !== (value?.agent ?? '') || enabled !== (value?.enabled ?? false) || concurrency !== (value?.concurrency ?? 1)
+  const [config, setConfig] = useState<RunnerSessionConfig>(value?.session_config ?? {})
+  const [catalog, setCatalog] = useState<{ binding: string; value: HostCatalog } | null>(null)
+  const [catalogError, setCatalogError] = useState('')
+  const [reading, setReading] = useState(false)
+  const binding = JSON.stringify([host, cwd.trim(), agent.trim()])
+  const bindingChanged = binding !== JSON.stringify([value?.host_id ?? '', value?.cwd ?? '', value?.agent ?? ''])
+  const configured = value?.session_config
+  const configChanged = config.model !== configured?.model || config.mode !== configured?.mode
+    || config.effort?.axis !== configured?.effort?.axis || config.effort?.value !== configured?.effort?.value
+  const fields = fieldsOf(catalog?.binding === binding ? catalog.value : null)
+  const options = (key: string) => {
+    const option = fields.find(field => field.key === key)?.option
+    return option?.kind === 'select' ? option.choices : []
+  }
+  async function loadOptions() {
+    setCatalogError('')
+    setReading(true)
+    try {
+      const loaded = await runtimeCatalog(client, host, agent.trim(), cwd.trim(), undefined, true)
+      if (loaded.freshness !== 'fresh' || loaded.agent !== agent.trim()) {
+        setCatalogError('The host could not confirm the runtime options.')
+      } else {
+        setCatalog({ binding, value: loaded })
+      }
+    } catch (error) {
+      setCatalogError(messageOf(error))
+    } finally { setReading(false) }
+  }
+  function changeBinding(set: (next: string) => void, next: string) {
+    set(next)
+    setConfig({})
+    setCatalog(null)
+    setCatalogError('')
+  }
+  const dirty = bindingChanged || configChanged || enabled !== (value?.enabled ?? false) || concurrency !== (value?.concurrency ?? 1)
   async function save(e: FormEvent) {
     e.preventDefault()
     setNotice('')
-    const saved = await action.send('PUT', path, { revision: value?.revision ?? 0, host_id: host, cwd: cwd.trim(), agent: agent.trim(), enabled, concurrency, ...(value?.quick_request_authority ? { quick_request_authority: value.quick_request_authority } : {}) }, false)
+    const saved = await action.send('PUT', path, { revision: value?.revision ?? 0, host_id: host, cwd: cwd.trim(), agent: agent.trim(), enabled, concurrency, ...(value?.quick_request_authority ? { quick_request_authority: value.quick_request_authority } : {}),
+      ...(configChanged || (bindingChanged && value?.session_config) ? { session_config: config } : {}) }, false)
     if (saved !== undefined) {
       setNotice('Saved.')
       reload()
@@ -275,18 +315,54 @@ function RunnerRows({ path, value, hosts, reload }: { path: string; value: Runne
       </div>
       <div className="ui-row">
         <div className="ui-row-text"><span className="ui-row-title">Host</span><span className="ui-row-desc">The machine the sessions run on.</span></div>
-        <div className="ui-row-end"><select className="ui-select wk-row-select" aria-label="Host" required={enabled} value={host} onChange={(e) => setHost(e.target.value)}>
+        <div className="ui-row-end"><select className="ui-select wk-row-select" aria-label="Host" required={enabled} value={host} onChange={(e) => changeBinding(setHost, e.target.value)}>
           <option value="">Choose host</option>
           {hosts.map((h) => <option key={h.host_id} value={h.host_id}>{h.name}{h.connected ? '' : ' · offline'}</option>)}
         </select></div>
       </div>
       <div className="ui-row">
         <div className="ui-row-text"><span className="ui-row-title">Folder</span><span className="ui-row-desc">Every session starts here.</span></div>
-        <div className="ui-row-end"><input className="text-input wk-row-mono" aria-label="Folder" required={enabled} value={cwd} onChange={(e) => setCwd(e.target.value)} /></div>
+        <div className="ui-row-end"><input className="text-input wk-row-mono" aria-label="Folder" required={enabled} value={cwd} onChange={(e) => changeBinding(setCwd, e.target.value)} /></div>
       </div>
       <div className="ui-row">
-        <div className="ui-row-text"><span className="ui-row-title">Agent</span><span className="ui-row-desc">Its model and permission mode come from Settings.</span></div>
-        <div className="ui-row-end"><input className="text-input wk-row-select" aria-label="Agent" list="wk-agents" required={enabled} value={agent} onChange={(e) => setAgent(e.target.value)} /><datalist id="wk-agents"><option>claude</option><option>codex</option></datalist></div>
+        <div className="ui-row-text"><span className="ui-row-title">Agent</span><span className="ui-row-desc">Uses Settings unless you override the runtime options for this project.</span></div>
+        <div className="ui-row-end"><input className="text-input wk-row-select" aria-label="Agent" list="wk-agents" required={enabled} value={agent} onChange={(e) => changeBinding(setAgent, e.target.value)} /><datalist id="wk-agents"><option>claude</option><option>codex</option></datalist></div>
+      </div>
+      <div className="ui-row">
+        <div className="ui-row-text"><span className="ui-row-title">Runtime options</span><span className="ui-row-desc">Read the available choices from this host and folder.</span></div>
+        <Button type="button" small disabled={reading || !host || !cwd.trim() || !agent.trim()} onClick={() => void loadOptions()}>Load runtime options</Button>
+      </div>
+      {catalogError && <p role="alert" className="form-error wk-group-note">{catalogError}</p>}
+      {bindingChanged && value?.session_config && <p className="wk-group-note">Review runtime overrides for the new host, folder or agent before saving.</p>}
+      {(['model', 'mode'] as const).map(key => {
+        const choices = options(key)
+        const selected = config[key] ?? ''
+        const label = key === 'model' ? 'Model' : 'Permission mode'
+        return <div className="ui-row" key={key}>
+          <div className="ui-row-text"><span className="ui-row-title">{label}</span>
+            {key === 'mode' && selected === 'agent-full-access' && <span className="ui-row-desc">Codex can access files and the network without sandbox restrictions.</span>}
+          </div>
+          <div className="ui-row-end"><select className="ui-select wk-row-select" aria-label={label} value={selected}
+            onChange={(event) => setConfig({ ...config, [key]: event.target.value || undefined })}>
+            <option value="">From Settings</option>
+            {selected && !choices.some(choice => choice.value === selected) && <option value={selected}>{selected}</option>}
+            {choices.map(choice => <option key={choice.value} value={choice.value}>{choice.name}</option>)}
+          </select></div>
+        </div>
+      })}
+      <div className="ui-row">
+        <div className="ui-row-text"><span className="ui-row-title">Effort</span></div>
+        <div className="ui-row-end"><select className="ui-select wk-row-select" aria-label="Effort"
+          value={config.effort ? JSON.stringify(config.effort) : ''}
+          onChange={(event) => setConfig({ ...config, effort: event.target.value ? JSON.parse(event.target.value) : undefined })}>
+          <option value="">From Settings</option>
+          {config.effort && !options(config.effort.axis).some(choice => choice.value === config.effort?.value) &&
+            <option value={JSON.stringify(config.effort)}>{config.effort.value}</option>}
+          {(['reasoning_effort', 'effort'] as const).flatMap(axis => options(axis).map(choice => {
+            const value = JSON.stringify({ axis, value: choice.value })
+            return <option key={value} value={value}>{choice.name}</option>
+          }))}
+        </select></div>
       </div>
       <div className="ui-row">
         <div className="ui-row-text"><span className="ui-row-title">Tickets at the same time</span><span className="ui-row-desc">More at once is faster but uses more tokens.</span></div>
