@@ -548,6 +548,7 @@ END;",
         PRIMARY KEY(owner_id,hat_id),
         FOREIGN KEY(hat_id,owner_id) REFERENCES hats(id,owner_id) ON DELETE CASCADE
      );",
+    include_str!("work_import.sql"),
 ];
 
 /// The most distinct (agent session id, roots) pairs a session records

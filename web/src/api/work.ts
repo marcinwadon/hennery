@@ -31,6 +31,7 @@ export interface Ticket extends TicketFields {
   dependency_blockers?: { id: string; status: TicketStatus; title: string }[]
   reviewed_version: number
   status: TicketStatus
+  manual_gate?: boolean
   next_action: string
   result: string
   archived: boolean

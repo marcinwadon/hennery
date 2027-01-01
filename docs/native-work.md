@@ -34,6 +34,75 @@ the same operator turn and session for a retry. The ticket is saved as paused. U
 next round now** on the Work board when you intend to queue it. Source URL
 intake and proposals use the regular capture workflow.
 
+## Import a local backlog
+
+Open a standalone session on the configured host, with the configured agent
+and canonical project folder. Use `work_config_read` for the project key and
+current runner revision. Ask the session to import the manifest in the current
+operator turn. Native Work checks the live binding in the session's hat and
+works with automatic start disabled and a folder without a Git remote.
+
+```json
+{
+  "project": "local-project",
+  "expected_runner_revision": 2,
+  "request_key": "backlog-v1",
+  "tickets": [
+    {
+      "external_key": "PLAN",
+      "title": "Approve the rollout plan",
+      "status": "paused",
+      "manual_gate": true,
+      "criteria": [{"text": "The rollback procedure is verified"}]
+    },
+    {
+      "external_key": "BUILD",
+      "title": "Implement the approved plan",
+      "description": "Use the criteria in the approved plan.",
+      "dependencies": [{"key": "PLAN"}]
+    }
+  ]
+}
+```
+
+Send the object as arguments to `work_import`. Each batch supports 1–128
+tickets and up to 512 KiB of arguments. Each ticket has an `external_key` and
+`title`, optional `description`, `criteria` (text entries), `manual_gate`, and
+`dependencies`. The only initial status is `paused`, which is also the default.
+A dependency is either `{"key":"PLAN"}` referring to the batch or a previously
+imported key, or `{"id":"<ticket-id>"}` referring to an existing ticket in the
+same project. Keys are project-scoped and case-sensitive. If any row has a
+conflicting definition or the graph has duplicate, missing, or cyclic edges,
+the whole operation is refused. No runner settings are accepted by import.
+
+The response contains `ticket_ids` (external key to native ID) and `created`.
+Retry the same batch key and manifest to recover the same IDs. A different
+batch may reference or repeat a previously imported definition. A changed
+definition is a conflict, even if its native ticket was edited or deleted by
+the operator. Use ordinary ticket operations for edits. Those edits and
+ticket statuses survive import retries. Refresh the runner revision if the
+project settings have changed.
+
+Call `work_list_tickets` with `project`, `expected_runner_revision`, and optional
+`limit` (1–50) and `after`. The result includes a total and compact ticket
+records with status, external key, dependency IDs, criterion count and
+attempt count. Pass `next_cursor` as `after` until it is null.
+`work_list_attempts` takes the same project and revision plus `ticket_id`,
+optional `limit` and `before` (pass its numeric `next_cursor`).
+It returns only attempts for that project's ticket. Reads require the same
+project binding and can run outside an open operator turn. Counts and pages
+reflect current state.
+
+All imported tickets start paused. For an executable ticket, explicitly
+resume it on the board when ready. A manual gate never runs a session. Open
+its ticket, select **Review GO**, enter a verification note and select
+**Approve GO**. The authenticated operator action records the note and version
+in ticket history. It succeeds only when the gate is paused and its
+prerequisites are complete. A GO satisfies the dependency for successors.
+Each successor still needs its own release if paused. The browser uses
+`POST /api/hats/{hat}/work/tickets/{id}/go` with `expected_version`,
+`request_key`, and `note`. Session tools have no GO action.
+
 ## Follow an assignment
 
 The ticket links to its attempts. If a session ends before reporting completion, the collector reconciles the recorded session state with the assignment. A successor reads the ticket and its checkpoints. If the worker has recorded the start of an external action whose outcome is unknown, the ticket asks for verification before retry. Use **Needs you** to answer questions. If a ticket asks again and the displayed previous answer still applies, choose **Resume with previous answer**. Hennery records which answer you reused and queues the ticket again. Pausing the ticket or disabling a project runner suspends new execution. Keep the collector and a compatible host available for automatic progress.

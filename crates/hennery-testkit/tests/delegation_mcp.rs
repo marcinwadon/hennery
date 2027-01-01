@@ -1242,7 +1242,17 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["work_capture", "work_config_propose", "work_config_read"]);
+        assert_eq!(
+            names,
+            [
+                "work_capture",
+                "work_config_propose",
+                "work_config_read",
+                "work_import",
+                "work_list_attempts",
+                "work_list_tickets"
+            ]
+        );
     }
     h.state
         .store
@@ -1640,4 +1650,356 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
         )
         .unwrap();
     assert_eq!(attempts, 1);
+}
+
+#[tokio::test]
+async fn native_work_imports_and_verifies_a_local_backlog() {
+    let h = Harness::new().await;
+    let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
+    let owner = h.state.store.owner_id();
+    let local = h._dir.path().join("local-project");
+    let other = h._dir.path().join("other-project");
+    std::fs::create_dir(&local).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let local = local.to_str().unwrap();
+    let other = other.to_str().unwrap();
+    for (project, cwd) in [("local", local), ("other", other)] {
+        conn.execute(
+            "INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,revision)
+             VALUES(?1,?2,?3,'host','claude',?4,0,1,2)",
+            rusqlite::params![owner, h.hat, project, cwd],
+        )
+        .unwrap();
+    }
+    let attach = |id: &str, cwd: &str, hat: &str| {
+        let session = h
+            .state
+            .store
+            .create_session_with_mcp(
+                id,
+                "host",
+                "claude",
+                cwd,
+                hat,
+                None,
+                McpContext {
+                    source_policy: false,
+                    native_sources: false,
+                    capable: true,
+                    isolation: McpIsolation::ClaudeStrict,
+                    rules_name_other_hats: false,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        h.state
+            .store
+            .ingest(id, 1, &hennery_proto::frames::SessionBody::session_started("r", id))
+            .unwrap();
+        session
+            .servers
+            .into_iter()
+            .find_map(|s| match s {
+                McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                    Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let token = attach("importer", local, &h.hat);
+    let sibling = attach("replay", local, &h.hat);
+    let wrong = attach("other-intake", other, &h.hat);
+    let endpoint = h.url.replace("/mcp/builtin/hennery", "/mcp/builtin/work");
+    let rpc = async |token: &str, name: &str, arguments: Value| {
+        Client::new()
+            .post(&endpoint)
+            .bearer_auth(token)
+            .header("accept", "application/json, text/event-stream")
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["result"]
+            .clone()
+    };
+    let key = |n: usize| format!("LOCAL-{n:03}");
+    let tickets: Vec<Value> = (0..42)
+        .map(|n| {
+            let mut deps = Vec::new();
+            if n > 0 {
+                deps.push(json!({"key":key(n-1)}));
+            }
+            if (2..10).contains(&n) {
+                deps.push(json!({"key":key(n-2)}));
+            }
+            let criteria: Vec<_> = (0..if n < 35 { 2 } else { 1 })
+                .map(|index| json!({"text":format!("Verify item {n} criterion {index}")}))
+                .collect();
+            json!({"external_key":key(n),"title":format!("Local item {n}"),"description":"Local project fixture",
+            "status":"paused","manual_gate":n<9,"criteria":criteria,"dependencies":deps})
+        })
+        .collect();
+    let manifest = json!({"project":"local","expected_runner_revision":2,"request_key":"backlog-1","tickets":tickets});
+    assert_eq!(
+        rpc(&token, "work_import", manifest.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
+    for id in ["importer", "replay", "other-intake"] {
+        assert!(
+            h.state
+                .store
+                .open_turn(
+                    id,
+                    &format!("{id}-turn"),
+                    &[json!({"type":"text","text":"Import the approved local backlog as paused."})]
+                )
+                .unwrap()
+        );
+    }
+    let mut stale = manifest.clone();
+    stale["expected_runner_revision"] = json!(1);
+    assert_eq!(
+        rpc(&token, "work_import", stale).await["structuredContent"]["code"],
+        "ticket_conflict"
+    );
+    assert_eq!(
+        rpc(&wrong, "work_import", manifest.clone()).await["structuredContent"]["code"],
+        "not_found"
+    );
+    assert_eq!(
+        rpc(
+            &wrong,
+            "work_list_tickets",
+            json!({"project":"local","expected_runner_revision":2})
+        )
+        .await["structuredContent"]["code"],
+        "not_found"
+    );
+
+    for (suffix, entries, error) in [
+        ("duplicate", json!([tickets[0], tickets[0]]), "work_import_duplicate"),
+        (
+            "missing",
+            json!([tickets[0], {"external_key":"missing","title":"Missing","dependencies":[{"key":"absent"}]}]),
+            "work_import_dependency",
+        ),
+        (
+            "cycle",
+            json!([tickets[0], {"external_key":"cycle","title":"Cycle","dependencies":[{"key":"cycle"}]}]),
+            "ticket_dependency_cycle",
+        ),
+    ] {
+        let call = json!({"project":"local","expected_runner_revision":2,"request_key":suffix,"tickets":entries});
+        assert_eq!(
+            rpc(&token, "work_import", call).await["structuredContent"]["code"],
+            error
+        );
+    }
+    let counts = || -> (i64, i64, i64, i64) {
+        conn.query_row(
+            "SELECT (SELECT count(*) FROM work_tickets), (SELECT count(*) FROM work_import_keys),
+            (SELECT count(*) FROM work_import_receipts),(SELECT count(*) FROM work_attempts)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(counts(), (0, 0, 0, 0));
+    // Force a late storage error after the first insert. Native intake must
+    // roll back both ticket history and all import bookkeeping.
+    conn.execute_batch(
+        "CREATE TRIGGER reject_test_item BEFORE INSERT ON work_tickets
+        WHEN json_extract(NEW.body,'$.title')='Local item 1' BEGIN SELECT RAISE(ABORT,'fixture rejection'); END;",
+    )
+    .unwrap();
+    assert_eq!(rpc(&token, "work_import", manifest.clone()).await["isError"], true);
+    assert_eq!(counts(), (0, 0, 0, 0));
+    conn.execute_batch("DROP TRIGGER reject_test_item").unwrap();
+    let imported = rpc(&token, "work_import", manifest.clone()).await;
+    assert_eq!(imported["isError"], false, "{imported}");
+    let imported = &imported["structuredContent"];
+    assert_eq!(imported["created"], 42);
+    let ids = &imported["ticket_ids"];
+    let mut reordered = manifest.clone();
+    reordered["tickets"].as_array_mut().unwrap().reverse();
+    let replay = rpc(&sibling, "work_import", reordered).await;
+    assert_eq!(replay["structuredContent"]["ticket_ids"], *ids);
+    assert_eq!(replay["structuredContent"]["created"], 0);
+    assert_eq!(counts(), (42, 42, 1, 0));
+    let mut collision = manifest.clone();
+    collision["tickets"][0]["title"] = json!("Conflicting gate");
+    assert_eq!(
+        rpc(&token, "work_import", collision.clone()).await["structuredContent"]["code"],
+        "work_import_conflict"
+    );
+    collision["request_key"] = json!("backlog-2");
+    assert_eq!(
+        rpc(&token, "work_import", collision).await["structuredContent"]["code"],
+        "work_import_conflict"
+    );
+    assert_eq!(counts(), (42, 42, 1, 0));
+
+    let mut query = json!({"project":"local","expected_runner_revision":2,"limit":20});
+    let mut listed = Vec::new();
+    loop {
+        let page = rpc(&token, "work_list_tickets", query.clone()).await;
+        assert_eq!(page["isError"], false, "{page}");
+        let page = &page["structuredContent"];
+        assert_eq!(page["total"], 42);
+        listed.extend(page["tickets"].as_array().unwrap().iter().cloned());
+        if page["next_cursor"].is_null() {
+            break;
+        }
+        query["after"] = page["next_cursor"].clone();
+    }
+    assert_eq!(listed.len(), 42);
+    let unique: std::collections::BTreeSet<_> = listed.iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(unique.len(), 42);
+    assert_eq!(listed.iter().filter(|t| t["manual_gate"] == true).count(), 9);
+    assert_eq!(
+        listed
+            .iter()
+            .map(|t| t["dependencies"].as_array().unwrap().len())
+            .sum::<usize>(),
+        49
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .map(|t| t["criterion_count"].as_u64().unwrap())
+            .sum::<u64>(),
+        77
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|t| t["attempt_count"] == 0 && t["status"] == "paused")
+    );
+    let first = ids[key(0)].as_str().unwrap();
+    let second = ids[key(1)].as_str().unwrap();
+    let attempts = rpc(
+        &token,
+        "work_list_attempts",
+        json!({"project":"local","expected_runner_revision":2,"ticket_id":first}),
+    )
+    .await;
+    assert_eq!(attempts["structuredContent"]["attempts"], json!([]));
+    let attempts = rpc(
+        &wrong,
+        "work_list_attempts",
+        json!({"project":"other","expected_runner_revision":2,"ticket_id":first}),
+    )
+    .await;
+    assert_eq!(attempts["structuredContent"]["code"], "not_found");
+    let across = json!({"project":"other","expected_runner_revision":2,"request_key":"cross-project",
+        "tickets":[{"external_key":"X","title":"Outside","dependencies":[{"id":first}]}]});
+    assert_eq!(
+        rpc(&wrong, "work_import", across).await["structuredContent"]["code"],
+        "work_import_dependency"
+    );
+    assert_eq!(counts(), (42, 42, 1, 0));
+
+    let browser = Client::new();
+    let accept = |ticket| {
+        h.url.replace(
+            "/mcp/builtin/hennery",
+            &format!("/api/hats/{}/work/tickets/{ticket}/go", h.hat),
+        )
+    };
+    let decision = json!({"expected_version":1,"request_key":"go","note":"Reviewed and accepted."});
+    let no_access = browser
+        .post(accept(first))
+        .header("origin", ORIGIN)
+        .json(&decision)
+        .send()
+        .await
+        .unwrap();
+    assert!(!no_access.status().is_success());
+    let password = h
+        .state
+        .operator
+        .verify_password("correct horse battery")
+        .unwrap()
+        .unwrap();
+    let cookie = h
+        .state
+        .operator
+        .open_session("test", &password, unix_now())
+        .unwrap()
+        .unwrap();
+    let approve = async |ticket| {
+        browser
+            .post(accept(ticket))
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+            .json(&decision)
+            .send()
+            .await
+            .unwrap()
+    };
+    let blocked = approve(second).await;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+    let generic = browser
+        .patch(
+            h.url
+                .replace("/mcp/builtin/hennery", &format!("/api/hats/{}/tickets/{first}", h.hat)),
+        )
+        .header("origin", ORIGIN)
+        .header("cookie", format!("__Host-hennery_session={cookie}"))
+        .json(&json!({"expected_version":1,"request_key":"unsafe-resume","status":"queued","next_action":"Run it"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(generic.status(), StatusCode::CONFLICT);
+    let go = approve(first).await;
+    assert_eq!(go.status(), StatusCode::OK, "{}", go.text().await.unwrap());
+    let replay_go = approve(first).await;
+    assert_eq!(replay_go.status(), StatusCode::OK);
+    let observed = h.state.store.get_ticket(&h.hat, first).unwrap();
+    assert_eq!(observed.status, "done");
+    assert_eq!(observed.result, "GO\n\nReviewed and accepted.");
+    let next = h.state.store.get_ticket(&h.hat, second).unwrap();
+    assert!(next.dependency_blockers.is_empty());
+    assert_eq!(next.status, "paused");
+    assert_eq!(counts(), (42, 42, 1, 0));
+
+    // The same project key in another hat is a different project.
+    use hennery_kernel::hats::{HatChange, NewRule};
+    let HatChange::Done(foreign) = h.state.hosts.create_hat("Other test hat", None, unix_now()).unwrap() else {
+        panic!("could not create fixture hat");
+    };
+    h.state
+        .hosts
+        .replace_path_rules(
+            "host",
+            &[NewRule {
+                prefix: other.into(),
+                hat_id: foreign.id.clone(),
+                verified: true,
+            }],
+        )
+        .unwrap();
+    conn.execute(
+        "INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,revision)
+        VALUES(?1,?2,'local','host','claude',?3,0,1,2)",
+        rusqlite::params![owner, foreign.id, other],
+    )
+    .unwrap();
+    let foreign_token = attach("foreign-intake", other, &foreign.id);
+    let list_args = json!({"project":"local","expected_runner_revision":2});
+    assert_eq!(
+        rpc(&foreign_token, "work_list_tickets", list_args).await["structuredContent"]["total"],
+        0
+    );
+    let attempts = rpc(
+        &foreign_token,
+        "work_list_attempts",
+        json!({"project":"local","expected_runner_revision":2,"ticket_id":first}),
+    )
+    .await;
+    assert_eq!(attempts["structuredContent"]["code"], "not_found");
+    assert_eq!(counts(), (42, 42, 1, 0));
 }

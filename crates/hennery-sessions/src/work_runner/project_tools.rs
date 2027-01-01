@@ -1,0 +1,469 @@
+//! Native project intake. Scope is the live binding of a standalone session.
+//! Import keys and receipts survive the session and never update an existing ticket.
+use super::{Runner, config, runner_in, tools};
+use crate::{
+    delegation::SessionToolContext,
+    store::Store,
+    tickets::{CreateTicket, Criterion},
+};
+use anyhow::{Context, Result, ensure};
+use hennery_gateway::identity::SessionIdentity;
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_TICKETS: usize = 128;
+const MAX_PAGE: usize = 50;
+
+pub(crate) fn handles(name: &str) -> bool {
+    matches!(name, "work_import" | "work_list_tickets" | "work_list_attempts")
+}
+
+pub(crate) fn discovery() -> Vec<Value> {
+    let scope = || {
+        json!({"project":{"type":"string","maxLength":1024},
+        "expected_runner_revision":{"type":"integer","minimum":1}})
+    };
+    let mut import = scope();
+    import["request_key"] = json!({"type":"string","minLength":1,"maxLength":160});
+    import["tickets"] = json!({"type":"array","minItems":1,"maxItems":MAX_TICKETS,"items":{
+        "type":"object","additionalProperties":false,"required":["external_key","title"],"properties":{
+            "external_key":{"type":"string","minLength":1,"maxLength":160},
+            "title":{"type":"string","maxLength":500},"description":{"type":"string","maxLength":32768},
+            "status":{"enum":["paused"]},"manual_gate":{"type":"boolean"},
+            "criteria":{"type":"array","maxItems":128,"items":{"type":"object","additionalProperties":false,
+                "required":["text"],"properties":{"text":{"type":"string","maxLength":2048}}}},
+            "dependencies":{"type":"array","maxItems":128,"items":{"oneOf":[
+                {"type":"object","additionalProperties":false,"required":["key"],"properties":{"key":{"type":"string","maxLength":160}}},
+                {"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","maxLength":128}}}
+            ]}}
+        }
+    }});
+    let mut tickets = scope();
+    tickets["after"] = json!({"type":"string","maxLength":128});
+    tickets["limit"] = json!({"type":"integer","minimum":1,"maximum":MAX_PAGE});
+    let mut attempts = scope();
+    attempts["ticket_id"] = json!({"type":"string","maxLength":128});
+    attempts["before"] = json!({"type":"integer","minimum":1});
+    attempts["limit"] = tickets["limit"].clone();
+    vec![
+        tools::tool(
+            "work_import",
+            "Atomically import paused tickets in the current project. Use work_config_read for the revision. Supply distinct stable external keys, a stable batch request_key, and an operator request in this turn. Set manual_gate for an operator-only GO decision. Existing identical keys resolve to their original IDs. Conflicting definitions are rejected.",
+            import,
+            &["project", "expected_runner_revision", "request_key", "tickets"],
+        ),
+        tools::tool(
+            "work_list_tickets",
+            "List compact tickets, their dependency IDs, attempt counts and import keys for the current project. Pass next_cursor as after for the next page.",
+            tickets,
+            &["project", "expected_runner_revision"],
+        ),
+        tools::tool(
+            "work_list_attempts",
+            "List attempts for one ticket in the current project. Pass next_cursor as before for the next page.",
+            attempts,
+            &["project", "expected_runner_revision", "ticket_id"],
+        ),
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    project: String,
+    expected_runner_revision: i64,
+    request_key: String,
+    tickets: Vec<ManifestTicket>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum InitialStatus {
+    #[default]
+    Paused,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestTicket {
+    external_key: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    criteria: Vec<ManifestCriterion>,
+    #[serde(default)]
+    status: InitialStatus,
+    #[serde(default)]
+    manual_gate: bool,
+    #[serde(default)]
+    dependencies: Vec<Reference>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestCriterion {
+    text: String,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+enum Reference {
+    Key(String),
+    Id(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TicketPage {
+    project: String,
+    expected_runner_revision: i64,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttemptPage {
+    project: String,
+    expected_runner_revision: i64,
+    ticket_id: String,
+    before: Option<i64>,
+    limit: Option<usize>,
+}
+
+fn bounded(value: &str, max: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
+}
+
+pub(super) fn bound_project(
+    tx: &Transaction<'_>,
+    store: &Store,
+    c: &SessionToolContext,
+    project: &str,
+    revision: i64,
+) -> Result<Runner> {
+    ensure!(bounded(project, 1024) && revision > 0, "invalid_arguments");
+    let runner = runner_in(tx, store.owner_id(), c.hat_id(), project)?
+        .filter(|r| r.host_id == c.host_id() && r.agent == c.agent() && r.cwd == c.canonical_cwd())
+        .context("not_found")?;
+    ensure!(runner.revision == revision, "ticket_conflict");
+    Ok(runner)
+}
+
+pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
+    let write = name == "work_import";
+    let mut conn = store.conn();
+    let tx = if write {
+        conn.transaction_with_behavior(TransactionBehavior::Immediate)?
+    } else {
+        conn.transaction()?
+    };
+    let c = config::access(&tx, store, identity, write)?;
+    let result = match name {
+        "work_import" => {
+            ensure!(args.to_string().len() <= 512 * 1024, "work_import_manifest");
+            let input: Import = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("work_import_manifest"))?;
+            bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
+            let (_, original) = tools::operator_turn(&tx, store, &c)?.context("operator_required")?;
+            import(&tx, store, &c, input, original)?
+        }
+        "work_list_tickets" => {
+            let input: TicketPage = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+            bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
+            list_tickets(&tx, store.owner_id(), c.hat_id(), input)?
+        }
+        "work_list_attempts" => {
+            let input: AttemptPage = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+            bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
+            list_attempts(&tx, store.owner_id(), c.hat_id(), input)?
+        }
+        _ => anyhow::bail!("invalid_arguments"),
+    };
+    tx.commit()?;
+    Ok(result)
+}
+
+fn digest(value: &impl Serialize) -> Result<String> {
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?)))
+}
+
+struct Project<'a> {
+    tx: &'a Transaction<'a>,
+    owner: &'a str,
+    hat: &'a str,
+    key: &'a str,
+}
+
+impl Project<'_> {
+    fn contains(&self, id: &str) -> Result<bool> {
+        Ok(self.tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND id=?4)",
+            params![self.owner, self.hat, self.key, id],
+            |r| r.get(0),
+        )?)
+    }
+
+    fn import_key(&self, key: &str) -> Result<Option<(String, String)>> {
+        Ok(self.tx.query_row("SELECT ticket_id,digest FROM work_import_keys WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND external_key=?4",
+            params![self.owner, self.hat, self.key, key], |r| Ok((r.get(0)?,r.get(1)?))).optional()?)
+    }
+
+    fn dependency(&self, reference: &Reference, fresh: &BTreeSet<String>) -> Result<Reference> {
+        let id = match reference {
+            Reference::Key(key) if fresh.contains(key) => return Ok(reference.clone()),
+            Reference::Key(key) => self.import_key(key)?.context("work_import_dependency")?.0,
+            Reference::Id(id) => id.clone(),
+        };
+        ensure!(self.contains(&id)?, "work_import_dependency");
+        Ok(Reference::Id(id))
+    }
+}
+
+fn import(
+    tx: &Transaction<'_>,
+    store: &Store,
+    c: &SessionToolContext,
+    input: Import,
+    original: String,
+) -> Result<Value> {
+    let Import {
+        project,
+        request_key,
+        tickets,
+        ..
+    } = input;
+    let owner = store.owner_id();
+    ensure!(
+        bounded(&request_key, 160) && (1..=MAX_TICKETS).contains(&tickets.len()),
+        "work_import_manifest"
+    );
+    let project = Project {
+        tx,
+        owner,
+        hat: c.hat_id(),
+        key: &project,
+    };
+    let mut manifest = BTreeMap::new();
+    for mut item in tickets {
+        ensure!(
+            bounded(&item.external_key, 160)
+                && bounded(&item.title, 500)
+                && item.description.len() <= 32768
+                && item.criteria.len() <= 128
+                && item.criteria.iter().all(|criterion| bounded(&criterion.text, 2048))
+                && item.dependencies.len() <= 128
+                && item.dependencies.iter().all(|r| match r {
+                    Reference::Key(key) => bounded(key, 160),
+                    Reference::Id(id) => bounded(id, 128),
+                }),
+            "work_import_manifest"
+        );
+        item.dependencies.sort();
+        ensure!(
+            manifest.insert(item.external_key.clone(), item).is_none(),
+            "work_import_duplicate"
+        );
+    }
+    let batch_digest = digest(&manifest)?;
+    let prior: Option<String> = tx
+        .query_row(
+            "SELECT digest FROM work_import_receipts WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND request_key=?4",
+            params![owner, project.hat, project.key, request_key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    ensure!(
+        prior.as_ref().is_none_or(|d| d == &batch_digest),
+        "work_import_conflict"
+    );
+    let mut ids = BTreeMap::new();
+    let mut new_items = BTreeMap::new();
+    for (key, item) in manifest {
+        let hash = digest(&item)?;
+        if let Some((id, existing_hash)) = project.import_key(&key)? {
+            ensure!(hash == existing_hash && project.contains(&id)?, "work_import_conflict");
+            ids.insert(key, id);
+        } else {
+            new_items.insert(key, (item, hash));
+        }
+    }
+    let fresh: BTreeSet<_> = new_items.keys().cloned().collect();
+    let mut graph = BTreeMap::new();
+    for (key, (item, _)) in &new_items {
+        let mut edges = BTreeSet::new();
+        for reference in &item.dependencies {
+            ensure!(
+                edges.insert(project.dependency(reference, &fresh)?),
+                "work_import_duplicate"
+            );
+        }
+        graph.insert(key.clone(), edges);
+    }
+    // Topologically order the complete proposed graph before creating any rows.
+    let mut order = Vec::new();
+    let mut resolved = BTreeSet::new();
+    while order.len() < graph.len() {
+        let ready: Vec<_> = graph
+            .iter()
+            .filter(|(key, edges)| {
+                !resolved.contains(*key)
+                    && edges.iter().all(|edge| match edge {
+                        Reference::Id(_) => true,
+                        Reference::Key(key) => resolved.contains(key),
+                    })
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        ensure!(!ready.is_empty(), "ticket_dependency_cycle");
+        resolved.extend(ready.iter().cloned());
+        order.extend(ready);
+    }
+    let created = order.len();
+    let actor = format!("session:{}:import", c.session_id());
+    for key in order {
+        let (item, hash) = new_items.remove(&key).context("work_import_manifest")?;
+        let deps = graph.remove(&key).context("work_import_manifest")?;
+        let dependencies = deps
+            .into_iter()
+            .map(|edge| match edge {
+                Reference::Id(id) => Ok(id),
+                Reference::Key(key) => ids.get(&key).cloned().context("work_import_dependency"),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let create: CreateTicket = serde_json::from_value(json!({
+            "request_key": uuid::Uuid::now_v7().to_string(), "project":project.key,
+            "title": item.title, "description": item.description, "original_request":original,
+            "criteria":item.criteria.into_iter().map(|criterion| Criterion { text: criterion.text, evidence: None }).collect::<Vec<_>>(),
+            "dependencies":dependencies,
+        }))?;
+        let ticket = store.create_paused_ticket_in(tx, project.hat, &actor, &create, item.manual_gate)?;
+        tx.execute("INSERT INTO work_import_keys(owner_id,hat_id,project,external_key,ticket_id,digest) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![owner, project.hat, project.key, key, ticket.id, hash])?;
+        ids.insert(key, ticket.id);
+    }
+    if prior.is_none() {
+        tx.execute(
+            "INSERT INTO work_import_receipts(owner_id,hat_id,project,request_key,digest) VALUES(?1,?2,?3,?4,?5)",
+            params![owner, project.hat, project.key, request_key, batch_digest],
+        )?;
+    }
+    Ok(json!({"project":project.key,"ticket_ids":ids,"created":created}))
+}
+
+fn page_limit(limit: Option<usize>) -> Result<usize> {
+    let limit = limit.unwrap_or(25);
+    ensure!((1..=MAX_PAGE).contains(&limit), "invalid_arguments");
+    Ok(limit)
+}
+
+fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage) -> Result<Value> {
+    let TicketPage {
+        project,
+        expected_runner_revision: _,
+        after,
+        limit,
+    } = input;
+    ensure!(after.as_ref().is_none_or(|id| bounded(id, 128)), "invalid_arguments");
+    let limit = page_limit(limit)?;
+    let mut statement = tx.prepare(
+        "SELECT t.id,t.status,t.version,json_extract(t.body,'$.title'),json_extract(t.body,'$.archived'),
+                coalesce(json_extract(t.body,'$.manual_gate'),0),
+                coalesce(json_extract(t.body,'$.dependencies'),'[]'),k.external_key,
+                json_array_length(t.body,'$.criteria'),
+                (SELECT count(*) FROM work_attempts a WHERE a.owner_id=t.owner_id AND a.ticket_id=t.id)
+         FROM work_tickets t LEFT JOIN work_import_keys k
+            ON k.owner_id=t.owner_id AND k.hat_id=t.hat_id AND k.project=t.project AND k.ticket_id=t.id
+         WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.project=?3 AND t.id>?4 ORDER BY t.id LIMIT ?5",
+    )?;
+    let rows = statement
+        .query_map(
+            params![owner, hat, project, after.unwrap_or_default(), limit as i64 + 1],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, bool>(4)?,
+                    r.get::<_, bool>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = (rows.len() > limit).then(|| rows[limit - 1].0.clone());
+    let tickets = rows
+        .into_iter()
+        .take(limit)
+        .map(|(id, status, version, title, archived, gate, deps, key, criteria, attempts)| {
+            let dependencies: Vec<String> = serde_json::from_str(&deps)?;
+            Ok(
+                json!({"id":id,"status":status,"version":version,"title":title,"archived":archived,
+            "manual_gate":gate,"dependencies":dependencies,"external_key":key,"criterion_count":criteria,"attempt_count":attempts}),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let total: i64 = tx.query_row(
+        "SELECT count(*) FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3",
+        params![owner, hat, project],
+        |r| r.get(0),
+    )?;
+    Ok(json!({"project":project,"tickets":tickets,"total":total,"next_cursor":next}))
+}
+
+fn list_attempts(tx: &Transaction<'_>, owner: &str, hat: &str, input: AttemptPage) -> Result<Value> {
+    let AttemptPage {
+        project,
+        expected_runner_revision: _,
+        ticket_id,
+        before,
+        limit,
+    } = input;
+    let project = Project {
+        tx,
+        owner,
+        hat,
+        key: &project,
+    };
+    ensure!(
+        bounded(&ticket_id, 128) && before.is_none_or(|n| n > 0),
+        "invalid_arguments"
+    );
+    ensure!(project.contains(&ticket_id)?, "not_found");
+    let limit = page_limit(limit)?;
+    let mut statement = tx.prepare(
+        "SELECT generation,session_id,phase,started_at,coalesce(next_check,retry_after)
+         FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 AND generation<?3 ORDER BY generation DESC LIMIT ?4",
+    )?;
+    let rows = statement
+        .query_map(
+            params![owner, ticket_id, before.unwrap_or(i64::MAX), limit as i64 + 1],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next = (rows.len() > limit).then(|| rows[limit - 1].0);
+    let attempts: Vec<_> = rows.into_iter().take(limit).map(|(generation,session_id,phase,started_at,next_check)| {
+        json!({"generation":generation,"session_id":session_id,"phase":phase,"started_at":started_at,"next_check":next_check})
+    }).collect();
+    let total: i64 = tx.query_row(
+        "SELECT count(*) FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2",
+        params![owner, ticket_id],
+        |r| r.get(0),
+    )?;
+    Ok(json!({"project":project.key,"ticket_id":ticket_id,"attempts":attempts,"total":total,"next_cursor":next}))
+}

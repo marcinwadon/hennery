@@ -691,3 +691,23 @@ it('deletes a ticket after confirmation and refuses while a session works on it'
   await waitFor(() => expect(location.search).toBe('?hat=hat-b'))
   expect(server.sent.some((r) => r.method === 'DELETE')).toBe(true)
 })
+
+it('records manual GO through the operator action with a verification note', async () => {
+  let gate: Ticket = { ...ticket, manual_gate: true, status: 'paused', next_action: 'Review the gate' }
+  const go = base + '/work/tickets/ticket-1/go'
+  const server = open('ticket=ticket-1', {
+    ['GET ' + base + '/tickets/ticket-1']: () => json(200, gate),
+    ['POST ' + go]: () => {
+      gate = { ...gate, version: gate.version + 1, status: 'done', result: 'GO' }
+      return json(200, gate)
+    },
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Review GO' }))
+  expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  const form = screen.getByRole('form', { name: 'Approve GO' })
+  expect(within(form).getByRole('button', { name: 'Approve GO' })).toBeDisabled()
+  await userEvent.type(within(form).getByLabelText('Verification note'), 'Validated the rollback plan')
+  await userEvent.click(within(form).getByRole('button', { name: 'Approve GO' }))
+  await waitFor(() => expect(server.sent.find(r => r.method === 'POST' && r.path === go)?.body)
+    .toMatchObject({ expected_version: ticket.version, note: 'Validated the rollback plan' }))
+})

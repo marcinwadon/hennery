@@ -21,6 +21,17 @@ fn terminal(status: &str) -> bool {
     matches!(status, "done" | "cancelled")
 }
 
+fn reset_gate(t: &mut Ticket) {
+    t.status = "paused".into();
+    t.archived = false;
+    t.result.clear();
+    t.delivery = None;
+    t.next_action = "Review the revised gate and approve GO".into();
+    for criterion in &mut t.criteria {
+        criterion.evidence = None;
+    }
+}
+
 fn validate(t: &Ticket) -> Result<()> {
     ensure!(
         bounded(&t.title, 500) && bounded(&t.project, 1024) && (0..=3).contains(&t.priority),
@@ -66,7 +77,7 @@ fn validate(t: &Ticket) -> Result<()> {
     if t.status == "done" {
         ensure!(
             !t.result.trim().is_empty()
-                && !t.criteria.is_empty()
+                && (t.manual_gate || !t.criteria.is_empty())
                 && t.criteria
                     .iter()
                     .all(|c| c.evidence.as_ref().is_some_and(|s| !s.trim().is_empty())),
@@ -261,7 +272,7 @@ impl Store {
         actor: &str,
         input: &CreateTicket,
     ) -> Result<Ticket> {
-        self.create_ticket_with_initial_state_in(tx, hat, actor, input, false)
+        self.create_ticket_with_initial_state_in(tx, hat, actor, input, "queued")
     }
 
     pub(crate) fn create_paused_ticket_in(
@@ -270,8 +281,15 @@ impl Store {
         hat: &str,
         actor: &str,
         input: &CreateTicket,
+        manual_gate: bool,
     ) -> Result<Ticket> {
-        self.create_ticket_with_initial_state_in(tx, hat, actor, input, true)
+        self.create_ticket_with_initial_state_in(
+            tx,
+            hat,
+            actor,
+            input,
+            if manual_gate { "manual_gate" } else { "paused" },
+        )
     }
 
     fn create_ticket_with_initial_state_in(
@@ -280,11 +298,19 @@ impl Store {
         hat: &str,
         actor: &str,
         input: &CreateTicket,
-        paused: bool,
+        initial: &str,
     ) -> Result<Ticket> {
         active_hat(tx, self.owner_id(), hat)?;
         actor_key(actor, &input.request_key)?;
-        let hash = digest(if paused { "create_paused" } else { "create" }, "", input)?;
+        let hash = digest(
+            match initial {
+                "manual_gate" => "create_gate",
+                "paused" => "create_paused",
+                _ => "create",
+            },
+            "",
+            input,
+        )?;
         if let Some(t) = self.ticket_receipt(tx, hat, actor, &input.request_key, &hash)? {
             return Ok(t);
         }
@@ -334,9 +360,12 @@ impl Store {
             source,
             linked_sources: 0,
             priority: input.priority,
-            status: if paused { "paused" } else { "queued" }.into(),
+            status: if initial == "queued" { "queued" } else { "paused" }.into(),
+            manual_gate: initial == "manual_gate",
             archived: false,
-            next_action: if paused {
+            next_action: if initial == "manual_gate" {
+                "Review the prerequisites and approve GO"
+            } else if initial == "paused" {
                 "Start the next round when ready"
             } else if input.criteria.is_empty() {
                 "Clarify acceptance criteria"
@@ -511,9 +540,28 @@ impl Store {
                 t.next_action = "Recheck changed scope".into();
             }
         }
+        let changed_links = before.dependencies != t.dependencies || before.parent_id != t.parent_id;
+        if t.manual_gate {
+            if actor == "operator:go" {
+                ensure!(before.status == "paused" && t.status == "done", "work_gate_state");
+            } else {
+                // A revised gate must be reviewed again, like an invalidated
+                // prerequisite. Only the dedicated GO action can complete it.
+                if before.status == "done" && (changed_scope || changed_links || t.status == "paused") {
+                    reset_gate(&mut t);
+                }
+                ensure!(
+                    matches!(t.status.as_str(), "paused" | "cancelled")
+                        || (before.status == "done"
+                            && t.status == "done"
+                            && before.criteria == t.criteria
+                            && before.result == t.result),
+                    "work_gate_state"
+                );
+            }
+        }
         validate(&t)?;
         self.check_parent(tx, &t)?;
-        let changed_links = before.dependencies != t.dependencies || before.parent_id != t.parent_id;
         if changed_links {
             self.check_links(tx, &t)?;
         }
@@ -695,7 +743,9 @@ impl Store {
             }
             p.version += 1;
             p.updated_at = t.updated_at;
-            if p.status == "done" {
+            if p.status == "done" && p.manual_gate {
+                reset_gate(&mut p);
+            } else if p.status == "done" {
                 p.status = "queued".into();
                 p.archived = false;
                 p.result.clear();

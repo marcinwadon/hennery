@@ -58,7 +58,7 @@ pub(super) fn grant_proposer_capture_in(
     Ok(())
 }
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+pub(super) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
 pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
@@ -193,6 +193,7 @@ fn capture(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, project:
             c.hat_id(),
             &actor,
             &input,
+            false,
         )?)?);
     }
     let mut t = store.create_ticket_in(tx, c.hat_id(), &actor, &input)?;
@@ -489,10 +490,8 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
         let project = input.project.as_deref().context("invalid_arguments")?;
         let revision = input.expected_runner_revision.context("invalid_arguments")?;
         ensure!(!input.proposal, "invalid_arguments");
-        let runner = super::runner_in(&tx, store.owner_id(), c.hat_id(), project)?
-            .filter(|r| r.host_id == c.host_id() && r.agent == c.agent() && r.cwd == c.canonical_cwd())
-            .context("not_found")?;
-        ensure!(runner.revision == revision && !runner.enabled, "ticket_conflict");
+        let runner = super::project_tools::bound_project(&tx, store, &c, project, revision)?;
+        ensure!(!runner.enabled, "ticket_conflict");
         operator_turn(&tx, store, &c)?.context("operator_required")?;
         (c, project.to_owned())
     } else {

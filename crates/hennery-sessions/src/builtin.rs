@@ -493,6 +493,7 @@ async fn handle(
                 let mut tools = crate::work_runner::discovery(has_runner);
                 if has_config {
                     tools.extend(crate::work_runner::config::discovery());
+                    tools.extend(crate::work_runner::project_tools::discovery());
                 }
                 json!({"tools":tools})
             } else if files || notifications {
@@ -525,7 +526,8 @@ async fn handle(
             }
             let config_call = work && matches!(call.name.as_str(), "work_config_read" | "work_config_propose");
             let manual_capture = work && call.name == "work_capture" && call.arguments.contains_key("project");
-            let config_scope = config_call || manual_capture;
+            let project_call = work && crate::work_runner::project_tools::handles(&call.name);
+            let config_scope = config_call || manual_capture || project_call;
             if work && ((config_scope && !has_config) || (!config_scope && !has_runner)) {
                 return no_scope();
             }
@@ -578,6 +580,13 @@ async fn handle(
                             )
                         } else if config_call {
                             crate::work_runner::config::execute(
+                                &state.app.store,
+                                &identity,
+                                &call.name,
+                                Value::Object(call.arguments),
+                            )
+                        } else if project_call {
+                            crate::work_runner::project_tools::execute(
                                 &state.app.store,
                                 &identity,
                                 &call.name,

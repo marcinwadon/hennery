@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
             "/api/hats/{hat}/work/tickets/{id}/confirm-stop",
             post(confirm_stop.layer(middleware::from_fn(auth::require_step_up))),
         )
+        .route("/api/hats/{hat}/work/tickets/{id}/go", post(approve_gate))
         .merge(super::config::routes())
         .layer(DefaultBodyLimit::max(32 * 1024));
     auth::operator_only(routes, state.operator.clone()).with_state(state)
@@ -69,6 +70,16 @@ pub(super) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
                 StatusCode::CONFLICT,
                 "effect_uncertain",
                 "The instruction was not saved: verify the previous external action before starting a round",
+            ),
+            "work_gate_state" => error(
+                StatusCode::CONFLICT,
+                "work_gate_state",
+                "Only a paused manual gate can be approved",
+            ),
+            "ticket_dependency_incomplete" => error(
+                StatusCode::CONFLICT,
+                "ticket_dependency_incomplete",
+                "Complete the required tickets before approving GO",
             ),
             "ticket_active" => error(
                 StatusCode::CONFLICT,
@@ -285,6 +296,56 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GateDecision {
+    request_key: String,
+    expected_version: i64,
+    note: String,
+}
+
+async fn approve_gate(
+    State(state): State<AppState>,
+    Path((hat, id)): Path<(String, String)>,
+    ApiJson(decision): ApiJson<GateDecision>,
+) -> Response {
+    respond((|| {
+        let note = decision.note.trim();
+        ensure!(
+            !note.is_empty() && note.len() <= 8000 && !note.contains('\0'),
+            "invalid"
+        );
+        let mut conn = state.store.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ticket = state.store.get_ticket_in(&tx, &hat, &id)?;
+        ensure!(ticket.manual_gate, "work_gate_state");
+        let criteria = ticket
+            .criteria
+            .into_iter()
+            .map(|mut criterion| {
+                criterion.evidence = Some(note.to_owned());
+                criterion
+            })
+            .collect();
+        let approved = state.store.update_ticket_in(
+            &tx,
+            &hat,
+            &id,
+            "operator:go",
+            &UpdateTicket {
+                expected_version: decision.expected_version,
+                request_key: decision.request_key,
+                status: Some("done".into()),
+                criteria: Some(criteria),
+                result: Some(format!("GO\n\n{note}")),
+                ..Default::default()
+            },
+        )?;
+        tx.commit()?;
+        Ok(approved)
+    })())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Answer {
     expected_version: i64,
     answer: Option<String>,
@@ -466,6 +527,7 @@ pub(super) fn instruct_ticket(store: &crate::store::Store, hat: &str, id: &str, 
             text: &i.text,
         },
     )?;
+    ensure!(!i.start_now || !t.manual_gate, "work_gate_state");
     if i.start_now && matches!(t.status.as_str(), "waiting" | "paused") {
         let uncertain: bool = tx.query_row(
             "SELECT coalesce((SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 1),0)",

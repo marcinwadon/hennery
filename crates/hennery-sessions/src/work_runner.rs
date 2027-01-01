@@ -5,6 +5,7 @@ mod api;
 mod approval;
 pub(crate) mod config;
 mod config_batch;
+pub(crate) mod project_tools;
 mod tools;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
@@ -260,7 +261,12 @@ impl Store {
             return Ok(());
         };
         let ticket = self.get_ticket_in(&tx, hat, id)?;
-        if !r.enabled || r.host_id != host || ticket.project != project || ticket.status != "queued" {
+        if !r.enabled
+            || r.host_id != host
+            || ticket.project != project
+            || ticket.status != "queued"
+            || ticket.manual_gate
+        {
             return Ok(());
         }
         let can:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?4)
