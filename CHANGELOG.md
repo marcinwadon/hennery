@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.23.0
+
+- Import a local Work backlog in one operation. Tickets stay paused, dependencies keep their native IDs, and manual GO gates require an operator decision. Project sessions can page through tickets and attempts to verify the result.
+- Set a model, permission mode and effort for a project runner. Configured attempts verify the host's available options and wait for matching adapter settings before delivering work.
+- Keep the Work project picker above the settings and make all ticket actions reachable from the ticket menu.
+
 ## 0.22.0
 
 - Keep Google Workspace MCP connections signed in. Google gives a refresh token only to a consent that asks for offline access, so a Drive, Calendar or Gmail connection stopped an hour after **Connect** and asked to be connected again. Connect now asks Google for offline access and a fresh consent. Connect each existing Google connection once more to get the refresh token. Other vendors are asked exactly as before.
