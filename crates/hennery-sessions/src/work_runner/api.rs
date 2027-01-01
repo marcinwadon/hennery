@@ -41,6 +41,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/hats/{hat}/work/tickets/{id}/go", post(approve_gate))
         .merge(super::config::routes())
+        .merge(super::daily::routes())
+        .merge(super::decisions::routes())
         .layer(DefaultBodyLimit::max(32 * 1024));
     auth::operator_only(routes, state.operator.clone()).with_state(state)
 }
@@ -261,8 +263,8 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
         let attempts = super::runner_session::attempts_in(&tx, state.store.owner_id(), &id, i64::MAX, 100)?;
         let stop_verification=tx.query_row("SELECT generation,session_id FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 AND phase='stopping' AND stopping_since<=unixepoch()-180",
             params![state.store.owner_id(),id],|r|Ok(json!({"generation":r.get::<_,i64>(0)?,"session_id":r.get::<_,Option<String>>(1)?}))).optional()?;
-        let runtime_question=tx.query_row("SELECT a.session_id,p.pending_id,p.kind FROM work_attempts a JOIN pending p ON p.session_id=a.session_id AND p.state='open' AND p.owner_id=a.owner_id
-            WHERE a.ticket_id=?1 AND a.owner_id=?2 AND a.phase IN ('starting','running') ORDER BY p.opened_event_id,p.pending_id LIMIT 1",params![id,state.store.owner_id()],|r|Ok(json!({"session_id":r.get::<_,String>(0)?,"pending_id":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?}))).optional()?;
+        let runtime_question=tx.query_row("SELECT a.session_id,p.pending_id,p.kind FROM work_attempts a JOIN sessions s ON s.owner_id=a.owner_id AND s.id=a.session_id AND s.hat_id=?3 AND s.lifecycle<>'deleted' JOIN pending p ON p.session_id=a.session_id AND p.state='open' AND p.owner_id=a.owner_id AND NOT EXISTS(SELECT 1 FROM answer_queue aq WHERE aq.owner_id=p.owner_id AND aq.session_id=p.session_id AND aq.pending_id=p.pending_id)
+            WHERE a.ticket_id=?1 AND a.owner_id=?2 AND a.phase IN ('starting','running') ORDER BY p.opened_event_id,p.pending_id LIMIT 1",params![id,state.store.owner_id(),hat],|r|Ok(json!({"session_id":r.get::<_,String>(0)?,"pending_id":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?}))).optional()?;
         let uncertain:bool=tx.query_row("SELECT coalesce((SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 1),0)",params![state.store.owner_id(),id],|r|r.get(0))?;
         let enabled = runner.as_ref().is_some_and(|r| r.enabled);
         let previous = if t.status == "blocked"
@@ -297,7 +299,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GateDecision {
+pub(super) struct GateDecision {
     request_key: String,
     expected_version: i64,
     note: String,
@@ -309,40 +311,51 @@ async fn approve_gate(
     ApiJson(decision): ApiJson<GateDecision>,
 ) -> Response {
     respond((|| {
-        let note = decision.note.trim();
-        ensure!(
-            !note.is_empty() && note.len() <= 8000 && !note.contains('\0'),
-            "invalid"
-        );
         let mut conn = state.store.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let ticket = state.store.get_ticket_in(&tx, &hat, &id)?;
-        ensure!(ticket.manual_gate, "work_gate_state");
-        let criteria = ticket
-            .criteria
-            .into_iter()
-            .map(|mut criterion| {
-                criterion.evidence = Some(note.to_owned());
-                criterion
-            })
-            .collect();
-        let approved = state.store.update_ticket_in(
-            &tx,
-            &hat,
-            &id,
-            "operator:go",
-            &UpdateTicket {
-                expected_version: decision.expected_version,
-                request_key: decision.request_key,
-                status: Some("done".into()),
-                criteria: Some(criteria),
-                result: Some(format!("GO\n\n{note}")),
-                ..Default::default()
-            },
-        )?;
+        let approved = gate_in(&state.store, &tx, &hat, &id, decision)?;
         tx.commit()?;
         Ok(approved)
     })())
+}
+
+pub(super) fn gate_in(
+    store: &crate::store::Store,
+    tx: &rusqlite::Transaction<'_>,
+    hat: &str,
+    id: &str,
+    decision: GateDecision,
+) -> Result<Ticket> {
+    let note = decision.note.trim();
+    ensure!(
+        !note.is_empty() && note.len() <= 8000 && !note.contains('\0'),
+        "invalid"
+    );
+    let ticket = store.get_ticket_in(tx, hat, id)?;
+    ensure!(ticket.manual_gate, "work_gate_state");
+    let criteria = ticket
+        .criteria
+        .into_iter()
+        .map(|mut criterion| {
+            criterion.evidence = Some(note.to_owned());
+            criterion
+        })
+        .collect();
+    let approved = store.update_ticket_in(
+        tx,
+        hat,
+        id,
+        "operator:go",
+        &UpdateTicket {
+            expected_version: decision.expected_version,
+            request_key: decision.request_key,
+            status: Some("done".into()),
+            criteria: Some(criteria),
+            result: Some(format!("GO\n\n{note}")),
+            ..Default::default()
+        },
+    )?;
+    Ok(approved)
 }
 
 #[derive(Deserialize)]
@@ -363,14 +376,26 @@ async fn answer(
 }
 
 pub(super) fn answer_ticket(store: &crate::store::Store, hat: &str, id: &str, a: Answer) -> Result<Ticket> {
+    let mut c = store.conn();
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let res = answer_in(store, &tx, hat, id, a)?;
+    tx.commit()?;
+    Ok(res)
+}
+
+pub(super) fn answer_in(
+    store: &crate::store::Store,
+    tx: &rusqlite::Transaction<'_>,
+    hat: &str,
+    id: &str,
+    a: Answer,
+) -> Result<Ticket> {
     let actor = match (&a.answer, a.previous_answer_version) {
         (Some(answer), None) if !answer.trim().is_empty() && answer.len() <= 6000 => "operator:answer",
         (None, Some(version)) if version > 0 && a.effect_resolution.is_none() => "operator:resume",
         _ => anyhow::bail!("invalid"),
     };
-    let mut c = store.conn();
-    let tx = c.transaction()?;
-    let t = store.get_ticket_in(&tx, hat, id)?;
+    let t = store.get_ticket_in(tx, hat, id)?;
     let replay:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_ticket_receipts WHERE owner_id=?1 AND hat_id=?2 AND actor=?4 AND request_key=?3)",params![store.owner_id(),hat,a.request_key,actor],|r|r.get(0))?;
     ensure!(replay || !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?2 AND ticket_id=?1 AND runtime_pending IS NOT NULL AND phase IN ('starting','running'))",params![id,store.owner_id()],|r|r.get::<_,bool>(0))?,"conflict");
     let uncertain:bool=tx.query_row("SELECT coalesce((SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 1),0)",params![store.owner_id(),id],|r|r.get(0))?;
@@ -389,13 +414,13 @@ pub(super) fn answer_ticket(store: &crate::store::Store, hat: &str, id: &str, a:
     );
     let next_action = if let Some(version) = a.previous_answer_version {
         ensure!(
-            replay || runner_in(&tx, store.owner_id(), hat, &t.project)?.is_some_and(|r| r.enabled),
+            replay || runner_in(tx, store.owner_id(), hat, &t.project)?.is_some_and(|r| r.enabled),
             "conflict"
         );
         ensure!(replay || !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_attempts a JOIN pending p ON p.session_id=a.session_id AND p.owner_id=a.owner_id
             WHERE a.owner_id=?1 AND a.ticket_id=?2 AND a.phase IN ('starting','running','stopping') AND p.state='open')",
             params![store.owner_id(),id], |r|r.get::<_,bool>(0))?, "conflict");
-        let (_, text) = previous_answer(&tx, store.owner_id(), hat, id, Some(version))?
+        let (_, text) = previous_answer(tx, store.owner_id(), hat, id, Some(version))?
             .ok_or_else(|| anyhow::anyhow!("conflict"))?;
         format!("Resume with operator answer from version {version}: {text}")
     } else {
@@ -406,7 +431,7 @@ pub(super) fn answer_ticket(store: &crate::store::Store, hat: &str, id: &str, a:
         )
     };
     let res = store.update_ticket_in(
-        &tx,
+        tx,
         hat,
         id,
         actor,
@@ -421,7 +446,6 @@ pub(super) fn answer_ticket(store: &crate::store::Store, hat: &str, id: &str, a:
     if !replay {
         tx.execute("UPDATE work_attempts SET budget=0,question=NULL,retry_after=NULL,effect_pending=0 WHERE owner_id=?2 AND ticket_id=?1 AND generation=(SELECT max(generation) FROM work_attempts WHERE owner_id=?2 AND ticket_id=?1)",params![id,store.owner_id()])?;
     }
-    tx.commit()?;
     Ok(res)
 }
 

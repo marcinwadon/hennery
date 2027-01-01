@@ -19,6 +19,8 @@ pub struct Projection {
     pub manual: bool,
     pub launch_confirmed: Option<bool>,
     pub ticket_version: i64,
+    pub last_progress_at: Option<i64>,
+    pub worker_question: bool,
     pub as_of: i64,
 }
 
@@ -33,6 +35,7 @@ struct Facts {
     phase: Option<String>,
     manual: bool,
     pending: bool,
+    answered: bool,
     uncertain: bool,
     failed: bool,
     retry: bool,
@@ -64,6 +67,7 @@ impl Facts {
             _ if self.phase.as_deref() == Some("stopping") => {
                 ("stopping", "stop.pending", "Waiting for the previous session to stop")
             }
+            _ if self.answered && active => ("waiting", "wait.delivery", "Waiting for permission delivery"),
             _ if self.pending && active => ("waiting", "operator.runtime", "Runtime permission needed"),
             "done" | "cancelled" => (last, "ticket.closed", "Closed"),
             _ if self.blocked => (
@@ -139,11 +143,21 @@ pub(crate) fn page(
     )
     SELECT t.id,t.version,t.status,coalesce(json_extract(t.body,'$.manual_gate'),0),k.external_key,
       r.enabled,r.revision,r.host_id,coalesce(b.n>=r.concurrency,0),a.generation,a.phase,coalesce(a.next_check,a.retry_after),coalesce(a.effect_pending,0),
-      EXISTS(SELECT 1 FROM pending p WHERE p.owner_id=t.owner_id AND p.session_id=a.session_id AND p.state='open'),
+      EXISTS(SELECT 1 FROM pending p WHERE p.owner_id=t.owner_id AND p.session_id=a.session_id AND s.hat_id=t.hat_id AND s.lifecycle<>'deleted' AND p.state='open' AND NOT EXISTS(SELECT 1 FROM answer_queue aq WHERE aq.owner_id=p.owner_id AND aq.session_id=p.session_id AND aq.pending_id=p.pending_id)),
       EXISTS(SELECT 1 FROM work_ticket_dependencies d CROSS JOIN work_tickets dep ON dep.id=d.dependency_id AND dep.owner_id=d.owner_id WHERE d.owner_id=t.owner_id AND d.ticket_id=t.id AND dep.status<>'done')
       OR t.id IN (SELECT ticket_id FROM held) OR t.id IN (SELECT root FROM blocked_parents),
       a.launch_config,e.evidence,e.attach_generation,s.configuration_error IS NOT NULL OR coalesce(o.state IN ('failed','cancelled'),0),
-      coalesce(a.stopping_since<=?4-180 AND a.phase='stopping',0)
+      coalesce(a.stopping_since<=?4-180 AND a.phase='stopping',0),
+      (SELECT h.at FROM work_ticket_history h
+       WHERE h.owner_id=t.owner_id AND h.hat_id=t.hat_id AND h.ticket_id=t.id AND h.actor LIKE 'session:%'
+        AND h.version>1 AND json_type(h.changes,'$.prerequisite') IS NULL
+        AND (json_type(h.changes,'$.next_action') IS NOT NULL OR json_type(h.changes,'$.criteria') IS NOT NULL
+          OR json_type(h.changes,'$.steps') IS NOT NULL OR json_type(h.changes,'$.result') IS NOT NULL)
+       ORDER BY h.version DESC LIMIT 1),
+      coalesce(a.question IS NOT NULL AND length(trim(a.question))>0 AND a.question=json_extract(t.body,'$.next_action') AND t.status='blocked' AND a.runtime_pending IS NULL,0),
+      EXISTS(SELECT 1 FROM work_tickets child WHERE child.owner_id=t.owner_id AND child.hat_id=t.hat_id AND child.parent_id=t.id AND child.status<>'done'),
+      EXISTS(SELECT 1 FROM pending p JOIN answer_queue aq ON aq.owner_id=p.owner_id AND aq.session_id=p.session_id AND aq.pending_id=p.pending_id
+        WHERE p.owner_id=t.owner_id AND p.session_id=a.session_id AND s.hat_id=t.hat_id AND s.lifecycle<>'deleted' AND p.state='open')
     FROM work_tickets t
     LEFT JOIN work_import_keys k ON k.owner_id=t.owner_id AND k.hat_id=t.hat_id AND k.project=t.project AND k.ticket_id=t.id
     LEFT JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
@@ -166,13 +180,14 @@ pub(crate) fn page(
         let facts = Facts {
             status: row.get(2)?,
             gate: row.get(3)?,
-            blocked: row.get(14)?,
+            blocked: row.get(14)? || (row.get::<_, bool>(3)? && row.get(22)?),
             enabled: row.get(5)?,
             host,
             full: row.get(8)?,
             phase: row.get(10)?,
             manual: manual.contains(&row.get::<_, String>(0)?),
             pending: row.get(13)?,
+            answered: !row.get::<_, bool>(13)? && row.get(23)?,
             uncertain: row.get(12)?,
             failed: row.get(18)?,
             retry: next_check.is_some_and(|v| v > as_of),
@@ -196,6 +211,8 @@ pub(crate) fn page(
                 manual: facts.manual,
                 launch_confirmed: launch.and_then(|l| l.actual.map(|_| l.confirmed)),
                 ticket_version: row.get(1)?,
+                last_progress_at: row.get(20)?,
+                worker_question: row.get(21)?,
                 as_of,
             },
         );

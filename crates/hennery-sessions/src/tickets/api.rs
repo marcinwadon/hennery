@@ -100,11 +100,21 @@ fn fail(e: anyhow::Error) -> Response {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Page {
+    #[serde(default)]
+    daily: bool,
     after: Option<String>,
     limit: Option<usize>,
 }
 
 async fn list(State(s): State<AppState>, Path(hat): Path<String>, Query(q): Query<Page>) -> Response {
+    if q.daily {
+        return crate::work_runner::daily::summary(
+            &s,
+            &hat,
+            q.after.as_deref().unwrap_or_default(),
+            q.limit.unwrap_or(100),
+        );
+    }
     match s.store.ticket_page_with_host(
         &hat,
         q.after.as_deref().unwrap_or_default(),
