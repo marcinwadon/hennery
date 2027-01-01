@@ -141,6 +141,16 @@ const SOURCES: &[(&str, &str, usize)] = &[
         2,
     ),
     (
+        "hennery-sessions/src/external_work/commands.rs",
+        include_str!("../../hennery-sessions/src/external_work/commands.rs"),
+        6,
+    ),
+    (
+        "hennery-sessions/src/external_work/changes.rs",
+        include_str!("../../hennery-sessions/src/external_work/changes.rs"),
+        2,
+    ),
+    (
         "hennery-sessions/src/external_work.rs",
         include_str!("../../hennery-sessions/src/external_work.rs"),
         9,
@@ -733,6 +743,16 @@ const MEMBERSHIP_TRIGGERS: &[&str] = &[
     "workspace_session_admission",
     "work_project_runner_add",
     "work_project_ticket_add",
+    "work_change_ticket_create",
+    "work_change_ticket_update",
+    "work_change_ticket_delete",
+    "work_change_attempt_create",
+    "work_change_attempt_update",
+    "work_change_proposal_create",
+    "work_change_proposal_update",
+    "work_change_runner",
+    "work_change_append",
+    "work_change_trim",
 ];
 
 /// The audit's connection to the migrated `db`, with SQLite's legacy
@@ -1129,8 +1149,22 @@ fn membership_trigger_problems(conn: &mut rusqlite::Connection, name: &str) -> V
         ("cwd", "?5"),
         ("hat_id", "?6"),
         ("project", "?7"),
+        ("ticket_id", "?8"),
+        ("version", "?9"),
+        ("status", "?10"),
+        ("phase", "?11"),
+        ("generation", "?12"),
+        ("runtime_pending", "?13"),
+        ("effect_pending", "?14"),
+        ("kind", "?15"),
+        ("reason", "?16"),
+        ("proposal_id", "?17"),
+        ("seq", "?18"),
+        ("changes", "?19"),
     ] {
-        body = body.replace(&format!("NEW.{field}"), parameter);
+        body = body
+            .replace(&format!("NEW.{field}"), parameter)
+            .replace(&format!("OLD.{field}"), parameter);
     }
     assert!(
         !has_word(&body, "new") && !has_word(&body, "old"),

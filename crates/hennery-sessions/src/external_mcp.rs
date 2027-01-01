@@ -21,7 +21,7 @@ const VERSION: &str = "2025-11-25";
 /// Single-message profiles shared with the optional stdio bridge. March 2025
 /// allowed batches, which this bounded adapter does not implement.
 pub const PROTOCOL_VERSIONS: &[&str] = &[VERSION, "2025-06-18"];
-const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 fn private(response: impl IntoResponse) -> Response {
     let mut response = response.into_response();
     response
@@ -100,7 +100,7 @@ fn rpc(id: Value, code: i32, message: &str) -> Response {
 fn result(id: Value, value: Value) -> Response {
     private(Json(json!({"jsonrpc":"2.0","id":id,"result":value})))
 }
-fn tools(identity: &ExternalIdentity, work: bool) -> Vec<Value> {
+fn tools(identity: &ExternalIdentity, work: crate::external_work::Access) -> Vec<Value> {
     let mut tools = vec![
         json!({"name":"hennery_capabilities","description":"Read this external client's effective scope, session-control capability and limits.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"host_list","description":"List only hosts explicitly granted to this external client.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
@@ -110,12 +110,11 @@ fn tools(identity: &ExternalIdentity, work: bool) -> Vec<Value> {
         tools.push(json!({"name":"session_list","description":"Read bounded session metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations within this external client's explicit hat/host/root and session grant. Response excerpts and plans require transcript consent. Background not_reported is not an empty task inventory; queue.external covers only this client's prompts. Follow next_cursor; a page is not an all-sessions completion verdict. Never acknowledges unseen activity.","inputSchema":{"type":"object","properties":{"after":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":50},"filters":{"type":"object","properties":{"hat_id":{"type":"string"},"host_id":{"type":"string"},"agent":{"type":"string"},"cwd":{"type":"string"},"lifecycle":{"type":"string"},"activity":{"type":"string"},"query":{"type":"string"},"agent_session_id":{"type":"string"},"sidebar_pinned":{"type":"boolean"}},"additionalProperties":false}},"additionalProperties":false}}));
         tools.push(json!({"name":"session_get","description":"Read one authorized session's metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations. Response excerpts and plans require transcript consent. Missing background telemetry does not establish completion. Reading never acknowledges activity or answers permissions.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string","minLength":1,"maxLength":128}},"required":["session_id"],"additionalProperties":false}}));
     }
-    if work {
-        tools.extend(crate::external_work::tools());
-    }
+    tools.extend(crate::external_work::tools(work));
     for tool in &mut tools {
-        tool["annotations"] =
-            json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
+        let name = tool["name"].as_str().unwrap_or_default();
+        let write = matches!(name, "work_import" | "work_create_ticket" | "work_edit_ticket");
+        tool["annotations"] = json!({"readOnlyHint":!write,"destructiveHint":name=="work_edit_ticket","idempotentHint":true,"openWorldHint":false});
         tool["outputSchema"] =
             json!({"type":"object","properties":{"data":{}},"required":["data"],"additionalProperties":false});
     }
@@ -284,7 +283,12 @@ async fn endpoint(
     let bytes =
         match tokio::time::timeout(Duration::from_secs(5), axum::body::to_bytes(req.into_body(), MAX_BODY)).await {
             Ok(Ok(b)) => b,
-            Ok(Err(_)) => return private(StatusCode::PAYLOAD_TOO_LARGE),
+            Ok(Err(_)) => {
+                return private((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    Json(json!({"error":"request_too_large","max_request_bytes":MAX_BODY})),
+                ));
+            }
             Err(_) => return private(StatusCode::REQUEST_TIMEOUT),
         };
     let request: Value = match serde_json::from_slice(&bytes) {
@@ -333,7 +337,8 @@ async fn endpoint(
                 "Scoped external session management. Authentication and scope errors apply to this external client. ",
                 "Inside an attached Hennery session, use its built-in hennery and hennery_peers servers when available. ",
                 "Use request_key for retry-safe mutations and operation_get/session_wait for outcomes. ",
-                "Conversation access and session control require separate consent; permission requests stay in Hennery's operator UI."
+                "For Work, consult work_capabilities per project and use work_operation_get for receipts. ",
+                "Conversation access and session control require separate consent. Permission requests stay in Hennery's operator UI."
             );
             result(
                 id,
@@ -433,7 +438,8 @@ async fn endpoint(
                 Ok(v) => v,
                 Err(_) => return rpc(id, -32602, "invalid_arguments"),
             };
-            let outcome = if call.name.starts_with("work_") {
+            let work = call.name.starts_with("work_");
+            let outcome = if work {
                 crate::external_work::invoke(&state, &identity, &call.name, call.arguments)
             } else if crate::external_attachments::handles(&call.name) {
                 crate::external_attachments::invoke(&state, &identity, &call.name, call.arguments).await
@@ -469,7 +475,18 @@ async fn endpoint(
                             json!({"content":[{"type":"text","text":refusal.text}],"structuredContent":{"data":refusal.data},"isError":true}),
                         ),profile).await;
                     }
-                    let code = match e.to_string().as_str() {
+                    let message = e.to_string();
+                    let code = match message.as_str() {
+                        code @ ("work_import_manifest"
+                        | "work_import_dependency"
+                        | "work_import_duplicate"
+                        | "work_import_conflict"
+                        | "ticket_dependency_cycle"
+                        | "invalid_ticket"
+                        | "ticket_unchanged"
+                        | "edit_unavailable"
+                        | "stale_version"
+                        | "stale_revision") => code,
                         "invalid_arguments" => "invalid_arguments",
                         "not_found" => "not_found",
                         "result_too_large" => "result_too_large",
@@ -497,7 +514,20 @@ async fn endpoint(
                         "index_unavailable" => "index_unavailable",
                         _ => return rpc(id, -32603, "internal_error"),
                     };
-                    result(id, json!({"content":[{"type":"text","text":code}],"isError":true}))
+                    let mut failure = json!({"content":[{"type":"text","text":code}],"isError":true});
+                    if work && code != "not_found" {
+                        let recovery = match code {
+                            "resync_required" => "restart_snapshot",
+                            "stale_version" => "work_get_ticket",
+                            "stale_revision" => "work_capabilities",
+                            "request_key_conflict" => "check_original_request",
+                            "busy" => "retry_same_request",
+                            _ => "review_request",
+                        };
+                        failure["structuredContent"] =
+                            json!({"data":{"v":1,"error":{"code":code,"recovery":recovery}}});
+                    }
+                    result(id, failure)
                 }
             }
         }

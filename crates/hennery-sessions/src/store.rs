@@ -2209,6 +2209,11 @@ impl Store {
             crate::scheduled_turns::COMPONENT,
             crate::scheduled_turns::MIGRATIONS,
         )?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            "external_work_changes",
+            &[include_str!("external_work_changes.sql")],
+        )?;
         // The transcript index's tables, a component of their own
         // (`history`): after `events`, which they reference.
         Self::migrate_history(&mut conn)?;
