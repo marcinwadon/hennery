@@ -524,11 +524,13 @@ async fn handle(
                 return rpc_error(id, -32602, StatusCode::BAD_REQUEST);
             }
             let config_call = work && matches!(call.name.as_str(), "work_config_read" | "work_config_propose");
-            if work && ((config_call && !has_config) || (!config_call && !has_runner)) {
+            let manual_capture = work && call.name == "work_capture" && call.arguments.contains_key("project");
+            let config_scope = config_call || manual_capture;
+            if work && ((config_scope && !has_config) || (!config_scope && !has_runner)) {
                 return no_scope();
             }
             let active = state.app.hub.is_ready(context.host_id())
-                && (if config_call {
+                && (if config_scope {
                     crate::work_runner::config::context(&state.app.store, &identity, true).is_ok()
                 } else if work {
                     crate::work_runner::context(&state.app.store, &identity, true).is_ok()

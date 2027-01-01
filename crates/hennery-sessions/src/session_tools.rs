@@ -301,6 +301,7 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "scheduled_turn_gone",
         "empty_prompt",
         "ticket_conflict",
+        "ticket_request_conflict",
         "ticket_not_found",
         "invalid_ticket",
         "ticket_evidence_required",

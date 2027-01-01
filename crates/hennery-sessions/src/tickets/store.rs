@@ -261,9 +261,30 @@ impl Store {
         actor: &str,
         input: &CreateTicket,
     ) -> Result<Ticket> {
+        self.create_ticket_with_initial_state_in(tx, hat, actor, input, false)
+    }
+
+    pub(crate) fn create_paused_ticket_in(
+        &self,
+        tx: &Transaction<'_>,
+        hat: &str,
+        actor: &str,
+        input: &CreateTicket,
+    ) -> Result<Ticket> {
+        self.create_ticket_with_initial_state_in(tx, hat, actor, input, true)
+    }
+
+    fn create_ticket_with_initial_state_in(
+        &self,
+        tx: &Transaction<'_>,
+        hat: &str,
+        actor: &str,
+        input: &CreateTicket,
+        paused: bool,
+    ) -> Result<Ticket> {
         active_hat(tx, self.owner_id(), hat)?;
         actor_key(actor, &input.request_key)?;
-        let hash = digest("create", "", input)?;
+        let hash = digest(if paused { "create_paused" } else { "create" }, "", input)?;
         if let Some(t) = self.ticket_receipt(tx, hat, actor, &input.request_key, &hash)? {
             return Ok(t);
         }
@@ -313,9 +334,11 @@ impl Store {
             source,
             linked_sources: 0,
             priority: input.priority,
-            status: "queued".into(),
+            status: if paused { "paused" } else { "queued" }.into(),
             archived: false,
-            next_action: if input.criteria.is_empty() {
+            next_action: if paused {
+                "Start the next round when ready"
+            } else if input.criteria.is_empty() {
                 "Clarify acceptance criteria"
             } else {
                 "Assign work"

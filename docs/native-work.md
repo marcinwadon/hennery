@@ -10,6 +10,30 @@ In **Project rules**, choose the project and configure its runner. Select the pa
 
 When you approve an enabled runner proposed by this conversation, the session can immediately capture tickets if its host, agent and working directory match. Other sessions receive ticket tools when they start or resume in the configured runner directory. The Work board also accepts tickets through **Quick request**. Ask it to capture an instruction as a ticket, optionally including the source URL in your message. The tool returns the ticket ID. Hennery retains the original request when it imports source details. A session executing a ticket can enrich it from the request, save checkpoints, check off steps and create children. Put the result you expect in the request, including whether the worker may change a remote system. The worker's runtime credentials determine which external operations it can perform.
 
+To capture a single paused ticket while **Start work automatically** is off, use
+a standalone session in the project's configured host, agent and canonical
+working directory. In your current turn, ask the session to read
+`work_config_read({"project":"local-project"})` and use the returned runner
+revision in `work_capture`:
+
+```json
+{
+  "project": "local-project",
+  "expected_runner_revision": 2,
+  "request_key": "review-checklist-1",
+  "title": "Review the local checklist",
+  "criteria": [{"text": "Confirm all required steps are documented"}]
+}
+```
+
+This form requires the session's Work configuration grant and an open operator
+turn. It checks the current project binding within the session's hat and checks
+that the runner is still disabled at the supplied revision. It works with a
+local directory without a Git remote. Repeat the same arguments and key in
+the same operator turn and session for a retry. The ticket is saved as paused. Use **Start the
+next round now** on the Work board when you intend to queue it. Source URL
+intake and proposals use the regular capture workflow.
+
 ## Follow an assignment
 
 The ticket links to its attempts. If a session ends before reporting completion, the collector reconciles the recorded session state with the assignment. A successor reads the ticket and its checkpoints. If the worker has recorded the start of an external action whose outcome is unknown, the ticket asks for verification before retry. Use **Needs you** to answer questions. If a ticket asks again and the displayed previous answer still applies, choose **Resume with previous answer**. Hennery records which answer you reused and queues the ticket again. Pausing the ticket or disabling a project runner suspends new execution. Keep the collector and a compatible host available for automatic progress.

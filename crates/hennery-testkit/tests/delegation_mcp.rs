@@ -1349,6 +1349,108 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
             )
             .unwrap()
     );
+    conn.execute(
+        "INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,revision)
+        VALUES(?1,?2,'manual','host','claude','/manual',0,1,2)",
+        [h.state.store.owner_id(), &h.hat],
+    )
+    .unwrap();
+    let manual_token = attach("manual-intake", "/manual")
+        .into_iter()
+        .find_map(|s| match s {
+            McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .expect("manual intake should have Work configuration tools");
+    h.state
+        .store
+        .ingest(
+            "manual-intake",
+            1,
+            &hennery_proto::frames::SessionBody::session_started("r", "manual-intake"),
+        )
+        .unwrap();
+    assert_eq!(
+        rpc(manual_token.clone(), capture.clone()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let manual = json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{
+        "name":"work_capture","arguments":{"project":"manual","expected_runner_revision":2,
+        "request_key":"manual-1","title":"Review the local report","criteria":[{"text":"Confirm the report is complete"}]}
+    }});
+    let before_operator = rpc(manual_token.clone(), manual.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        before_operator["result"]["structuredContent"]["code"],
+        "operator_required"
+    );
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "manual-intake",
+                "manual-turn",
+                &[json!({"type":"text","text":"Capture the local report as paused."})],
+            )
+            .unwrap()
+    );
+    let mut invalid = manual.clone();
+    invalid["params"]["arguments"]["title"] = json!("");
+    let response = rpc(manual_token.clone(), invalid).await.json::<Value>().await.unwrap();
+    assert_eq!(response["result"]["structuredContent"]["code"], "invalid_ticket");
+    let mut stale = manual.clone();
+    stale["params"]["arguments"]["expected_runner_revision"] = json!(1);
+    let response = rpc(manual_token.clone(), stale).await.json::<Value>().await.unwrap();
+    assert_eq!(response["result"]["structuredContent"]["code"], "ticket_conflict");
+    let wrong_root = rpc(token.clone(), manual.clone()).await;
+    let wrong_root = wrong_root.json::<Value>().await.unwrap();
+    assert_eq!(wrong_root["result"]["structuredContent"]["code"], "not_found");
+    let saved = rpc(manual_token.clone(), manual.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(saved["result"]["isError"], false, "{saved}");
+    let manual_ticket = &saved["result"]["structuredContent"];
+    assert_eq!(manual_ticket["project"], "manual");
+    assert_eq!(manual_ticket["status"], "paused");
+    assert_eq!(
+        h.state
+            .store
+            .get_ticket(&h.hat, manual_ticket["id"].as_str().unwrap())
+            .unwrap()
+            .status,
+        "paused"
+    );
+    let mut conflicting = manual.clone();
+    conflicting["params"]["arguments"]["title"] = json!("A different report");
+    let response = rpc(manual_token.clone(), conflicting)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        response["result"]["structuredContent"]["code"],
+        "ticket_request_conflict"
+    );
+    let replay = rpc(manual_token.clone(), manual).await.json::<Value>().await.unwrap();
+    assert_eq!(replay["result"]["structuredContent"], *manual_ticket);
+    let (tickets, attempts): (i64, i64) = conn
+        .query_row(
+            "SELECT count(*), (SELECT count(*) FROM work_attempts a JOIN work_tickets t
+        ON t.owner_id=a.owner_id AND t.id=a.ticket_id WHERE t.hat_id=?2 AND t.project='manual')
+        FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project='manual'",
+            [h.state.store.owner_id(), &h.hat],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((tickets, attempts), (1, 0));
+
     let first = rpc(token.clone(), capture.clone()).await.json::<Value>().await.unwrap();
     assert_eq!(first["result"]["isError"], false, "{first}");
     let ticket = &first["result"]["structuredContent"];

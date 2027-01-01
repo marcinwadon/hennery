@@ -18,7 +18,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-fn access(tx: &Transaction<'_>, store: &Store, identity: &SessionIdentity, write: bool) -> Result<SessionToolContext> {
+pub(super) fn access(
+    tx: &Transaction<'_>,
+    store: &Store,
+    identity: &SessionIdentity,
+    write: bool,
+) -> Result<SessionToolContext> {
     let c = store.file_tool_context_in(tx, identity, write)?.context("not_found")?;
     ensure!(
         tx.query_row(
