@@ -23,6 +23,14 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+// Keep the legacy store's schema version readable by older collectors.
+pub(crate) const COMPONENT: &str = "work_projects";
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("work_import.sql"),
+    "ALTER TABLE work_runners ADD COLUMN session_config TEXT CHECK(session_config IS NULL OR json_valid(session_config));
+     ALTER TABLE work_attempts ADD COLUMN launch_config TEXT CHECK(launch_config IS NULL OR json_valid(launch_config));",
+];
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Runner {

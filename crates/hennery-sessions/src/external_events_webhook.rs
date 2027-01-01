@@ -1092,21 +1092,16 @@ mod delivery_tests {
         let id = first["id"].as_str().unwrap().to_owned();
         unsubscribe(&state, &identity, input.clone()).unwrap();
         {
-            let mut conn = state.store.conn();
+            let conn = state.store.conn();
             // Reconstruct the original PR counter schema and migration version after eager cleanup.
             conn.execute_batch("DROP TABLE external_event_generation_counter; CREATE TABLE external_event_generation_counter(id INTEGER PRIMARY KEY CHECK(id=1),value INTEGER NOT NULL); INSERT INTO external_event_generation_counter VALUES(1,700);").unwrap();
-            // Only the fence schema was reverted. Replay that migration
-            // through the normal migrator without replaying newer migrations
-            // whose objects are still present in the fixture.
-            let migrations = crate::store::MIGRATIONS;
-            let fence = migrations
+            // Back to just before the fence migration, wherever later
+            // migrations put it in the list.
+            let fence = crate::store::MIGRATIONS
                 .iter()
                 .position(|sql| *sql == include_str!("external_events_owner_fence.sql"))
                 .unwrap();
             conn.pragma_update(None, "user_version", fence as i64).unwrap();
-            hennery_kernel::db::migrate(&mut conn, &migrations[..=fence]).unwrap();
-            conn.pragma_update(None, "user_version", migrations.len() as i64)
-                .unwrap();
         }
         drop(identity);
         drop(state);

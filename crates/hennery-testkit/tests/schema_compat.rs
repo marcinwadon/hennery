@@ -55,20 +55,20 @@ fn the_binary_of_0_18_0_opens_a_database_with_the_whole_new_schema() {
     assert!(versions.contains_key("history"), "{versions:?}");
     assert!(versions.contains_key("launcher"), "{versions:?}");
     assert!(versions.contains_key("hat_hosts"), "{versions:?}");
+    assert!(versions.contains_key("work_projects"), "{versions:?}");
 
-    // The gates of 0.18.0 pass, and leave the two components it does not
-    // know where they are.
+    // The gates of 0.18.0 pass and leave the newer components alone.
     db::migrate_component(&mut conn, "kernel", &gate(KERNEL_0_18_0)).unwrap();
     db::migrate_component(&mut conn, "gateway", &gate(GATEWAY_0_18_0)).unwrap();
     db::migrate(&mut conn, &gate(STORE_0_18_0)).unwrap();
     let after: Vec<(String, i64)> = conn
-        .prepare("SELECT component, version FROM schema_versions WHERE component IN ('history', 'launcher') ORDER BY component")
+        .prepare("SELECT component, version FROM schema_versions WHERE component IN ('history', 'launcher', 'work_projects') ORDER BY component")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after.len(), 3, "{after:?}");
     assert!(after.iter().all(|(_, v)| *v >= 1), "{after:?}");
 
     // And the gates do refuse a database that is newer than the binary:

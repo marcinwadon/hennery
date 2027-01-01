@@ -548,9 +548,6 @@ END;",
         PRIMARY KEY(owner_id,hat_id),
         FOREIGN KEY(hat_id,owner_id) REFERENCES hats(id,owner_id) ON DELETE CASCADE
      );",
-    include_str!("work_import.sql"),
-    "ALTER TABLE work_runners ADD COLUMN session_config TEXT CHECK(session_config IS NULL OR json_valid(session_config));
-     ALTER TABLE work_attempts ADD COLUMN launch_config TEXT CHECK(launch_config IS NULL OR json_valid(launch_config));",
 ];
 
 /// The most distinct (agent session id, roots) pairs a session records
@@ -2201,6 +2198,11 @@ impl Store {
     ) -> Result<Self> {
         let owner = hennery_kernel::db::kernel_owner(&mut conn)?;
         hennery_kernel::db::migrate(&mut conn, MIGRATIONS)?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            crate::work_runner::COMPONENT,
+            crate::work_runner::MIGRATIONS,
+        )?;
         hennery_kernel::db::migrate_component(
             &mut conn,
             crate::scheduled_turns::COMPONENT,
