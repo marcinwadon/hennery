@@ -47,17 +47,27 @@ pub(crate) fn context(store: &Store, identity: &SessionIdentity, write: bool) ->
     access(&tx, store, identity, write)
 }
 
+pub(crate) fn handles(name: &str) -> bool {
+    matches!(name, "work_config_read" | "work_config_propose" | "work_config_status")
+}
+
 pub(crate) fn discovery() -> Vec<Value> {
     let string = json!({"type":"string"});
     vec![
         json!({"name":"work_config_read","description":"Read Work settings for a project in this conversation’s hat. Omit project to inspect the default and discover project names. The session host, directory and agent are suggested runner values. Saved feed addresses and credentials are withheld.","inputSchema":{"type":"object","properties":{"project":string},"additionalProperties":false}}),
         json!({"name":"work_config_propose","description":"Propose a Work configuration change requested by the operator in this turn. Read current settings first. The operator reviews each change in this conversation. Use kind runner with config {host_id,agent,cwd,enabled,concurrency,revision,quick_request_authority?,session_config?}; revision=0 to create. session_config accepts {model?,mode?,effort?:{axis:effort|reasoning_effort,value}}. Use exact runtime catalog IDs. Omit session_config to keep current settings or use {} to clear. Only operator approval applies changes. Use kind rule with config {project,expected_version,name,provider,source?,repositories?,observer_host_id?,author,finish,authority,include_existing,enabled}; target_id is the existing rule ID, omit on create. Use host gh for GitHub; never submit credentials or private feed access URLs. Omit source to keep an existing feed. Use kind categories with config {expected:{labels,milestones},change:{kind:label|milestone,action:create|rename|delete,name,new_name?}}. Separate changes from this turn can be confirmed together.","inputSchema":{"type":"object","properties":{"project":string,"request_key":string,"kind":{"enum":["runner","rule","categories"]},"target_id":string,"config":{"type":"object","properties":{"session_config":{"type":"object","description":"Optional runner-only launch overrides","additionalProperties":false,"properties":{"model":string,"mode":string,"effort":{"type":"object","additionalProperties":false,"required":["axis","value"],"properties":{"axis":{"enum":["effort","reasoning_effort"]},"value":string}}}}}}},"required":["request_key","project","kind","config"],"additionalProperties":false}}),
+        json!({"name":"work_config_status","description":"Read the decision on a Work configuration proposal created by this session. Use the id returned by work_config_propose. Returns pending, accepted or dismissed without exposing configuration content. This tool cannot decide a proposal.","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{"proposal_id":{"type":"string","format":"uuid"}},"required":["proposal_id"],"additionalProperties":false}}),
     ]
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
     project: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Status {
+    proposal_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,10 +110,31 @@ pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, arg
                 serde_json::from_value(args)?,
             )?
         }
+        "work_config_status" => {
+            let status: Status = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+            ensure!(uuid::Uuid::parse_str(&status.proposal_id).is_ok(), "invalid_arguments");
+            proposal_status_in(&tx, store, c.hat_id(), c.session_id(), &status.proposal_id)?
+        }
         _ => bail!("invalid"),
     };
     tx.commit()?;
     Ok(out)
+}
+
+fn proposal_status_in(tx: &Transaction<'_>, store: &Store, hat: &str, session: &str, id: &str) -> Result<Value> {
+    tx.query_row(
+        "SELECT project,kind,status,created_at FROM work_config_proposals
+         WHERE owner_id=?1 AND hat_id=?2 AND session_id=?3 AND id=?4",
+        params![store.owner_id(), hat, session, id],
+        |r| {
+            Ok(json!({
+                "id": id, "project": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?,
+                "status": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?,
+            }))
+        },
+    )
+    .optional()?
+    .context("not_found")
 }
 
 fn propose_in(
@@ -359,6 +390,12 @@ mod tests {
         assert_eq!(first, make("one", &config).unwrap());
         assert!(runner_in(&tx, owner, &hat, "fresh").unwrap().is_none());
         let id = first["id"].as_str().unwrap();
+        assert_eq!(
+            proposal_status_in(&tx, &store, &hat, "origin", id).unwrap()["status"],
+            "pending"
+        );
+        assert!(proposal_status_in(&tx, &store, &hat, "other", id).is_err());
+        assert!(proposal_status_in(&tx, &store, "other-hat", "origin", id).is_err());
         assert!(decide_in(&tx, &store, "other", id, "accepted").is_err());
         let mut changed = config.clone();
         changed["concurrency"] = json!(4);
@@ -378,6 +415,10 @@ mod tests {
         assert!(decide_in(&tx, &store, "origin", id, "accepted").is_err());
         assert_eq!(
             decide_in(&tx, &store, "origin", id, "dismissed").unwrap()["status"],
+            "dismissed"
+        );
+        assert_eq!(
+            proposal_status_in(&tx, &store, &hat, "origin", id).unwrap()["status"],
             "dismissed"
         );
         assert!(decide_in(&tx, &store, "origin", id, "accepted").is_err());

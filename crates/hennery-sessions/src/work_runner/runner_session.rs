@@ -111,7 +111,9 @@ pub(super) fn attempts_in(
 ) -> Result<Vec<super::Attempt>> {
     let mut statement = tx.prepare(
         "SELECT a.generation,a.session_id,a.phase,a.checkpoint,coalesce(a.next_check,a.retry_after),a.started_at,a.host_id,a.agent,a.cwd,
-                a.launch_config,e.evidence,e.attach_generation,coalesce(s.configuration_error,o.code,s.failure_reason)
+                a.launch_config,e.evidence,e.attach_generation,coalesce(s.configuration_error,o.code,s.failure_reason),
+                EXISTS(SELECT 1 FROM work_manual_runs m WHERE m.owner_id=a.owner_id
+                   AND m.ticket_id=a.ticket_id AND m.generation=a.generation)
          FROM work_attempts a
          LEFT JOIN session_attach_evidence e ON e.owner_id=a.owner_id AND e.session_id=a.session_id
          LEFT JOIN sessions s ON s.owner_id=a.owner_id AND s.id=a.session_id
@@ -123,6 +125,7 @@ pub(super) fn attempts_in(
     while let Some(r) = rows.next()? {
         attempts.push(super::Attempt {
             generation: r.get(0)?,
+            manual: r.get(13)?,
             session_id: r.get(1)?,
             phase: r.get(2)?,
             checkpoint: r.get(3)?,

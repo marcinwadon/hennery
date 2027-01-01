@@ -1,4 +1,4 @@
-//! Native project intake. Scope is the live binding of a standalone session.
+//! Native project tools. Scope is the live binding of a standalone session.
 //! Import keys and receipts survive the session and never update an existing ticket.
 use super::{Runner, config, runner_in, tools};
 use crate::{
@@ -18,7 +18,10 @@ const MAX_TICKETS: usize = 128;
 const MAX_PAGE: usize = 50;
 
 pub(crate) fn handles(name: &str) -> bool {
-    matches!(name, "work_import" | "work_list_tickets" | "work_list_attempts")
+    matches!(
+        name,
+        "work_import" | "work_list_tickets" | "work_list_attempts" | "work_run_ticket"
+    )
 }
 
 pub(crate) fn discovery() -> Vec<Value> {
@@ -44,10 +47,16 @@ pub(crate) fn discovery() -> Vec<Value> {
     let mut tickets = scope();
     tickets["after"] = json!({"type":"string","maxLength":128});
     tickets["limit"] = json!({"type":"integer","minimum":1,"maximum":MAX_PAGE});
+    tickets["external_key"] = json!({"type":"string","minLength":1,"maxLength":160,
+        "description":"Exact import key. Returns at most one matching ticket with full criteria; omit after."});
     let mut attempts = scope();
     attempts["ticket_id"] = json!({"type":"string","maxLength":128});
     attempts["before"] = json!({"type":"integer","minimum":1});
     attempts["limit"] = tickets["limit"].clone();
+    let mut run = scope();
+    run["ticket_id"] = attempts["ticket_id"].clone();
+    run["expected_version"] = json!({"type":"integer","minimum":1});
+    run["request_key"] = import["request_key"].clone();
     vec![
         tools::tool(
             "work_import",
@@ -57,7 +66,7 @@ pub(crate) fn discovery() -> Vec<Value> {
         ),
         tools::tool(
             "work_list_tickets",
-            "List compact tickets, their dependency IDs, attempt counts and import keys for the current project. Pass next_cursor as after for the next page.",
+            "List compact tickets, their dependency IDs, attempt counts and import keys for the current project. Pass next_cursor as after for the next page. Use external_key for an exact lookup with full criteria.",
             tickets,
             &["project", "expected_runner_revision"],
         ),
@@ -66,6 +75,18 @@ pub(crate) fn discovery() -> Vec<Value> {
             "List attempts for one ticket in the current project. Pass next_cursor as before for the next page.",
             attempts,
             &["project", "expected_runner_revision", "ticket_id"],
+        ),
+        tools::tool(
+            "work_run_ticket",
+            "Request one manual attempt for a paused or queued ticket in the current project as explicitly requested by the operator in this turn. Requires the current runner revision and ticket version. Works when automatic start is off and leaves that setting in place. Retry a request with the same request_key. Use work_list_attempts to check whether the attempt has started.",
+            run,
+            &[
+                "project",
+                "expected_runner_revision",
+                "ticket_id",
+                "expected_version",
+                "request_key",
+            ],
         ),
     ]
 }
@@ -121,6 +142,7 @@ enum Reference {
 struct TicketPage {
     project: String,
     expected_runner_revision: i64,
+    external_key: Option<String>,
     after: Option<String>,
     limit: Option<usize>,
 }
@@ -133,6 +155,16 @@ struct AttemptPage {
     ticket_id: String,
     before: Option<i64>,
     limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunTicket {
+    project: String,
+    expected_runner_revision: i64,
+    ticket_id: String,
+    expected_version: i64,
+    request_key: String,
 }
 
 fn bounded(value: &str, max: usize) -> bool {
@@ -155,7 +187,7 @@ pub(super) fn bound_project(
 }
 
 pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
-    let write = name == "work_import";
+    let write = matches!(name, "work_import" | "work_run_ticket");
     let mut conn = store.conn();
     let tx = if write {
         conn.transaction_with_behavior(TransactionBehavior::Immediate)?
@@ -180,6 +212,24 @@ pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, arg
             let input: AttemptPage = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
             bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
             list_attempts(&tx, store.owner_id(), c.hat_id(), input)?
+        }
+        "work_run_ticket" => {
+            let input: RunTicket = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+            bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
+            tools::operator_turn(&tx, store, &c)?.context("operator_required")?;
+            let actor = format!("session:{}:manual-run", c.session_id());
+            let ticket = super::manual_run::request_in(
+                &tx,
+                store,
+                c.hat_id(),
+                Some(&input.project),
+                &input.ticket_id,
+                input.expected_version,
+                input.expected_runner_revision,
+                &input.request_key,
+                &actor,
+            )?;
+            json!({"project":input.project,"ticket_id":ticket.id,"version":ticket.version,"status":ticket.status})
         }
         _ => anyhow::bail!("invalid_arguments"),
     };
@@ -364,10 +414,17 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
     let TicketPage {
         project,
         expected_runner_revision: _,
+        external_key,
         after,
         limit,
     } = input;
     ensure!(after.as_ref().is_none_or(|id| bounded(id, 128)), "invalid_arguments");
+    ensure!(
+        external_key
+            .as_ref()
+            .is_none_or(|key| bounded(key, 160) && after.is_none()),
+        "invalid_arguments"
+    );
     let limit = page_limit(limit)?;
     let mut statement = tx.prepare(
         "SELECT t.id,t.status,t.version,json_extract(t.body,'$.title'),json_extract(t.body,'$.archived'),
@@ -380,14 +437,23 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
                 (SELECT count(*) FROM work_attempts a WHERE a.owner_id=t.owner_id AND a.ticket_id=t.id),
                 (SELECT count(*) FROM work_ticket_dependencies d JOIN work_tickets dep
                     ON dep.id=d.dependency_id AND dep.owner_id=t.owner_id AND dep.hat_id=t.hat_id
-                 WHERE d.owner_id=t.owner_id AND d.hat_id=t.hat_id AND d.ticket_id=t.id AND dep.status<>'done')
+                 WHERE d.owner_id=t.owner_id AND d.hat_id=t.hat_id AND d.ticket_id=t.id AND dep.status<>'done'),
+                CASE WHEN ?6 IS NOT NULL THEN coalesce(json_extract(t.body,'$.criteria'),'[]') END
          FROM work_tickets t LEFT JOIN work_import_keys k
             ON k.owner_id=t.owner_id AND k.hat_id=t.hat_id AND k.project=t.project AND k.ticket_id=t.id
-         WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.project=?3 AND t.id>?4 ORDER BY t.id LIMIT ?5",
+         WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.project=?3 AND t.id>?4
+            AND (?6 IS NULL OR k.external_key=?6) ORDER BY t.id LIMIT ?5",
     )?;
     let rows = statement
         .query_map(
-            params![owner, hat, project, after.unwrap_or_default(), limit as i64 + 1],
+            params![
+                owner,
+                hat,
+                project,
+                after.unwrap_or_default(),
+                limit as i64 + 1,
+                external_key
+            ],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -401,6 +467,7 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
                     r.get::<_, i64>(8)?,
                     r.get::<_, i64>(9)?,
                     r.get::<_, i64>(10)?,
+                    r.get::<_, Option<String>>(11)?,
                 ))
             },
         )?
@@ -409,19 +476,25 @@ fn list_tickets(tx: &Transaction<'_>, owner: &str, hat: &str, input: TicketPage)
     let tickets = rows
         .into_iter()
         .take(limit)
-        .map(|(id, status, version, title, archived, gate, deps, key, criteria, attempts, blockers)| {
+        .map(|(id, status, version, title, archived, gate, deps, key, criteria, attempts, blockers, detail)| {
             let dependencies: Vec<String> = serde_json::from_str(&deps)?;
-            Ok(
-                json!({"id":id,"status":status,"version":version,"title":title,"archived":archived,
-            "manual_gate":gate,"dependencies":dependencies,"external_key":key,"criterion_count":criteria,"attempt_count":attempts,"blocked_dependency_count":blockers}),
-            )
+            let mut item = json!({"id":id,"status":status,"version":version,"title":title,"archived":archived,
+                "manual_gate":gate,"dependencies":dependencies,"external_key":key,"criterion_count":criteria,"attempt_count":attempts,"blocked_dependency_count":blockers});
+            if let Some(detail) = detail {
+                item["criteria"] = serde_json::from_str(&detail)?;
+            }
+            Ok(item)
         })
         .collect::<Result<Vec<_>>>()?;
-    let total: i64 = tx.query_row(
-        "SELECT count(*) FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3",
-        params![owner, hat, project],
-        |r| r.get(0),
-    )?;
+    let total = if external_key.is_some() {
+        tickets.len() as i64
+    } else {
+        tx.query_row(
+            "SELECT count(*) FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3",
+            params![owner, hat, project],
+            |r| r.get(0),
+        )?
+    };
     Ok(json!({"project":project,"tickets":tickets,"total":total,"next_cursor":next}))
 }
 
@@ -451,7 +524,7 @@ fn list_attempts(tx: &Transaction<'_>, owner: &str, hat: &str, input: AttemptPag
         .into_iter()
         .take(limit)
         .map(|a| {
-            json!({"generation":a.generation,"session_id":a.session_id,"phase":a.phase,
+            json!({"generation":a.generation,"manual":a.manual,"session_id":a.session_id,"phase":a.phase,
             "started_at":a.started_at,"next_check":a.next_check,"launch":a.launch})
         })
         .collect();

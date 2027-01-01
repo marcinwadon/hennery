@@ -524,7 +524,7 @@ async fn handle(
             if serde_json::to_vec(&call.metadata).map_or(true, |bytes| bytes.len() > 16 * 1024) {
                 return rpc_error(id, -32602, StatusCode::BAD_REQUEST);
             }
-            let config_call = work && matches!(call.name.as_str(), "work_config_read" | "work_config_propose");
+            let config_call = work && crate::work_runner::config::handles(&call.name);
             let manual_capture = work && call.name == "work_capture" && call.arguments.contains_key("project");
             let project_call = work && crate::work_runner::project_tools::handles(&call.name);
             let config_scope = config_call || manual_capture || project_call;

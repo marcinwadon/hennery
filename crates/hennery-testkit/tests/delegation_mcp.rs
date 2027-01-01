@@ -1248,9 +1248,11 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
                 "work_capture",
                 "work_config_propose",
                 "work_config_read",
+                "work_config_status",
                 "work_import",
                 "work_list_attempts",
-                "work_list_tickets"
+                "work_list_tickets",
+                "work_run_ticket"
             ]
         );
     }
@@ -1291,6 +1293,35 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
         StatusCode::OK
     );
     let id = proposed["result"]["structuredContent"]["id"].as_str().unwrap();
+    let status = json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"work_config_status","arguments":{"proposal_id":id}}});
+    let pending = rpc(bootstrap_token.clone(), status.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let details = &pending["result"]["structuredContent"];
+    assert_eq!(pending["result"]["isError"], false, "{pending}");
+    assert_eq!(details["id"], id);
+    assert_eq!(details["status"], "pending");
+    assert_eq!(details["project"], "launch");
+    assert_eq!(details["kind"], "runner");
+    assert!(details["created_at"].is_i64());
+    assert_eq!(details.as_object().unwrap().len(), 5);
+    h.state
+        .store
+        .ingest(
+            "neighbor",
+            1,
+            &hennery_proto::frames::SessionBody::session_started("r", "neighbor"),
+        )
+        .unwrap();
+    let other = rpc(neighbor.clone(), status.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(other["result"]["structuredContent"]["code"], "not_found");
+    assert!(other["result"]["structuredContent"].get("id").is_none());
     let password = h
         .state
         .operator
@@ -1324,6 +1355,32 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
     assert_eq!(captured["result"]["isError"], false, "{captured}");
     assert_eq!(captured["result"]["structuredContent"]["project"], "launch");
     assert_ne!(rpc(neighbor, capture_checklist.clone()).await.status(), StatusCode::OK);
+    use hennery_proto::frames::{SessionBody, TurnOutcome};
+    for (n, fact) in [
+        SessionBody::TurnStarted {
+            turn_id: "setup-turn".into(),
+            request_id: "setup-turn".into(),
+        },
+        SessionBody::TurnEnded {
+            turn_id: "setup-turn".into(),
+            outcome: TurnOutcome::Failed,
+            error: None,
+            usage: None,
+            stop_reason: None,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.state.store.ingest("unrelated", n as u64 + 2, fact).unwrap();
+    }
+    let decided = rpc(bootstrap_token.clone(), status)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(decided["result"]["isError"], false, "{decided}");
+    assert_eq!(decided["result"]["structuredContent"]["status"], "accepted");
     conn.execute(
         "UPDATE work_runners SET enabled=0 WHERE owner_id=?1 AND hat_id=?2 AND project='launch'",
         [h.state.store.owner_id(), &h.hat],
@@ -1725,14 +1782,20 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
             .unwrap()["result"]
             .clone()
     };
-    let key = |n: usize| format!("LOCAL-{n:03}");
+    let key = |n: usize| {
+        if n == 41 {
+            "MIX-001".to_owned()
+        } else {
+            format!("LOCAL-{n:03}")
+        }
+    };
     let tickets: Vec<Value> = (0..42)
         .map(|n| {
             let mut deps = Vec::new();
-            if n > 0 {
+            if n > 0 && n != 41 {
                 deps.push(json!({"key":key(n-1)}));
             }
-            if (2..10).contains(&n) {
+            if (2..=10).contains(&n) {
                 deps.push(json!({"key":key(n-2)}));
             }
             let criteria: Vec<_> = (0..if n < 35 { 2 } else { 1 })
@@ -1878,6 +1941,18 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
             .iter()
             .all(|t| t["attempt_count"] == 0 && t["status"] == "paused")
     );
+    assert!(listed.iter().all(|t| t.get("criteria").is_none()));
+    let exact = rpc(
+        &token,
+        "work_list_tickets",
+        json!({"project":"local","expected_runner_revision":2,"external_key":"MIX-001"}),
+    )
+    .await;
+    let exact = &exact["structuredContent"];
+    assert_eq!(exact["total"], 1);
+    assert!(exact["next_cursor"].is_null());
+    assert_eq!(exact["tickets"][0]["id"], ids["MIX-001"]);
+    assert_eq!(exact["tickets"][0]["criteria"][0]["text"], "Verify item 41 criterion 0");
     let first = ids[key(0)].as_str().unwrap();
     let second = ids[key(1)].as_str().unwrap();
     let attempts = rpc(
@@ -2031,7 +2106,7 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     )
     .unwrap();
     let foreign_token = attach("foreign-intake", other, &foreign.id);
-    let list_args = json!({"project":"local","expected_runner_revision":2});
+    let list_args = json!({"project":"local","expected_runner_revision":2,"external_key":"MIX-001"});
     assert_eq!(
         rpc(&foreign_token, "work_list_tickets", list_args).await["structuredContent"]["total"],
         0
@@ -2044,10 +2119,314 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     .await;
     assert_eq!(attempts["structuredContent"]["code"], "not_found");
     assert_eq!(counts(), (44, 43, 2, 0));
+
+    // The enabled switch stays off while one explicit manual request enters the
+    // existing scheduler. An ordinary queued ticket in the same project waits.
+    let queued = h
+        .state
+        .store
+        .create_ticket(
+            &h.hat,
+            "operator",
+            &serde_json::from_value(json!({
+                "project":"local","request_key":"ordinary-queued","title":"Wait in the ordinary queue"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(queued.status, "queued");
+    let chosen = ids["MIX-001"].as_str().unwrap();
+    let operator = attach("manual-operator", local, &h.hat);
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "manual-operator",
+                "manual-run-request",
+                &[json!({"type":"text","text":"Run only MIX-001 once. Keep automatic start off."})]
+            )
+            .unwrap()
+    );
+    let request = |ticket_id: &str, request_key: &str| {
+        json!({"project":"local","expected_runner_revision":2,
+            "ticket_id":ticket_id,"expected_version":1,"request_key":request_key})
+    };
+    let run = request(chosen, "run-mix-001");
+    let mut wrong_project = run.clone();
+    wrong_project["project"] = json!("other");
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", wrong_project).await["structuredContent"]["code"],
+        "not_found"
+    );
+    let foreign_result = rpc(&foreign_token, "work_run_ticket", run.clone()).await;
+    assert_eq!(foreign_result["structuredContent"]["code"], "operator_required");
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "foreign-intake",
+                "foreign-manual-run",
+                &[json!({"type":"text","text":"Run the selected ticket in this project."})]
+            )
+            .unwrap()
+    );
+    assert!(matches!(
+        rpc(&foreign_token, "work_run_ticket", run.clone()).await["structuredContent"]["code"].as_str(),
+        Some("not_found" | "ticket_not_found")
+    ));
+    let mut stale = run.clone();
+    stale["expected_runner_revision"] = json!(1);
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", stale).await["structuredContent"]["code"],
+        "work_runner_revision"
+    );
+    let mut stale_ticket = run.clone();
+    stale_ticket["expected_version"] = json!(2);
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", stale_ticket).await["structuredContent"]["code"],
+        "version_conflict"
+    );
+    // The same attached token and text have less authority in an external
+    // client's turn. Set the origin as a synthetic fixture, then use HTTP MCP.
+    conn.execute(
+        "UPDATE turns SET input_origin=?1 WHERE owner_id=?2 AND session_id='replay' AND turn_id='replay-turn'",
+        rusqlite::params![json!({"kind":"external_client","client_id":"test-client","operation_id":"test-operation","inbox_worker":false}).to_string(), owner],
+    )
+    .unwrap();
+    assert_eq!(
+        rpc(&sibling, "work_run_ticket", run.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
+    let mut gate_run = request(second, "try-go");
+    gate_run["expected_version"] = json!(next.version);
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", gate_run).await["structuredContent"]["code"],
+        "work_manual_gate"
+    );
+    let blocked_id = ids[key(40)].as_str().unwrap();
+    let mut blocked_run = request(blocked_id, "try-blocked");
+    blocked_run["expected_version"] = json!(h.state.store.get_ticket(&h.hat, blocked_id).unwrap().version);
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", blocked_run).await["structuredContent"]["code"],
+        "work_manual_prerequisites"
+    );
+    assert_eq!(counts(), (45, 43, 2, 0));
+    let accepted = rpc(&operator, "work_run_ticket", run.clone()).await;
+    assert_eq!(accepted["isError"], false, "{accepted}");
+    let accepted = &accepted["structuredContent"];
+    assert_eq!(accepted["ticket_id"], chosen);
+    assert_eq!(accepted["status"], "queued");
+    let receipt = rpc(&operator, "work_run_ticket", run.clone()).await;
+    assert_eq!(&receipt["structuredContent"], accepted);
+    let mut duplicate = request(chosen, "double-tap");
+    duplicate["expected_version"] = accepted["version"].clone();
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", duplicate).await["structuredContent"]["code"],
+        "work_manual_pending"
+    );
+    let mut collision = request(&queued.id, "run-mix-001");
+    collision["expected_version"] = json!(queued.version);
+    assert_eq!(
+        rpc(&operator, "work_run_ticket", collision).await["structuredContent"]["code"],
+        "ticket_request_conflict"
+    );
+
+    let (sender, _frames) = tokio::sync::mpsc::unbounded_channel();
+    let registration = h
+        .state
+        .hub
+        .register(
+            "host",
+            sender,
+            Capabilities(vec![Capability::McpServers, Capability::ResolvePath]),
+            AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
+        )
+        .unwrap();
+    hennery_sessions::work_runner::start(&h.state);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(counts(), (45, 43, 2, 0), "reconnecting host is not ready");
+    h.state.hub.mark_ready("host", registration.conn_id);
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let got = rpc(
+                &token,
+                "work_list_attempts",
+                json!({"project":"local","ticket_id":chosen,"expected_runner_revision":2}),
+            )
+            .await;
+            assert_eq!(got["isError"], false, "{got}");
+            if got["structuredContent"]["total"] == 1 {
+                assert_eq!(got["structuredContent"]["attempts"][0]["generation"], 1);
+                assert_eq!(got["structuredContent"]["attempts"][0]["manual"], true);
+                break;
+            }
+            assert_eq!(got["structuredContent"]["total"], 0);
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let receipt = rpc(&operator, "work_run_ticket", run).await;
+    assert_eq!(&receipt["structuredContent"], accepted);
+    let tickets = rpc(
+        &token,
+        "work_list_tickets",
+        json!({
+            "project":"local","expected_runner_revision":2,"limit":50
+        }),
+    )
+    .await;
+    let tickets = tickets["structuredContent"]["tickets"].as_array().unwrap();
+    assert_eq!(tickets.len(), 43);
+    assert!(
+        tickets
+            .iter()
+            .filter(|ticket| ticket["id"] != chosen)
+            .all(|ticket| ticket["attempt_count"] == 0)
+    );
+    assert_eq!(counts(), (45, 43, 2, 1));
+    let runner = rpc(&token, "work_config_read", json!({"project":"local"})).await;
+    assert_eq!(runner["structuredContent"]["runner"]["enabled"], false);
+    assert_eq!(runner["structuredContent"]["runner"]["revision"], 2);
+    h.state.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn operator_can_queue_a_single_manual_run_through_work_rest() {
+    let h = Harness::new().await;
+    let base = h.url.trim_end_matches("/mcp/builtin/hennery");
+    let browser = Client::new();
+    let password = h
+        .state
+        .operator
+        .verify_password("correct horse battery")
+        .unwrap()
+        .unwrap();
+    let cookie = h
+        .state
+        .operator
+        .open_session("test", &password, unix_now())
+        .unwrap()
+        .unwrap();
+    let request = |method, path: &str| {
+        browser
+            .request(method, format!("{base}{path}"))
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+    };
+    let runner = request(
+        reqwest::Method::PUT,
+        &format!("/api/hats/{}/work/runner?project=local", h.hat),
+    )
+    .json(&json!({"host_id":"host","agent":"claude","cwd":"/project","enabled":false,"concurrency":1,"revision":0}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(runner["revision"], 1);
+    let tickets = format!("/api/hats/{}/tickets", h.hat);
+    let ticket = request(reqwest::Method::POST, &tickets)
+        .json(&json!({"project":"local","title":"Synthetic ticket","request_key":"create"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let id = ticket["id"].as_str().unwrap();
+    let paused = request(reqwest::Method::PATCH, &format!("{tickets}/{id}"))
+        .json(&json!({"expected_version":ticket["version"],"request_key":"pause","status":"paused","next_action":"Review before starting"}))
+        .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
+    let work = format!("/api/hats/{}/work/tickets/{id}", h.hat);
+    let run_path = format!("{work}/run");
+    let execution = format!("{work}/execution");
+    let body =
+        json!({"expected_version":paused["version"],"runner_revision":runner["revision"],"request_key":"manual"});
+    let unauthenticated = browser
+        .post(format!("{base}{run_path}"))
+        .header("origin", ORIGIN)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+    let hennery_kernel::hats::HatChange::Done(other) = h.state.hosts.create_hat("Other", None, unix_now()).unwrap()
+    else {
+        panic!("failed to create the second hat")
+    };
+    let wrong_hat = request(
+        reqwest::Method::POST,
+        &format!("/api/hats/{}/work/tickets/{id}/run", other.id),
+    )
+    .json(&body)
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(wrong_hat.status(), StatusCode::NOT_FOUND);
+    let mut stale = body.clone();
+    stale["runner_revision"] = json!(2);
+    let conflict = request(reqwest::Method::POST, &run_path)
+        .json(&stale)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    let read = async || {
+        request(reqwest::Method::GET, &execution)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let before = read().await;
+    assert_eq!(before["enabled"], false);
+    assert_eq!(before["runner_revision"], 1);
+    assert!(before["manual_run"].is_null());
+    assert!(before["manual_run_blocker"].is_null());
+    let run = async || {
+        request(reqwest::Method::POST, &run_path)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()
+    };
+    let queued = run().await;
+    assert_eq!(queued["status"], "queued");
+    assert_eq!(run().await, queued);
+    let after = read().await;
+    assert_eq!(after["enabled"], false);
+    assert_eq!(after["runner_revision"], 1);
+    assert_eq!(after["manual_run"]["state"], "queued");
+    assert!(after["manual_run"]["generation"].is_null());
+    assert_eq!(after["attempts"], json!([]));
 }
 
 #[tokio::test]
 async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
+    assert_work_launch_uses_approved_and_confirmed_config(false).await;
+}
+
+#[tokio::test]
+async fn native_work_manual_run_uses_confirmed_full_access_with_autostart_off() {
+    assert_work_launch_uses_approved_and_confirmed_config(true).await;
+}
+
+async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
     use hennery_proto::{
         delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
         frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig},
@@ -2123,10 +2502,11 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
     for (project, mode) in [("explicit", "agent-full-access"), ("unoffered", "unavailable-mode")] {
         let cwd = h._dir.path().join(project);
         std::fs::create_dir(&cwd).unwrap();
+        let enabled = !manual || project != "explicit";
         let runtime = json!({"model":"test-model","mode":mode,"effort":{"axis":"reasoning_effort","value":"high"}});
         let proposal = rpc(&h.token,"work_config_propose",json!({
             "project":project,"request_key":project,"kind":"runner",
-            "config":{"revision":0,"host_id":"host","cwd":cwd,"agent":"codex","enabled":true,"concurrency":1,"session_config":runtime}
+            "config":{"revision":0,"host_id":"host","cwd":cwd,"agent":"codex","enabled":enabled,"concurrency":1,"session_config":runtime}
         })).await;
         assert_eq!(proposal["isError"], false, "{proposal}");
         let id = proposal["structuredContent"]["id"].as_str().unwrap();
@@ -2158,12 +2538,68 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
         assert_eq!(approved.status(), StatusCode::OK, "{}", approved.text().await.unwrap());
         let settings = rpc(&h.token, "work_config_read", json!({"project":project})).await;
         assert_eq!(settings["structuredContent"]["runner"]["session_config"], runtime);
+        assert_eq!(settings["structuredContent"]["runner"]["enabled"], enabled);
         let create = serde_json::from_value(json!({"project":project,"title":project,"request_key":project})).unwrap();
         let ticket = h.state.store.create_ticket(&h.hat, "operator", &create).unwrap();
         tickets.push((ticket.id, cwd));
     }
     let good = &tickets[0].0;
     let bad = &tickets[1].0;
+    let verifier = h
+        .state
+        .store
+        .create_session_with_mcp(
+            "verifier",
+            "host",
+            "codex",
+            tickets[0].1.to_str().unwrap(),
+            &h.hat,
+            None,
+            McpContext {
+                source_policy: false,
+                native_sources: false,
+                capable: true,
+                isolation: McpIsolation::None,
+                rules_name_other_hats: false,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .servers
+        .into_iter()
+        .find_map(|s| match s {
+            McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+            }
+            _ => None,
+        })
+        .unwrap();
+    h.state
+        .store
+        .ingest("verifier", 1, &SessionBody::session_started("r", "verify-work"))
+        .unwrap();
+    if manual {
+        assert!(
+            h.state
+                .store
+                .open_turn(
+                    "verifier",
+                    "manual-full-access",
+                    &[json!({"type":"text","text":"Run the explicit ticket with its approved project settings."})]
+                )
+                .unwrap()
+        );
+        let requested = rpc(
+            &verifier,
+            "work_run_ticket",
+            json!({
+                "project":"explicit","expected_runner_revision":1,"ticket_id":good,
+                "expected_version":1,"request_key":"manual-full-access"
+            }),
+        )
+        .await;
+        assert_eq!(requested["isError"], false, "{requested}");
+    }
     let options = vec![
         json!({"type":"select","id":"model","category":"model","currentValue":"other-model","options":[{"value":"test-model"},{"value":"other-model"}]}),
         json!({"type":"select","id":"mode","category":"mode","currentValue":"workspace-write","options":[{"value":"workspace-write"},{"value":"agent-full-access"}]}),
@@ -2203,34 +2639,46 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
         h.state.hub.probe_reply("host", registered.conn_id, response);
     };
     hennery_sessions::work_runner::start(&h.state);
-    let (session, request, generation, config) = tokio::time::timeout(std::time::Duration::from_secs(12), async {
-        loop {
-            let frame = frames.recv().await.unwrap();
-            if let CollectorFrame::DelegatedAttach {
-                session_id,
-                request_id,
-                config,
-                attach_generation,
-                agent,
-                cwd,
-                operator_initiated,
-                ..
-            } = frame
-            {
-                assert!(!operator_initiated, "Work keeps the workspace root fence");
-                assert_eq!(agent, "codex");
-                assert_eq!(
+    let (session, request, generation, config, worker_token) =
+        tokio::time::timeout(std::time::Duration::from_secs(12), async {
+            loop {
+                let frame = frames.recv().await.unwrap();
+                if let CollectorFrame::DelegatedAttach {
+                    session_id,
+                    request_id,
+                    config,
+                    attach_generation,
+                    agent,
                     cwd,
-                    tickets[0].1.to_str().unwrap(),
-                    "Unconfirmed modes must never attach"
-                );
-                break (session_id, request_id, attach_generation, config);
+                    operator_initiated,
+                    mcp,
+                    ..
+                } = frame
+                {
+                    assert!(!operator_initiated, "Work keeps the workspace root fence");
+                    assert_eq!(agent, "codex");
+                    assert_eq!(
+                        cwd,
+                        tickets[0].1.to_str().unwrap(),
+                        "Unconfirmed modes must never attach"
+                    );
+                    let worker_token = mcp
+                        .mcp_servers
+                        .into_iter()
+                        .find_map(|server| match server {
+                            McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                                Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+                            }
+                            _ => None,
+                        })
+                        .expect("Work is delivered even when automatic start is off");
+                    break (session_id, request_id, attach_generation, config, worker_token);
+                }
+                reply(frame);
             }
-            reply(frame);
-        }
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
     let attempt: String = conn
         .query_row(
             "SELECT ticket_id FROM work_attempts WHERE session_id=?1",
@@ -2330,39 +2778,13 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
         succeeded["attempts"][0]["launch"]["actual"]["mode"],
         "agent-full-access"
     );
-    let verifier = h
-        .state
-        .store
-        .create_session_with_mcp(
-            "verifier",
-            "host",
-            "codex",
-            tickets[0].1.to_str().unwrap(),
-            &h.hat,
-            None,
-            McpContext {
-                source_policy: false,
-                native_sources: false,
-                capable: true,
-                isolation: McpIsolation::None,
-                rules_name_other_hats: false,
-            },
-        )
-        .unwrap()
-        .unwrap()
-        .servers
-        .into_iter()
-        .find_map(|s| match s {
-            McpServer::Http { name, headers, .. } if name == "hennery_work" => {
-                Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
-            }
-            _ => None,
-        })
-        .unwrap();
-    h.state
-        .store
-        .ingest("verifier", 1, &SessionBody::session_started("r", "verify-work"))
-        .unwrap();
+    let current = rpc(&worker_token, "work_current", json!({})).await;
+    assert_eq!(current["isError"], false, "{current}");
+    assert_eq!(current["structuredContent"]["ticket"]["id"], *good);
+    if manual {
+        assert_eq!(succeeded["enabled"], false);
+        assert_eq!(succeeded["manual_run"]["state"], "running");
+    }
     let attempts = rpc(
         &verifier,
         "work_list_attempts",
@@ -2372,6 +2794,8 @@ async fn native_work_runner_uses_only_operator_approved_and_confirmed_config() {
     )
     .await;
     assert_eq!(attempts["structuredContent"]["total"], 1, "{attempts}");
+    assert_eq!(attempts["structuredContent"]["attempts"][0]["generation"], 1);
+    assert_eq!(attempts["structuredContent"]["attempts"][0]["manual"], manual);
     assert_eq!(
         attempts["structuredContent"]["attempts"][0]["launch"]["confirmed"],
         true

@@ -56,6 +56,8 @@ fn the_binary_of_0_18_0_opens_a_database_with_the_whole_new_schema() {
     assert!(versions.contains_key("launcher"), "{versions:?}");
     assert!(versions.contains_key("hat_hosts"), "{versions:?}");
     assert!(versions.contains_key("work_projects"), "{versions:?}");
+    assert_eq!(versions.get("work_manual_runs"), Some(&1));
+    db::migrate_component(&mut conn, "work_projects", &gate(2)).unwrap();
 
     // The gates of 0.18.0 pass and leave the newer components alone.
     db::migrate_component(&mut conn, "kernel", &gate(KERNEL_0_18_0)).unwrap();

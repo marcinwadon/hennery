@@ -645,7 +645,7 @@ it('adds and replaces instructions for the next round and can start a paused tic
   await screen.findByText('No instructions yet. The next session follows the ticket and its last checkpoint.')
   await userEvent.click(screen.getByRole('button', { name: 'Add instruction' }))
   await userEvent.type(screen.getByLabelText('Instruction'), 'Use the staging database')
-  await userEvent.click(screen.getByLabelText('Start the next round now'))
+  await userEvent.click(screen.getByLabelText('Queue the next round'))
   await userEvent.click(screen.getByRole('button', { name: 'Add to next round' }))
   // A controlled textarea's text content is its value, so the typed text
   // matches the field until the answer takes it down: the list's entry is
@@ -697,6 +697,7 @@ it('records manual GO through the operator action with a verification note', asy
   const go = base + '/work/tickets/ticket-1/go'
   const server = open('ticket=ticket-1', {
     ['GET ' + base + '/tickets/ticket-1']: () => json(200, gate),
+    ['GET ' + base + '/work/tickets/ticket-1/execution']: json(200, { enabled: false, runner_revision: 4, attempts: [], question: null }),
     ['POST ' + go]: () => {
       gate = { ...gate, version: gate.version + 1, status: 'done', result: 'GO' }
       return json(200, gate)
@@ -704,12 +705,81 @@ it('records manual GO through the operator action with a verification note', asy
   })
   await userEvent.click(await screen.findByRole('button', { name: 'Review GO' }))
   expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
   const form = screen.getByRole('form', { name: 'Approve GO' })
   expect(within(form).getByRole('button', { name: 'Approve GO' })).toBeDisabled()
   await userEvent.type(within(form).getByLabelText('Verification note'), 'Validated the rollback plan')
   await userEvent.click(within(form).getByRole('button', { name: 'Approve GO' }))
   await waitFor(() => expect(server.sent.find(r => r.method === 'POST' && r.path === go)?.body)
     .toMatchObject({ expected_version: ticket.version, note: 'Validated the rollback plan' }))
+})
+
+it('requests and stops a single manual run while autostart is off', async () => {
+  const exec = base + '/work/tickets/ticket-1'
+  const item = base + '/tickets/ticket-1'
+  let current: Ticket = { ...ticket, status: 'paused' }
+  let manualRun: { state: 'queued' | 'running'; generation?: number } | null = null
+  let requests = 0
+  const server = open('ticket=ticket-1', {
+    ['GET ' + item]: () => json(200, current),
+    ['GET ' + exec + '/execution']: () => json(200, {
+      enabled: false, runner_revision: 4, attempts: [], manual_run: manualRun, question: null,
+      reason: manualRun?.state === 'queued' ? 'Waiting for the configured host to reconnect' : null,
+    }),
+    ['POST ' + exec + '/run']: () => {
+      if (++requests === 1) return json(503, { code: 'unavailable', message: 'Retry later' })
+      current = { ...current, status: 'queued', version: 4 }
+      manualRun = { state: 'queued' }
+      return json(200, current)
+    },
+    ['PATCH ' + item]: () => {
+      current = { ...current, status: 'paused', version: 6 }
+      manualRun = null
+      return json(200, current)
+    },
+  })
+
+  await pick('Run now')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Retry later')
+  await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
+  expect(await screen.findByText('Manual run queued')).toBeVisible()
+  expect(screen.getByText('Waiting for the configured host to reconnect')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
+  const runs = server.sent.filter((r) => r.method === 'POST' && r.path === exec + '/run')
+  expect(runs.map((r) => r.body)).toEqual([
+    { expected_version: 3, runner_revision: 4, request_key: expect.any(String) },
+    runs[0].body,
+  ])
+  expect(server.sent.some((r) => r.method === 'PUT')).toBe(false)
+
+  current = { ...current, status: 'working', version: 5 }
+  manualRun = { state: 'running', generation: 1 }
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(await screen.findByText('Manual run in progress')).toBeVisible()
+  expect(screen.queryByText('Automatic execution is disabled.')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: /^Stop$/ }))
+  const form = screen.getByRole('form', { name: 'Stop manual run' })
+  await userEvent.type(within(form).getByLabelText('Reason or next move'), 'Stop this attempt')
+  await userEvent.click(within(form).getByRole('button', { name: 'Confirm' }))
+  await waitFor(() => expect(server.sent.find((r) => r.method === 'PATCH' && r.path === item)?.body).toMatchObject({
+    expected_version: 5, status: 'paused', next_action: 'Stop this attempt', request_key: expect.any(String),
+  }))
+})
+
+it('explains why a paused ticket cannot run when a dependency still needs its GO', async () => {
+  open('ticket=ticket-1', {
+    ['GET ' + base + '/tickets/ticket-1']: json(200, {
+      ...ticket, status: 'paused', dependencies: ['gate'],
+      dependency_blockers: [{ id: 'gate', title: 'Review prerequisite', status: 'paused' }],
+    }),
+    ['GET ' + base + '/work/tickets/ticket-1/execution']: json(200, {
+      enabled: false, runner_revision: 4, manual_run_blocker: 'Waiting for prerequisites', attempts: [], question: null,
+    }),
+  })
+  expect(await screen.findByText('Waiting for Review prerequisite.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(screen.queryByRole('menuitem', { name: 'Run now' })).toBeNull()
 })
 
 it('saves project-scoped Codex settings selected from the host catalog', async () => {

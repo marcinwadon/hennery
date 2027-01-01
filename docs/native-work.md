@@ -88,9 +88,11 @@ Call `work_list_tickets` with `project`, `expected_runner_revision`, and optiona
 records with status, external key, in-project dependency IDs and counts of blocked dependencies, criteria and
 attempts. Dependencies in another project contribute to the blocked count
 without exposing their IDs. Pass `next_cursor` as `after` until it is null.
+For an exact import-key lookup, pass `external_key` and omit `after`. The
+response includes at most one matching ticket and its full acceptance criteria.
 `work_list_attempts` takes the same project and revision plus `ticket_id`,
 optional `limit` and `before` (pass its numeric `next_cursor`).
-It returns only attempts for that project's ticket. Reads require the same
+It returns only attempts for that project's ticket and flags manual attempts. Reads require the same
 project binding and can run outside an open operator turn. Counts and pages
 reflect current state.
 
@@ -104,6 +106,38 @@ Each successor still needs its own release if paused. The browser uses
 `POST /api/hats/{hat}/work/tickets/{id}/go` with `expected_version`,
 `request_key`, and `note`. Session tools have no GO action.
 
+### Start one ticket manually
+
+Open a paused or queued ticket and select **Run now** on the card or in
+**More actions**. The project still needs a configured host, folder and agent.
+With **Start work automatically** off, only explicitly requested tickets run.
+**Resume** and **Queue the next round** put a ticket in the regular queue.
+A manual GO gate requires its own approval.
+
+Hennery queues the manual request if the host is offline or the project is
+at capacity. Manual requests share the project's concurrency limit and are
+selected in request order ahead of automatic work. An unresolved dependency
+or external effect must be addressed before requesting execution. A ticket
+edit or changes to the runner's host, folder, agent or runtime settings void
+a queued manual request. Review the current state before requesting it again.
+
+Each request authorizes one attempt with the project's approved runtime
+settings. Turning autostart off leaves the manual attempt running. Use
+**Stop** to pause the ticket and stop its attempt or withdraw its queued
+request. The existing stop fence applies before any replacement attempt.
+With autostart off, retry a failed manual attempt with a new **Run now**
+after resolving any blocker.
+
+The browser sends `POST /api/hats/{hat}/work/tickets/{id}/run` with
+`expected_version`, `runner_revision` and `request_key`. The current
+request state and generation are available on the ticket's `execution` read.
+Native Work MCP exposes the same operation as `work_run_ticket` with
+`project`, `expected_runner_revision`, `ticket_id`, `expected_version` and
+`request_key`. It requires the same scoped session binding and an authenticated
+open operator turn as import. A repeat with the same key and payload
+returns the original receipt. Use `work_list_attempts` to see the generation
+and whether the attempt was started manually.
+
 ### Set the runner's model, mode and effort
 
 In **Project rules**, choose the host, agent and folder. Select **Load runtime
@@ -116,6 +150,10 @@ the hat, host or global defaults.
 A standalone session may propose the same settings through `work_config_propose`
 with `kind: "runner"`. Use the live revision and the full runner configuration.
 The operator must review and apply the proposal in the conversation.
+From the same active session, pass the returned ID to
+`work_config_status({"proposal_id": "..."})` to read `pending`, `accepted`
+or `dismissed`. Status reads require the session's current Work grant. They
+remain available between turns and return decision metadata.
 
 ```json
 {
@@ -155,6 +193,9 @@ substituting another model, mode or effort. Review the attempt under
 `launch.requested`, `launch.actual`, `launch.confirmed` and `launch.error`.
 The original host workspace-root and hat checks still apply to Work launches.
 
+The [external client access plan](plans/2027-01-01-native-work-client-access.md)
+covers project consent, approval handoffs and additional readback.
+
 ## Follow an assignment
 
 The ticket links to its attempts. If a session ends before reporting completion, the collector reconciles the recorded session state with the assignment. A successor reads the ticket and its checkpoints. If the worker has recorded the start of an external action whose outcome is unknown, the ticket asks for verification before retry. Use **Needs you** to answer questions. If a ticket asks again and the displayed previous answer still applies, choose **Resume with previous answer**. Hennery records which answer you reused and queues the ticket again. Pausing the ticket or disabling a project runner suspends new execution. Keep the collector and a compatible host available for automatic progress.
@@ -163,7 +204,7 @@ A waiting ticket records its condition and next check. A source change can wake 
 
 ## Steer or remove a ticket
 
-Use **Instructions for the next round** on an open ticket to direct the worker without pausing it. **Add to next round** appends to the current instructions; **Replace instructions** supersedes all earlier ones. The next session receives them with the ticket and follows them over earlier next steps and checkpoints. A session that is already working picks them up at its next report. For a waiting or paused ticket, select **Start the next round now** to queue it immediately. The ticket history keeps every instruction.
+Use **Instructions for the next round** on an open ticket to direct the worker without pausing it. **Add to next round** appends to the current instructions; **Replace instructions** supersedes all earlier ones. The next session receives them with the ticket and follows them over earlier next steps and checkpoints. A session that is already working picks them up at its next report. For a waiting or paused ticket, select **Queue the next round** to queue it immediately. The ticket history keeps every instruction.
 
 **Delete ticket** removes a ticket with its history, checkpoints and instructions. It is refused while a session is working on the ticket, or while child tickets or dependencies refer to it. A Work rule does not recreate a ticket for a source object whose ticket was deleted. Linking that object to a ticket again resumes tracking.
 

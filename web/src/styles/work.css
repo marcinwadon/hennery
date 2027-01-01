@@ -113,6 +113,7 @@
 .sbar > div:nth-child(2) { flex:1; min-width:0; }
 .sbar strong { display:block; font:500 14px/20px var(--font-display); color:var(--hn-fg-1); }
 .sbar strong .work-markdown, .sbar span .work-markdown { display:inline; }
+.sbar .wk-run-reason { display:block; }
 .sbar-working { background:var(--st-run-bg); }
 .sbar-working > svg { color:var(--st-run-fg); }
 .sbar > div:last-child { display:flex; gap:8px; flex:none; }

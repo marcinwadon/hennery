@@ -307,6 +307,14 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_import_duplicate",
         "work_import_manifest",
         "work_runner_revision",
+        "work_manual_gate",
+        "work_manual_state",
+        "work_manual_prerequisites",
+        "work_manual_pending",
+        "work_manual_runner",
+        "ticket_active",
+        "effect_uncertain",
+        "source_hat",
         "ticket_dependency_cycle",
         "ticket_not_found",
         "invalid_ticket",
@@ -403,6 +411,20 @@ pub fn error_message(error: &anyhow::Error) -> String {
         }
         "work_request_url" => Some("Use the exact source URL in the current operator request."),
         "work_runner_revision" => Some("Read the latest runner revision with work_config_read and retry."),
+        "work_manual_gate" => Some("A manual GO gate requires the operator's Approve GO action."),
+        "work_manual_state" => Some("Request a manual run for a paused or queued ticket."),
+        "work_manual_prerequisites" => {
+            Some("Review prerequisites, parent state, and external handoffs before retrying.")
+        }
+        "work_manual_pending" => {
+            Some("This ticket already has a manual run request. Read its attempts before retrying.")
+        }
+        "work_manual_runner" => Some("Configure the project's host, agent, and folder before requesting a run."),
+        "ticket_active" => {
+            Some("Wait for the existing attempt to finish or explicitly stop it before requesting a new run.")
+        }
+        "effect_uncertain" => Some("Review and resolve the previous external action before requesting a new run."),
+        "source_hat" => Some("The project's runner folder must resolve to this hat."),
         "work_import_manifest" => Some("Provide 1 to 128 tickets with stable external keys and paused initial status."),
         "work_import_duplicate" => Some("Remove duplicate ticket keys or repeated dependencies."),
         "work_import_dependency" => Some("A dependency is missing from this project and the supplied manifest."),

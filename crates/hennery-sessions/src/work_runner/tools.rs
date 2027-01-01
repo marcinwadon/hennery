@@ -19,7 +19,9 @@ fn access(
 ) -> Result<(SessionToolContext, String)> {
     let c = store.file_tool_context_in(tx, identity, write)?.context("not_found")?;
     let project=tx.query_row("SELECT g.project FROM work_session_grants g JOIN work_runners r ON r.owner_id=g.owner_id AND r.hat_id=g.hat_id AND r.project=g.project
-        WHERE g.owner_id=?1 AND g.hat_id=?2 AND g.session_id=?3 AND r.enabled=1 AND r.host_id=?4 AND r.agent=?5 AND r.cwd=?6",
+        WHERE g.owner_id=?1 AND g.hat_id=?2 AND g.session_id=?3 AND r.host_id=?4 AND r.agent=?5 AND r.cwd=?6
+        AND ((r.enabled=1 AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.owner_id=g.owner_id AND a.session_id=g.session_id))
+            OR EXISTS(SELECT 1 FROM work_attempt_runner_access a WHERE a.owner_id=g.owner_id AND a.session_id=g.session_id AND a.hat_id=g.hat_id AND a.project=g.project))",
         params![store.owner_id(),c.hat_id(),c.session_id(),c.host_id(),c.agent(),c.canonical_cwd()],|r|r.get(0)).optional()?.context("not_found")?;
     ensure!(
         crate::delegation_runtime::same_hat_in(tx, store.owner_id(), c.host_id(), c.hat_id(), c.canonical_cwd())?,
@@ -145,7 +147,7 @@ struct Link {
 fn bound(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext) -> Result<Ticket> {
     let id: String = tx
         .query_row(
-            "SELECT ticket_id FROM work_active_assignments WHERE owner_id=?1 AND session_id=?2",
+            "SELECT ticket_id FROM work_current_assignments WHERE owner_id=?1 AND session_id=?2",
             params![store.owner_id(), c.session_id()],
             |r| r.get(0),
         )

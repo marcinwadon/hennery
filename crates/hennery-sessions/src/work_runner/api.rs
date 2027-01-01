@@ -1,4 +1,4 @@
-use super::{Runner, runner_in};
+use super::{Runner, manual_run, runner_in};
 use crate::{
     AppState,
     api::{error, internal},
@@ -32,6 +32,7 @@ pub fn router(state: AppState) -> Router {
             get(read_runner).put(write_runner.layer(middleware::from_fn(auth::require_step_up))),
         )
         .route("/api/hats/{hat}/work/tickets/{id}/execution", get(read_execution))
+        .route("/api/hats/{hat}/work/tickets/{id}/run", post(run_manually))
         .route("/api/hats/{hat}/work/tickets/{id}", axum::routing::delete(delete))
         .route("/api/hats/{hat}/work/tickets/{id}/answer", post(answer))
         .route("/api/hats/{hat}/work/tickets/{id}/instruction", post(instruct))
@@ -60,6 +61,7 @@ pub(super) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
             | "tracked_repository"
             | "ticket_conflict"
             | "ticket_request_conflict"
+            | "work_runner_revision"
             | "conflict" => error(StatusCode::CONFLICT, "work_conflict", "Work changed; reload and review"),
             "ticket_closed" => error(
                 StatusCode::CONFLICT,
@@ -111,9 +113,45 @@ pub(super) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
                 "hat_mismatch",
                 "Runner directory does not belong to this hat",
             ),
+            code if manual_run::explanation(code).is_some() => {
+                let message = manual_run::explanation(code).expect("known manual run refusal");
+                error(StatusCode::CONFLICT, code, message)
+            }
             _ => internal(e),
         },
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManualRun {
+    expected_version: i64,
+    runner_revision: i64,
+    request_key: String,
+}
+
+async fn run_manually(
+    State(state): State<AppState>,
+    Path((hat, id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<ManualRun>,
+) -> Response {
+    respond((|| {
+        let mut c = state.store.conn();
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ticket = manual_run::request_in(
+            &tx,
+            &state.store,
+            &hat,
+            None,
+            &id,
+            input.expected_version,
+            input.runner_revision,
+            &input.request_key,
+            "operator:manual-run",
+        )?;
+        tx.commit()?;
+        Ok(ticket)
+    })())
 }
 
 #[derive(Deserialize)]
@@ -209,12 +247,33 @@ pub(super) fn save_runner_in(
         r.quick_request_authority = previous.as_ref().and_then(|p| p.quick_request_authority.clone());
     }
     r.quick_request_authority = r.quick_request_authority.filter(|a| !a.is_empty());
-    if previous.is_some_and(|p| p.enabled && (!r.enabled || binding_changed || p.session_config != r.session_config)) {
+    let launch_changed = previous
+        .as_ref()
+        .is_some_and(|p| binding_changed || p.session_config != r.session_config);
+    let autostart_disabled = previous.is_some_and(|p| p.enabled && !r.enabled);
+    if launch_changed || autostart_disabled {
         tx.execute(
-            "DELETE FROM work_session_grants WHERE owner_id=?1 AND hat_id=?2 AND project=?3",
+            "DELETE FROM work_session_grants WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND (?4 OR NOT EXISTS(
+                SELECT 1 FROM work_attempts a JOIN work_manual_runs m
+                  ON m.owner_id=a.owner_id AND m.ticket_id=a.ticket_id AND m.generation=a.generation
+                WHERE a.owner_id=?1 AND a.session_id=work_session_grants.session_id AND a.phase IN ('starting','running')
+                  AND m.hat_id=?2 AND m.project=?3 AND m.cancelled=0
+            ))",
+            params![o, hat, project, launch_changed],
+        )?;
+        tx.execute(
+            "UPDATE work_attempts SET phase='stopping' WHERE owner_id=?1 AND phase IN ('starting','running')
+             AND ticket_id IN (SELECT id FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3)
+             AND (?4 OR NOT EXISTS(SELECT 1 FROM work_manual_runs m WHERE m.owner_id=?1 AND m.ticket_id=work_attempts.ticket_id
+                  AND m.generation=work_attempts.generation AND m.hat_id=?2 AND m.project=?3 AND m.cancelled=0))",
+            params![o, hat, project, launch_changed],
+        )?;
+    }
+    if launch_changed {
+        tx.execute(
+            "UPDATE work_manual_runs SET cancelled=1 WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND generation IS NULL AND cancelled=0",
             params![o, hat, project],
         )?;
-        tx.execute("UPDATE work_attempts SET phase='stopping' WHERE owner_id=?1 AND phase IN ('starting','running') AND ticket_id IN (SELECT id FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND project=?3)",params![o,hat,project])?;
     }
     let session_config = r.session_config.as_ref().map(serde_json::to_string).transpose()?;
     tx.execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency,quick_request_authority,session_config) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
@@ -265,6 +324,19 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
             WHERE a.ticket_id=?1 AND a.owner_id=?2 AND a.phase IN ('starting','running') ORDER BY p.opened_event_id,p.pending_id LIMIT 1",params![id,state.store.owner_id()],|r|Ok(json!({"session_id":r.get::<_,String>(0)?,"pending_id":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?}))).optional()?;
         let uncertain:bool=tx.query_row("SELECT coalesce((SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 1),0)",params![state.store.owner_id(),id],|r|r.get(0))?;
         let enabled = runner.as_ref().is_some_and(|r| r.enabled);
+        let manual = manual_run::state_in(&tx, state.store.owner_id(), &t)?;
+        let manual_blocker = if manual.is_none() && matches!(t.status.as_str(), "queued" | "paused") && !t.manual_gate {
+            manual_run::blocker(&tx, &state.store, &t, runner.as_ref())?.map(|code| {
+                manual_run::explanation(code).unwrap_or(match code {
+                    "source_hat" => "Runner directory does not belong to this hat",
+                    "ticket_active" => "Waiting for the previous session to stop",
+                    "effect_uncertain" => "Verify the outcome of the previous external action before starting",
+                    _ => "This ticket cannot be started",
+                })
+            })
+        } else {
+            None
+        };
         let previous = if t.status == "blocked"
             && enabled
             && !uncertain
@@ -278,7 +350,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
         };
         let reason = if !matches!(t.status.as_str(), "queued" | "working" | "waiting") {
             None
-        } else if !enabled {
+        } else if !enabled && manual.is_none() {
             Some("Project runner is disabled")
         } else if let Some(r) = &runner {
             if !state.hub.is_ready(&r.host_id){Some("Waiting for the configured host to reconnect")}
@@ -291,7 +363,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
             None
         };
         Ok(
-            json!({"enabled":enabled,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
+            json!({"enabled":enabled,"runner_revision":runner.as_ref().map(|r| r.revision),"manual_run":manual,"manual_run_blocker":manual_blocker,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
         )
     })())
 }

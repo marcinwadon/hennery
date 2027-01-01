@@ -5,6 +5,7 @@ mod api;
 mod approval;
 pub(crate) mod config;
 mod config_batch;
+mod manual_run;
 pub(crate) mod project_tools;
 mod runner_session;
 mod tools;
@@ -31,6 +32,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
      ALTER TABLE work_attempts ADD COLUMN launch_config TEXT CHECK(launch_config IS NULL OR json_valid(launch_config));",
 ];
 
+pub(crate) const MANUAL_COMPONENT: &str = "work_manual_runs";
+pub(crate) const MANUAL_MIGRATIONS: &[&str] = &[include_str!("work_manual_runs.sql")];
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Runner {
@@ -49,6 +53,7 @@ struct Runner {
 #[derive(Serialize)]
 struct Attempt {
     generation: i64,
+    manual: bool,
     session_id: Option<String>,
     phase: String,
     checkpoint: String,
@@ -168,10 +173,13 @@ fn tick(state: &AppState) -> Result<Vec<crate::store::SessionRow>> {
     let candidates = {
         let conn = state.store.conn();
         let mut stmt=conn.prepare("SELECT t.hat_id,t.project,t.id,r.host_id FROM work_tickets t JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
-          JOIN work_ready_positions pos ON pos.ticket_id=t.id AND pos.owner_id=t.owner_id WHERE t.owner_id=?1 AND r.enabled AND t.status='queued'
+          JOIN work_ready_positions pos ON pos.ticket_id=t.id AND pos.owner_id=t.owner_id
+          LEFT JOIN work_manual_runs m ON m.owner_id=t.owner_id AND m.ticket_id=t.id AND m.hat_id=t.hat_id AND m.project=t.project
+             AND m.queued_version=t.version AND m.generation IS NULL AND m.cancelled=0
+          WHERE t.owner_id=?1 AND (r.enabled OR m.sequence IS NOT NULL) AND t.status='queued'
           AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.owner_id=t.owner_id AND a.ticket_id=t.id AND (a.phase IN ('starting','running','stopping') OR a.retry_after>unixepoch()))
           AND NOT EXISTS(SELECT 1 FROM purged_hats p WHERE p.owner_id=t.owner_id AND p.hat_id=t.hat_id)
-          ORDER BY json_extract(t.body,'$.priority'),pos.sequence,t.id")?;
+          ORDER BY m.sequence IS NULL,m.sequence,json_extract(t.body,'$.priority'),pos.sequence,t.id")?;
         stmt.query_map([state.store.owner_id()], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -281,12 +289,18 @@ impl Store {
             return Ok(());
         };
         let ticket = self.get_ticket_in(&tx, hat, id)?;
-        if !r.enabled
-            || r.host_id != host
-            || ticket.project != project
-            || ticket.status != "queued"
-            || ticket.manual_gate
-        {
+        if r.host_id != host || ticket.project != project || ticket.status != "queued" || ticket.manual_gate {
+            return Ok(());
+        }
+        let manual: Option<i64> = tx
+            .query_row(
+                "SELECT sequence FROM work_manual_runs WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND ticket_id=?4
+             AND queued_version=?5 AND generation IS NULL AND cancelled=0",
+                params![owner, hat, project, id, ticket.version],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if !r.enabled && manual.is_none() {
             return Ok(());
         }
         let can:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?4)
@@ -345,6 +359,12 @@ impl Store {
         let ts = crate::store::now();
         tx.execute("INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget,launch_config) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9)",
           params![owner,id,generation,session,host,r.agent,r.cwd,budget,r.session_config.as_ref().map(|_| &config)])?;
+        if let Some(sequence) = manual {
+            tx.execute(
+                "UPDATE work_manual_runs SET generation=?3 WHERE owner_id=?1 AND sequence=?2",
+                params![owner, sequence, generation],
+            )?;
+        }
         tx.execute("INSERT INTO sessions(id,owner_id,host_id,hat_id,agent,cwd,lifecycle,created_at,last_event_at,title,agent_title,title_source)
             VALUES(?1,?2,?3,?4,?5,?6,'starting',?7,?7,?8,?8,'agent')",params![session,owner,host,hat,r.agent,r.cwd,ts,crate::store::one_line(&ticket.title,100,256)])?;
         // Never render untrusted issue descriptions as operator-authored text.
@@ -426,7 +446,7 @@ impl Store {
         let rows = {
             let mut s=tx.prepare("SELECT a.ticket_id,t.hat_id,a.session_id,a.phase,s.lifecycle,s.presumed_parked,s.open_turn_id,
                 o.state,o.turn_id,s.configuration_error,a.changed_at,
-                EXISTS(SELECT 1 FROM work_active_assignments v WHERE v.owner_id=a.owner_id AND v.session_id=a.session_id),
+                EXISTS(SELECT 1 FROM work_current_assignments v WHERE v.owner_id=a.owner_id AND v.session_id=a.session_id),
                 EXISTS(SELECT 1 FROM turns turn WHERE turn.owner_id=a.owner_id AND turn.session_id=a.session_id AND turn.turn_id=o.turn_id AND turn.state='ended'),a.host_id, max(a.changed_at,coalesce(unixepoch(s.last_event_at),0)),a.runtime_pending,a.cwd
                 FROM work_attempts a JOIN work_tickets t ON t.owner_id=a.owner_id AND t.id=a.ticket_id JOIN sessions s ON s.id=a.session_id AND s.owner_id=a.owner_id
                 LEFT JOIN session_operations o ON o.owner_id=a.owner_id AND o.operation_id=a.session_id
@@ -514,11 +534,8 @@ impl Store {
             }
             if runtime_pending.is_some() && ticket.status == "blocked" {
                 let allowed: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets u JOIN work_tickets t ON t.id=u.id AND t.owner_id=u.owner_id
-                    JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
-                    JOIN work_attempts a ON a.owner_id=t.owner_id AND a.ticket_id=t.id AND a.host_id=r.host_id AND a.agent=r.agent AND a.cwd=r.cwd
-                    JOIN hosts h ON h.owner_id=t.owner_id AND h.id=a.host_id AND h.revoked_at IS NULL
-                    WHERE a.session_id=?1 AND a.owner_id=?2 AND r.enabled=1 AND a.phase IN ('starting','running'))",
+                    "SELECT EXISTS(SELECT 1 FROM work_attempt_runner_access a JOIN work_unpaused_tickets u ON u.owner_id=a.owner_id AND u.id=a.ticket_id
+                    WHERE a.session_id=?1 AND a.owner_id=?2 AND a.phase IN ('starting','running'))",
                     params![session,owner],
                     |r| r.get(0),
                 )?;

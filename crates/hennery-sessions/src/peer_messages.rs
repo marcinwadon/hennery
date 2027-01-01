@@ -130,7 +130,7 @@ impl Store {
         let raw:Option<String>=tx.query_row("SELECT input_origin FROM session_dispatch_queue WHERE owner_id = ?1 AND target_id=?2 AND operation_id=?3",params![self.owner_id(),target,id],|r|r.get(0)).optional()?;
         let Some(raw) = raw else { return Ok(None) };
         let origin: InputOrigin = serde_json::from_str(&raw)?;
-        if let InputOrigin::Work { ticket_id, generation } = &origin && !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_active_assignments WHERE owner_id=?1 AND session_id=?2 AND ticket_id=?3 AND generation=?4)", params![self.owner_id(),target,ticket_id,generation], |row| row.get::<_,bool>(0))? {
+        if let InputOrigin::Work { ticket_id, generation } = &origin && !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_current_assignments WHERE owner_id=?1 AND session_id=?2 AND ticket_id=?3 AND generation=?4)", params![self.owner_id(),target,ticket_id,generation], |row| row.get::<_,bool>(0))? {
                 self.fail_operator_item_in(tx, id, "work_assignment_changed")?;
                 return Ok(None);
         }
