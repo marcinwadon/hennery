@@ -21,14 +21,8 @@ pub(crate) fn handles(name: &str) -> bool {
     matches!(name, "work_import" | "work_list_tickets" | "work_list_attempts")
 }
 
-pub(crate) fn discovery() -> Vec<Value> {
-    let scope = || {
-        json!({"project":{"type":"string","maxLength":1024},
-        "expected_runner_revision":{"type":"integer","minimum":1}})
-    };
-    let mut import = scope();
-    import["request_key"] = json!({"type":"string","minLength":1,"maxLength":160});
-    import["tickets"] = json!({"type":"array","minItems":1,"maxItems":MAX_TICKETS,"items":{
+pub(crate) fn manifest_schema() -> Value {
+    json!({"type":"array","minItems":1,"maxItems":MAX_TICKETS,"items":{
         "type":"object","additionalProperties":false,"required":["external_key","title"],"properties":{
             "external_key":{"type":"string","minLength":1,"maxLength":160},
             "title":{"type":"string","maxLength":500},"description":{"type":"string","maxLength":32768},
@@ -40,7 +34,17 @@ pub(crate) fn discovery() -> Vec<Value> {
                 {"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","maxLength":128}}}
             ]}}
         }
-    }});
+    }})
+}
+
+pub(crate) fn discovery() -> Vec<Value> {
+    let scope = || {
+        json!({"project":{"type":"string","maxLength":1024},
+        "expected_runner_revision":{"type":"integer","minimum":1}})
+    };
+    let mut import = scope();
+    import["request_key"] = json!({"type":"string","minLength":1,"maxLength":160});
+    import["tickets"] = manifest_schema();
     let mut tickets = scope();
     tickets["after"] = json!({"type":"string","maxLength":128});
     tickets["limit"] = json!({"type":"integer","minimum":1,"maximum":MAX_PAGE});
@@ -88,7 +92,7 @@ enum InitialStatus {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ManifestTicket {
+pub(crate) struct ManifestTicket {
     external_key: String,
     title: String,
     #[serde(default)]
@@ -169,7 +173,18 @@ pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, arg
             let input: Import = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("work_import_manifest"))?;
             bound_project(&tx, store, &c, &input.project, input.expected_runner_revision)?;
             let (_, original) = tools::operator_turn(&tx, store, &c)?.context("operator_required")?;
-            import(&tx, store, &c, input, original)?
+            import(
+                &tx,
+                store,
+                Intake {
+                    hat: c.hat_id(),
+                    project: &input.project,
+                    actor: &format!("session:{}:import", c.session_id()),
+                    original,
+                    tickets: input.tickets,
+                    session_key: Some(input.request_key),
+                },
+            )?
         }
         "work_list_tickets" => {
             let input: TicketPage = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
@@ -223,29 +238,36 @@ impl Project<'_> {
     }
 }
 
-fn import(
-    tx: &Transaction<'_>,
-    store: &Store,
-    c: &SessionToolContext,
-    input: Import,
-    original: String,
-) -> Result<Value> {
-    let Import {
+// Authentication, operator turn validation and external command receipts
+// remain at the respective boundaries. Both paths share the same graph.
+pub(crate) struct Intake<'a> {
+    pub hat: &'a str,
+    pub project: &'a str,
+    pub actor: &'a str,
+    pub original: String,
+    pub tickets: Vec<ManifestTicket>,
+    pub session_key: Option<String>,
+}
+
+pub(crate) fn import(tx: &Transaction<'_>, store: &Store, intake: Intake<'_>) -> Result<Value> {
+    let Intake {
+        hat,
         project,
-        request_key,
+        actor,
+        original,
         tickets,
-        ..
-    } = input;
+        session_key: request_key,
+    } = intake;
     let owner = store.owner_id();
     ensure!(
-        bounded(&request_key, 160) && (1..=MAX_TICKETS).contains(&tickets.len()),
+        request_key.as_ref().is_none_or(|key| bounded(key, 160)) && (1..=MAX_TICKETS).contains(&tickets.len()),
         "work_import_manifest"
     );
     let project = Project {
         tx,
         owner,
-        hat: c.hat_id(),
-        key: &project,
+        hat,
+        key: project,
     };
     let mut manifest = BTreeMap::new();
     for mut item in tickets {
@@ -323,7 +345,6 @@ fn import(
         order.extend(ready);
     }
     let created = order.len();
-    let actor = format!("session:{}:import", c.session_id());
     for key in order {
         let (item, hash) = new_items.remove(&key).context("work_import_manifest")?;
         let deps = graph.remove(&key).context("work_import_manifest")?;
@@ -340,12 +361,12 @@ fn import(
             "criteria":item.criteria.into_iter().map(|criterion| Criterion { text: criterion.text, evidence: None }).collect::<Vec<_>>(),
             "dependencies":dependencies,
         }))?;
-        let ticket = store.create_paused_ticket_in(tx, project.hat, &actor, &create, item.manual_gate)?;
+        let ticket = store.create_paused_ticket_in(tx, project.hat, actor, &create, item.manual_gate)?;
         tx.execute("INSERT INTO work_import_keys(owner_id,hat_id,project,external_key,ticket_id,digest) VALUES(?1,?2,?3,?4,?5,?6)",
             params![owner, project.hat, project.key, key, ticket.id, hash])?;
         ids.insert(key, ticket.id);
     }
-    if prior.is_none() {
+    if prior.is_none() && request_key.is_some() {
         tx.execute(
             "INSERT INTO work_import_receipts(owner_id,hat_id,project,request_key,digest) VALUES(?1,?2,?3,?4,?5)",
             params![owner, project.hat, project.key, request_key, batch_digest],

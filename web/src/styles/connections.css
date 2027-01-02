@@ -133,3 +133,10 @@
 .work-access-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding-block: .5rem; }
 .work-access-row small { flex-basis: 100%; color: var(--hn-fg-2); }
 .work-access-row bdi { flex: 1 1 10rem; min-width: 0; }
+
+.work-permissions { flex: 1 1 100%; }
+.work-permissions > div { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding-block: .5rem; }
+.work-permissions > div > span { flex: 1 1 15rem; }
+@media (max-width: 600px) {
+  .work-access-row .btn { min-height: 44px; }
+}

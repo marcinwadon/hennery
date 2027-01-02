@@ -153,6 +153,13 @@ export default function ExternalMcp() {
   </SettingsPage>
 }
 
+const permissions = [
+  ['intake', 'paused intake', 'Create and import paused tickets, dependencies and manual gates.'],
+  ['edit', 'next-step edits', 'Change only the next step on paused tickets with no attempts or manual gate.'],
+  ['events', 'change feed', 'Follow ticket, attempt, readiness and proposal changes by polling.'],
+] as const
+type Permission = typeof permissions[number][0]
+
 interface ProjectAccess {
   project_id: string
   project: string
@@ -160,6 +167,7 @@ interface ProjectAccess {
   binding: string
   revision: number
   consent_id: string | null
+  permissions?: Partial<Record<Permission, string>>
 }
 
 function WorkAccess({ grant, hatName }: { grant: Grant; hatName: (id: string) => string }) {
@@ -168,11 +176,11 @@ function WorkAccess({ grant, hatName }: { grant: Grant; hatName: (id: string) =>
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const path = '/api/external-clients/' + encodeURIComponent(grant.client_id) + '/work'
-  async function load(row?: ProjectAccess) {
+  async function load(row?: ProjectAccess, capability?: Permission) {
     setBusy(true)
     setProblem('')
     try {
-      const body = row && { project_id: row.project_id, binding: row.binding, revision: row.revision, consent_id: row.consent_id, allow: !row.consent_id }
+      const body = row && { project_id: row.project_id, binding: row.binding, revision: row.revision, consent_id: row.consent_id, allow: capability ? !row.permissions?.[capability] : !row.consent_id, ...(capability && { capability }) }
       setRows(await client.request<ProjectAccess[]>(row ? 'POST' : 'GET', path, body))
     } catch (e) {
       setRows(undefined)
@@ -190,10 +198,19 @@ function WorkAccess({ grant, hatName }: { grant: Grant; hatName: (id: string) =>
       {rows.map(row => <div key={row.project_id} className="work-access-row">
         <bdi>{visible(hatName(row.hat_id))} / {visible(row.project)}</bdi>
         <small>{row.project_id}</small>
-        <span>{row.consent_id ? 'Read only' : 'No access'}</span>
+        <span>{row.consent_id ? Object.keys(row.permissions ?? {}).length ? 'Read with permissions' : 'Read only' : 'No access'}</span>
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void load(row)}>
           {row.consent_id ? 'Remove access' : 'Allow read access'}
         </button>
+        {row.consent_id && <div className="work-permissions">
+          <p>Each permission applies to this project only. None can start work, approve GO or change the runner. Removing read access removes all three.</p>
+          {permissions.map(([key, label, explanation]) => <div key={key}>
+            <span>{explanation}</span>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void load(row, key)}>
+              {row.permissions?.[key] ? 'Remove' : 'Allow'} {label}
+            </button>
+          </div>)}
+        </div>}
       </div>)}
     </>}
   </div>
