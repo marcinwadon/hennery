@@ -5,7 +5,7 @@
 // page; New ticket, Add source and New source are dialogs over the list.
 import { useEffect, useRef } from 'react'
 import { useClient } from '../../app-client'
-import { listTicketsAcross, workApi, workLink, type Ticket, type WorkRule } from '../../api/work'
+import { workApi, workLink, type Ticket, type WorkRule } from '../../api/work'
 import type { HatItem } from '../../generated/protocol'
 import { useSessionScope } from '../../components/SessionScope'
 import { Button, Icon } from '../../components/ui'
@@ -14,6 +14,8 @@ import { useResource } from '../../hooks/useResource'
 import { Link, navigate, useLocation } from '../../router'
 import { TicketDetail, TicketDialog } from './Ticket'
 import { ProjectRules, SourceDialog } from './Rules'
+import { useDaily } from './useDaily'
+import { Review } from './Decisions'
 import WorkList from './WorkList'
 import '../../styles/work.css'
 
@@ -46,21 +48,29 @@ export default function Work() {
     )
   // Writes without a hat in the rail or the link go to the default hat.
   const writeHat = named ?? hats.find((h) => h.id === railHat) ?? hats.find((h) => h.default_for_new_hosts) ?? hats[0]
-  return <WorkBody key={railHat} listHat={railHat} hats={hats} hat={writeHat} params={params} chooseHat={scope!.chooseHat} />
+  return <WorkBody key={JSON.stringify([railHat, railHat && (named?.id ?? railHat), hats.map(h => h.id)])} listHat={railHat && named ? named.id : railHat} hats={hats} hat={writeHat} params={params} chooseHat={scope!.chooseHat} />
 }
 
 function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; hats: HatItem[]; hat: HatItem; params: URLSearchParams; chooseHat: (hat: string) => void }) {
   const client = useClient()
   const desktop = useMediaQuery('(min-width: 768px)')
   const ids = listHat ? [listHat] : hats.map((h) => h.id)
-  const list = useResource(() => listTicketsAcross(client, ids), [ids.join(',')], true)
+  const list = useDaily(ids)
+  const selected = list.scopes.get(hat.id)
+  const problem = selected?.failure
+  const coverage = ids.map(id => {
+    const scope = list.scopes.get(id)
+    const name = hats.find(h => h.id === id)?.name ?? id
+    if (!scope) return ids.length > 1 ? <p key={id} role="status">Checking {name}…</p> : null
+    if (scope.failure) return <p className="ui-callout ui-callout-warn" key={id} role="alert">{name} · {scope.read ? 'Stale' : 'Unavailable'} · {scope.failure} <Button small onClick={() => void list.refresh(id)}>Retry</Button></p>
+    return scope.read?.partial ? <p key={id} role="status">{name} · Partial coverage <Button small onClick={() => list.more(id)}>Load more</Button></p> : null
+  })
   const rules = useResource(() => client.request<{ rules: WorkRule[] }>('GET', workApi(hat.id) + '/work-rules'), [hat.id])
   const { reload } = list
   const reloadRules = rules.reload
   useEffect(() => {
     const refresh = () => {
       if (!document.hidden) {
-        reload()
         reloadRules()
       }
     }
@@ -70,21 +80,28 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
       clearInterval(timer)
       window.removeEventListener('focus', refresh)
     }
-  }, [reload, reloadRules])
+  }, [reloadRules])
   const view = params.get('view')
   const id = params.get('ticket')
   const project = params.get('project') || 'default'
   const parent = params.get('parent')
-  const tickets = list.data ?? []
+  const tickets = (list.data ?? []).filter(t => t.hat_id === hat.id)
   function open(t: Ticket) {
     reload()
     navigate(workLink(t.hat_id, { ticket: t.id }))
   }
   const closeDialog = () => navigate(id ? workLink(hat.id, { ticket: id }) : '/work')
-  if (list.accessDenied)
-    return (
-      <section className="wk-page"><p className="list-note form-error" role="alert">{list.error || 'Checking access…'} <Button small onClick={reload}>Retry</Button></p></section>
-    )
+  const decision = params.get('decision')
+  const target = params.get('target')
+  const inspecting = id || (decision && target)
+  const scroll = useRef<{ node: HTMLElement; top: number } | null>(null)
+  useEffect(() => {
+    if (!inspecting && scroll.current) {
+      scroll.current.node.scrollTop = scroll.current.top
+      scroll.current = null
+    }
+  }, [inspecting])
+  if (problem && (view || (inspecting && selected?.denied))) return <section className="wk-page">{coverage}</section>
   if (view === 'rules')
     return (
       <ProjectRules key={hat.id + '/' + project} hat={hat.id} project={project} rules={rules} projects={unique(tickets.map((t) => t.project))} openRule={params.get('rule')} />
@@ -101,7 +118,16 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
       hats={hats}
       writeHat={hat}
       tickets={list.data}
-      error={list.error}
+      error={problem ?? null}
+      prompts={list.prompts}
+      coverage={coverage}
+      stale={new Set(ids.filter(id => list.scopes.get(id)?.failure))}
+      remember={(node) => {
+        let el: HTMLElement | null = node
+        while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement
+        const pane = el ?? document.documentElement
+        scroll.current = { node: pane, top: pane.scrollTop }
+      }}
       reload={reload}
       rules={rules.data?.rules ?? []}
       rulesError={rules.error}
@@ -110,7 +136,9 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
       chooseHat={chooseHat}
     />
   )
-  const detail = id ? <TicketDetail key={id} hat={hat.id} id={id} list={tickets} onChange={reload} /> : null
+  const changed = () => void list.refresh(hat.id)
+  const detail = id ? <TicketDetail key={hat.id + '/' + id} hat={hat.id} hatName={hat.name} stale={Boolean(problem)} id={id} list={tickets} onChange={changed} />
+    : decision && target ? <Review key={JSON.stringify([hat.id, decision, target])} hat={hat} kind={decision} id={target} stale={Boolean(problem)} changed={changed} /> : null
   return (
     <>
       <section className="wk-page" aria-label="Work">
@@ -122,7 +150,9 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
               {detail ?? <p className="wk-pick list-note">Pick a ticket to see it here.</p>}
             </article>
           </div>
-        ) : detail ? (
+        ) : <>
+          <div className="wk-mobile-list" hidden={Boolean(detail)}>{listPane}</div>
+          {detail && (
           <article className="wk-detail wk-detail-page" aria-label="Ticket">
             <header className="phone-head wk-phone-head">
               <Link className="btn btn-ghost btn-icon back-btn" to="/work" aria-label="Back to Work"><Icon name="arrow-left" size={20} /></Link>
@@ -130,9 +160,8 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
             </header>
             {detail}
           </article>
-        ) : (
-          listPane
-        )}
+          )}
+        </>}
       </section>
       {dialog}
     </>

@@ -24,6 +24,10 @@ export interface TicketFields {
   parent_id: string | null
 }
 export interface WorkProjection {
+  last_progress_at?: number | null
+  worker_question?: boolean
+  next_check?: number | null
+  phase?: string | null
   external_key: string | null
   task_state: string
   execution_state: string
@@ -40,6 +44,8 @@ export interface Ticket extends TicketFields {
   projection?: WorkProjection
   id: string
   hat_id: string
+  proof?: { recorded: number; total: number; verified: boolean }
+  delivery?: { actor: string; version: number; at: number }
   original_request: string
   authority: string
   version: number
@@ -58,6 +64,8 @@ export interface Ticket extends TicketFields {
   history?: { version: number; actor: string; at: number; summary: string }[]
 }
 export interface Attempt {
+  host_id?: string
+  agent?: string
   generation: number
   session_id: string | null
   phase: string

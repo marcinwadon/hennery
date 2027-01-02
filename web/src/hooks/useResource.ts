@@ -15,7 +15,7 @@ export interface Resource<T> {
   set: Dispatch<SetStateAction<T | null>>
 }
 
-export function useResource<T>(load: () => Promise<T>, key: unknown[] = [], forgetDenied = false): Resource<T> {
+export function useResource<T>(load: () => Promise<T>, key: unknown[] = [], forgetDenied = false, keepErrorUntilSuccess = false): Resource<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [accessDenied, setAccessDenied] = useState(false)
@@ -27,10 +27,11 @@ export function useResource<T>(load: () => Promise<T>, key: unknown[] = [], forg
     const before = lastKey.current
     lastKey.current = key
     if (before.length !== key.length || before.some((k, i) => !Object.is(k, key[i]))) setData(null)
-    setError(null)
+    if (!keepErrorUntilSuccess) setError(null)
     load().then(
       (value) => {
         if (live) {
+          setError(null)
           setAccessDenied(false)
           setData(value)
         }

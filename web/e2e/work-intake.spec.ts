@@ -3,7 +3,7 @@
 import { expect, test, request } from '@playwright/test'
 import { startCollector } from './collector'
 
-for (const width of [390, 1440]) {
+for (const width of [360, 390, 1280, 1440]) {
   test(`Operator grants a project, client imports paused and follows changes at ${width}px`, async ({ browser }) => {
     const app = await startCollector()
     const ctx = await browser.newContext({ baseURL: app.origin, viewport: { width, height: 844 } })
@@ -60,6 +60,45 @@ for (const width of [390, 1440]) {
       expect(changes.events).toMatchObject([{ operation_id: receipt.operation_id, reason: 'ticket.paused' }])
       const ticket = (await call('work_get_ticket', { ...scope, ticket_id: receipt.outcome.ticket_ids['SIM-1'] })).result.structuredContent.data
       expect(ticket.status).toBe('paused')
+      const gate = (await call('work_import', { ...args, request_key: 'lab', tickets: [
+        { title: 'Inspect both simulators', external_key: 'GATE-19', manual_gate: true, criteria: [{ text: 'Compare readings' }] },
+        { title: 'Downstream check', external_key: 'POST-1', dependencies: [{ key: 'GATE-19' }] },
+      ] })).result.structuredContent.data.outcome.ticket_ids
+      const downstream = async () => (await call('work_get_ticket', { ...scope, ticket_id: gate['POST-1'] })).result.structuredContent.data.projection
+      expect((await downstream()).primary_reason).toBe('dependency.open')
+      const noOverflow = async () => {
+        expect(await page.locator('.wk-page').evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      }
+      await page.goto('/work')
+      await button('Projects').click()
+      await page.getByRole('button', { name: /Lab.*Native Work/ }).click()
+      const search = page.getByLabel('Find tickets', { exact: true })
+      await search.fill('gate-19')
+      const link = page.getByRole('link').filter({ hasText: 'Inspect both simulators' })
+      await expect(link).toHaveCount(1)
+      await noOverflow()
+      await link.click()
+      await expect(page.getByLabel('Execution timeline', { exact: true })).toContainText('operator.go')
+      await noOverflow()
+      await button('More actions').click()
+      const menu = page.getByRole('menu')
+      await expect(menu).toBeVisible()
+      expect(await menu.evaluate(el => el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      await button('More actions').click()
+      if (width < 768) await page.getByRole('link', { name: 'Back to Work' }).click()
+      await expect(search).toHaveValue('gate-19')
+      await page.getByRole('button', { name: /^Inbox 1/ }).click()
+      await page.getByRole('link', { name: /Manual GO.*Inspect both simulators/ }).click()
+      await expect(button('Approve GO')).toBeDisabled()
+      await page.getByLabel('Verification note', { exact: true }).fill('Both synthetic readings agree')
+      await noOverflow()
+      await button('Approve GO').click()
+      await expect(page.getByText('Decision recorded', { exact: true })).toBeVisible()
+      expect((await downstream()).primary_reason).toBe('ticket.paused')
+      const updated = (await call('work_get_ticket', { ...scope, ticket_id: gate['GATE-19'] })).result.structuredContent.data
+      expect(updated.status).toBe('done')
+      await page.goto('/settings/apps')
+      await button('Work projects').click()
       await button('Remove paused intake').click()
       await expect(button('Allow paused intake')).toBeVisible()
       await expect(button('Remove change feed')).toBeVisible()

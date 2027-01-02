@@ -38,7 +38,7 @@ function open(view: string, routes: Record<string, Answer | Answer[]> = {}) {
     'GET /api/capabilities': json(200, { ...FULL, features: ['native_work'] }),
     'GET /api/hats': json(200, [hat()]),
     'GET /api/hosts': json(200, [host()]),
-    ['GET ' + base + '/tickets?limit=100']: json(200, { tickets: [ticket], next_cursor: null }),
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, { tickets: [ticket], next_cursor: null }),
     ['GET ' + base + '/work-rules']: json(200, { rules: [] }),
     ['GET ' + base + '/work/projects']: json(200, { projects: [] }),
     ['GET ' + base + '/tickets/ticket-1']: json(200, ticket),
@@ -84,8 +84,8 @@ it('groups the cards by state with the source line first, across every hat', asy
   const feed = { ...ticket, id: 'feed', status: 'done' as const, title: 'Runbook', source: { url: 'https://status.example.com/incidents/9', provider: 'feed' }, archived: true }
   const server = open('', {
     'GET /api/hats': json(200, [hat(), hat({ id: 'hat-other', name: 'Other' })]),
-    ['GET ' + base + '/tickets?limit=100']: json(200, { tickets: [ticket, blocked, feed], next_cursor: null }),
-    ['GET ' + other + '/tickets?limit=100']: json(200, { tickets: [pull], next_cursor: null }),
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, { tickets: [ticket, blocked, feed], next_cursor: null }),
+    ['GET ' + other + '/tickets?limit=100&daily=true']: json(200, { tickets: [pull], next_cursor: null }),
   })
   const needsYou = await screen.findByRole('region', { name: 'Needs you' })
   expect(within(needsYou).getByText('Which day can the old key stop working?')).toBeVisible()
@@ -105,13 +105,13 @@ it('groups the cards by state with the source line first, across every hat', asy
   await userEvent.click(within(sources).getByRole('button', { name: /^GitHub/ }))
   await userEvent.click(screen.getByRole('button', { name: /^Archive/ }))
   expect(await screen.findByText('Runbook')).toBeVisible()
-  expect(server.sent.filter((r) => r.path.endsWith('/tickets?limit=100')).map((r) => r.path).sort()).toEqual([base + '/tickets?limit=100', other + '/tickets?limit=100'])
+  expect(server.sent.filter((r) => r.path.endsWith('/tickets?limit=100&daily=true')).map((r) => r.path).sort()).toEqual([base + '/tickets?limit=100&daily=true', other + '/tickets?limit=100&daily=true'])
 })
 it('acknowledges only filtered changes using their observed versions across pages', async () => {
   const late = { ...ticket, id: 'ticket-2', title: 'Validate report', version: 7 }
   const server = open('', {
-    ['GET ' + base + '/tickets?limit=100']: json(200, { tickets: [ticket], next_cursor: ticket.id }),
-    ['GET ' + base + '/tickets?limit=100&after=' + ticket.id]: json(200, { tickets: [late], next_cursor: null }),
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, { tickets: [ticket], next_cursor: ticket.id }),
+    ['GET ' + base + '/tickets?limit=100&daily=true&after=' + ticket.id]: json(200, { tickets: [late], next_cursor: null }),
     ['POST ' + base + '/tickets/reviewed']: json(204),
   })
   await screen.findByText(late.title)
@@ -127,7 +127,7 @@ it('marks each hat’s changed tickets with that hat, and says what could not be
   const elsewhere = { ...ticket, id: 'ticket-2', hat_id: 'hat-other', title: 'Validate report', version: 5, reviewed_version: 2 }
   const server = open('', {
     'GET /api/hats': json(200, [hat(), hat({ id: 'hat-other', name: 'Other' })]),
-    ['GET ' + other + '/tickets?limit=100']: json(200, { tickets: [elsewhere], next_cursor: null }),
+    ['GET ' + other + '/tickets?limit=100&daily=true']: json(200, { tickets: [elsewhere], next_cursor: null }),
     ['POST ' + base + '/tickets/reviewed']: json(204),
     ['POST ' + other + '/tickets/reviewed']: json(500, { code: 'internal', message: 'The other hat did not answer.' }),
   })
@@ -290,7 +290,7 @@ it('sends runtime permission answers to the owning session', async () => {
       runtime_question: { session_id: 'assigned', pending_id: 'ask', kind: 'permission' },
     }),
   })
-  expect(await screen.findByRole('link', { name: 'Answer in session' })).toHaveAttribute('href', '/sessions/assigned')
+  expect(await screen.findByRole('link', { name: 'Answer in session' })).toHaveAttribute('href', '/sessions/assigned?pending=ask')
   expect(screen.queryByLabelText('Answer')).toBeNull()
 })
 it('recovers a lost result while keeping the completed ticket closed', async () => {
@@ -334,7 +334,7 @@ it('recovers a lost result while keeping the completed ticket closed', async () 
 it('forgets previously loaded ticket details when the hat is removed', async () => {
   let authorized = true
   open('ticket=ticket-1', {
-    ['GET ' + base + '/tickets?limit=100']: () =>
+    ['GET ' + base + '/tickets?limit=100&daily=true']: () =>
       authorized
         ? json(200, { tickets: [ticket], next_cursor: null })
         : json(404, { code: 'ticket_not_found', message: 'Hat unavailable' }),
@@ -610,7 +610,7 @@ it('follows the hat switch to another hat and its project rules', async () => {
     ['GET ' + base + '/work/projects']: json(200, { projects: ['first-only'] }),
     ['GET ' + base + '/work/runner?project=first-only']: json(200, null),
     ['GET ' + base + '/ticket-categories?project=first-only']: json(200, { labels: [], milestones: [] }),
-    ['GET ' + other + '/tickets?limit=100']: json(200, { tickets: [], next_cursor: null }),
+    ['GET ' + other + '/tickets?limit=100&daily=true']: json(200, { tickets: [], next_cursor: null }),
     ['GET ' + other + '/work-rules']: json(200, { rules: [] }),
     ['GET ' + other + '/work/projects']: json(200, { projects: ['other-only'] }),
     ['GET ' + other + '/work/runner?project=default']: json(200, null),
@@ -748,8 +748,8 @@ it('finds an imported key on a later page without fetching card execution indivi
   const projection = { external_key: 'OFF-029', ticket_version: 3, label: 'Waiting for the configured host to reconnect' }
   const late = { ...ticket, id: 'later', title: 'Check simulator', projection }
   const server = open('', {
-    ['GET ' + base + '/tickets?limit=100']: json(200, { tickets: [ticket], next_cursor: ticket.id }),
-    ['GET ' + base + '/tickets?limit=100&after=' + ticket.id]: json(200, { tickets: [late], next_cursor: null }),
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, { tickets: [ticket], next_cursor: ticket.id }),
+    ['GET ' + base + '/tickets?limit=100&daily=true&after=' + ticket.id]: json(200, { tickets: [late], next_cursor: null }),
   })
   await screen.findByText(late.title)
   await userEvent.type(screen.getByLabelText('Find tickets'), 'off-029')
@@ -757,4 +757,106 @@ it('finds an imported key on a later page without fetching card execution indivi
   expect(screen.queryByText(ticket.title)).toBeNull()
   expect(screen.getByText(projection.label)).toBeVisible()
   expect(server.sent.some(r => r.path.endsWith('/execution'))).toBe(false)
+})
+
+it('separates evidence, admission, live permission, worker and config from ordinary waits', async () => {
+  const shape = (key: string, reason: string, state: string, extras = {}) => ({
+    ...ticket, id: key, title: 'Card ' + key, projection: { primary_reason: reason, execution_state: state, label: reason, worker_question: key === 'worker' }, ...extras,
+  })
+  const tickets = [
+    shape('worker', 'operator.answer', 'waiting', { status: 'blocked' }),
+    shape('pending', 'operator.runtime', 'waiting', { status: 'blocked' }),
+    shape('live', 'attempt.running', 'running', { status: 'working' }),
+    shape('go', 'operator.go', 'waiting', { manual_gate: true, status: 'paused' }),
+    shape('locked', 'dependency.open', 'waiting', { manual_gate: true, status: 'paused' }),
+    shape('ready', 'queue.ready', 'queued'),
+    shape('ci', 'wait.unspecified', 'waiting', { status: 'waiting' }),
+    shape('offline', 'wait.host', 'waiting'),
+    shape('capacity', 'capacity.project', 'queued'),
+    shape('delivery', 'wait.delivery', 'waiting'),
+    shape('proof', 'ticket.closed', 'stopped', { status: 'done', proof: { total: 3, recorded: 3, verified: true } }),
+    shape('legacy', 'ticket.closed', 'stopped', { status: 'done' }),
+  ]
+  const common = { hat_id: ticket.hat_id, session_id: 'session', project: ticket.project, at: 2 }
+  open('', {
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, { tickets, next_cursor: null, inbox: { items: [
+      { ...common, id: 'perm', subject: 'permission', kind: 'runtime', ticket_id: 'pending' },
+      { ...common, id: 'cfg', subject: 'runner', kind: 'config' },
+      { ...common, id: 'foreign', subject: 'hidden', kind: 'config', hat_id: 'wrong' },
+    ] } }),
+  })
+  const needs = await screen.findByRole('region', { name: 'Needs you' })
+  expect(within(needs).getAllByRole('link')).toHaveLength(3)
+  for (const [section, count] of [['Running', 1], ['Ready to run', 1], ['Awaiting external', 4], ['Verified outcomes', 1], ['Other tasks', 2]] as const) {
+    expect(within(screen.getByRole('region', { name: section })).getAllByRole('link')).toHaveLength(count)
+  }
+  await userEvent.click(screen.getByRole('button', { name: 'Inbox 4' }))
+  expect(screen.getByRole('link', { name: /Live request/ })).toHaveAttribute('href', '/sessions/session?pending=perm')
+  expect(screen.getByRole('link', { name: /Review runner/ })).toHaveAttribute('href', '/work?hat=hat-b&decision=config&target=cfg')
+  expect(screen.getByRole('link', { name: /Manual GO/ })).toHaveAttribute('href', '/work?hat=hat-b&decision=go&target=go')
+  expect(screen.queryByText(/hidden|offline|delivery|locked/)).toBeNull()
+  await userEvent.selectOptions(screen.getByLabelText('Risk'), 'question')
+  expect(screen.getByRole('link', { name: /Card worker/ })).toBeVisible()
+  expect(screen.queryByRole('link', { name: /Manual GO/ })).toBeNull()
+})
+
+it('preserves successful hats and blocks actions on a stale read', async () => {
+  let failed = false
+  open('', {
+    'GET /api/hats': json(200, [hat(), hat({ id: 'other', name: 'Other' })]),
+    'GET /api/hats/other/tickets?limit=100&daily=true': json(403, { code: 'denied', message: 'Unavailable scope' }),
+    ['GET ' + base + '/tickets?limit=100&daily=true']: () => failed ? json(503, { code: 'failed', message: 'No data' }) : json(200, { tickets: [ticket], next_cursor: null }),
+  })
+  expect(await screen.findByText(/^Other · Unavailable · Unavailable scope/)).toBeVisible()
+  await userEvent.click(await screen.findByRole('link', { name: /Collect results/ }))
+  await screen.findByRole('heading', { name: ticket.title })
+  failed = true
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await screen.findByText(/^Stale · Refresh before acting/)
+  expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
+  expect(screen.queryByLabelText('Quick request')).toBeNull()
+  expect(screen.getByRole('heading', { name: ticket.title })).toBeVisible()
+})
+
+it('shows a privileged proposal only for fresh explicit review and never retries a conflict', async () => {
+  const path = base + '/work/decisions/config/change'
+  const snapshot = { nonce: 'one-use', expires_at: Math.floor(Date.now() / 1000) + 60,
+    decision: { id: 'change', subject: 'runner', kind: 'config', project: 'Lab', hat_id: ticket.hat_id, session_id: 'author',
+      current: { agent: 'before' }, proposed: { agent: 'after' } } }
+  const server = open('decision=config&target=change', {
+    ['GET ' + path]: json(200, snapshot), ['POST ' + path]: json(409, { code: 'work_conflict', message: 'Reload settings' }),
+  })
+  await screen.findByText('before')
+  expect(screen.getByText('after')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Apply Work settings' }))
+  await screen.findByText(/^Reload settings/)
+  expect(screen.getByRole('button', { name: 'Apply Work settings' })).toBeDisabled()
+  expect(server.sent.filter(r => r.method === 'POST' && r.path === path).map(r => r.body)).toEqual([
+    { nonce: 'one-use', expires_at: snapshot.expires_at, choice: 'accept' },
+  ])
+})
+
+it('opens the full stopped-worker question without a transcript and submits only the reviewed choice', async () => {
+  const path = base + '/work/decisions/answer/' + ticket.id
+  const prompt = 'May I implement the simulator after a paused import?'
+  const snapshot = { nonce: 'one-shot', expires_at: Math.floor(Date.now() / 1000) + 60,
+    decision: { id: ticket.id, title: ticket.title, kind: 'answer', project: ticket.project, hat_id: ticket.hat_id, generation: 1, phase: 'stopped', version: 4, next_action: prompt } }
+  const server = open('', {
+    ['GET ' + base + '/tickets?limit=100&daily=true']: json(200, {
+      tickets: [{ ...ticket, version: 4, status: 'blocked', next_action: 'May I implement…', projection: { primary_reason: 'operator.answer', worker_question: true, phase: 'stopped' } }],
+      next_cursor: null,
+    }),
+    ['GET ' + path]: json(200, snapshot), ['POST ' + path]: json(200, { status: 'queued', version: 5 }),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Inbox 1' }))
+  await userEvent.click(screen.getByRole('link', { name: /Question · Collect results/ }))
+  await screen.findByText(prompt)
+  expect(screen.getByRole('link', { name: /Inspect ticket and proof · attempt 1 · stopped/ })).toHaveAttribute('href', '/work?hat=hat-b&ticket=ticket-1')
+  await userEvent.type(screen.getByLabelText('Answer'), 'Implement this simulator only')
+  await userEvent.dblClick(screen.getByRole('button', { name: 'Send and continue' }))
+  await screen.findByText(/queued · v5$/)
+  expect(server.sent.filter(r => r.method === 'POST' && r.path === path).map(r => r.body)).toEqual([
+    { nonce: snapshot.nonce, expires_at: snapshot.expires_at, choice: 'answer', note: 'Implement this simulator only' },
+  ])
+  expect(server.sent.some(r => r.path.includes('/transcript'))).toBe(false)
 })

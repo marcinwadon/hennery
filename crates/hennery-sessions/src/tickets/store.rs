@@ -248,7 +248,19 @@ impl Store {
         ensure!((1..=200).contains(&limit) && after.len() <= 128, INVALID);
         let mut c = self.conn();
         let tx = c.transaction()?;
-        active_hat(&tx, self.owner_id(), hat)?;
+        self.card_page(&tx, hat, after, limit, ready)
+    }
+
+    pub(crate) fn card_page(
+        &self,
+        tx: &Transaction<'_>,
+        hat: &str,
+        after: &str,
+        limit: usize,
+        ready: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<TicketPage> {
+        ensure!((1..=200).contains(&limit) && after.len() <= 128, INVALID);
+        active_hat(tx, self.owner_id(), hat)?;
         let mut tickets = {
             let mut stmt=tx.prepare("SELECT body,reviewed_version FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND id>?3 ORDER BY id LIMIT ?4")?;
             stmt.query_map(params![self.owner_id(), hat, after, (limit + 1) as i64], decode)?
@@ -262,7 +274,7 @@ impl Store {
         };
         let ids: Vec<_> = tickets.iter().map(|t| t.id.as_str()).collect();
         let mut projections = match ready {
-            Some(ready) => crate::work_runner::projection::page(&tx, self.owner_id(), hat, &ids, ready)?,
+            Some(ready) => crate::work_runner::projection::page(tx, self.owner_id(), hat, &ids, ready)?,
             None => Default::default(),
         };
         // Aggregate both card decorations in one bounded query for the whole page.
@@ -282,7 +294,6 @@ impl Store {
                 ticket.projection = projections.remove(&ticket.id);
             }
         }
-        tx.commit()?;
         Ok(TicketPage { tickets, next_cursor })
     }
 

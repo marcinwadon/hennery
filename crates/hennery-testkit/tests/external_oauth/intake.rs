@@ -542,3 +542,4 @@ async fn expiry_while_polling_returns_only_the_challenge() {
     assert_eq!(response.status(), 401);
     assert!(!response.text().await.unwrap().contains("ticket_id"));
 }
+mod daily;
