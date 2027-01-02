@@ -12,6 +12,7 @@ pub struct Projection {
     pub primary_reason: &'static str,
     pub label: &'static str,
     pub generation: Option<i64>,
+    pub outcome_limit: i64,
     pub phase: Option<String>,
     pub next_check: Option<i64>,
     pub runner_revision: Option<i64>,
@@ -202,7 +203,22 @@ pub(crate) fn page(
             verify_stop: row.get(19)?,
             wait_reason: row.get(24)?,
         };
-        let (task_state, execution_state, primary_reason, label) = facts.classify();
+        let generation: Option<i64> = row.get(9)?;
+        let (task_state, execution_state, primary_reason, label) = match facts.classify() {
+            (state, _, "ticket.paused" | "queue.ready" | "wait.host" | "capacity.project" | "retry.scheduled", _)
+                if !facts.manual
+                    && matches!(facts.status.as_str(), "queued" | "paused")
+                    && generation.is_some_and(|n| n >= super::OUTCOME_LIMIT) =>
+            {
+                (
+                    state,
+                    "waiting",
+                    "budget.exhausted",
+                    "Total attempt limit reached. Review before Run now.",
+                )
+            }
+            other => other,
+        };
         let launch = super::runner_session::Launch::read(row.get(15)?, row.get(16)?, row.get(17)?, None)?;
         result.insert(
             row.get(0)?,
@@ -212,7 +228,8 @@ pub(crate) fn page(
                 execution_state,
                 primary_reason,
                 label,
-                generation: row.get(9)?,
+                generation,
+                outcome_limit: super::OUTCOME_LIMIT,
                 phase: facts.phase,
                 next_check,
                 runner_revision: row.get(6)?,

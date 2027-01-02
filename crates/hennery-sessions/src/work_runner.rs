@@ -66,6 +66,8 @@ struct Attempt {
     checkpoint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     feedback: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outcome_check: Option<serde_json::Value>,
     #[serde(skip)]
     effect_pending: bool,
     next_check: Option<i64>,
@@ -116,6 +118,9 @@ pub(crate) fn runner_in(tx: &Transaction<'_>, owner: &str, hat: &str, project: &
         .transpose()
 }
 
+// Generations survive normal waits, answers, model changes and restart.
+// The smaller crash budget remains independent.
+pub(crate) const OUTCOME_LIMIT: i64 = 12;
 const STEWARD_WAIT: &str = "Waiting for the current external steward to hand off the linked object";
 const STEWARD_RELEASED: &str =
     "The linked source no longer has another active steward. Resume the assignment from its latest checkpoint.";
@@ -282,7 +287,7 @@ impl Store {
         let require_stop = live && unconfirmed && !provably_unsent;
         // Keep only ticket-owned scheduling and recovery evidence. A deletion
         // on an unreachable host cannot prove the original process has ended.
-        tx.execute("UPDATE work_attempts SET session_id=NULL,host_id='',agent='',cwd='',phase=?3,checkpoint='',feedback=NULL,question=NULL,runtime_pending=NULL,
+        tx.execute("UPDATE work_attempts SET session_id=NULL,host_id='',agent='',cwd='',phase=?3,checkpoint='',feedback=NULL,outcome_check=NULL,question=NULL,runtime_pending=NULL,
             stopping_since=CASE WHEN ?4 THEN unixepoch()-180 ELSE NULL END,changed_at=unixepoch() WHERE owner_id=?1 AND session_id=?2",
             params![owner,session,if require_stop{"stopping"}else{"stopped"},require_stop])?;
         let purging: bool = tx.query_row(
@@ -375,6 +380,30 @@ impl Store {
             return Ok(None);
         }
         let (generation,budget):(i64,i64)=tx.query_row("SELECT coalesce(max(generation),0)+1,coalesce((SELECT budget FROM work_attempts WHERE ticket_id=?1 AND owner_id=?2 ORDER BY generation DESC LIMIT 1),0)+1 FROM work_attempts WHERE ticket_id=?1 AND owner_id=?2",params![id,owner],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if generation > OUTCOME_LIMIT {
+            // A fresh operator start buys this generation only. External
+            // run consent cannot extend a depleted outcome.
+            if let Some(sequence) = manual {
+                let actor: String = tx.query_row(
+                    "SELECT actor FROM work_manual_runs WHERE owner_id=?1 AND sequence=?2",
+                    params![owner, sequence],
+                    |r| r.get(0),
+                )?;
+                anyhow::ensure!(
+                    actor == "operator:manual-run" || (actor.starts_with("session:") && actor.ends_with(":manual-run")),
+                    "work_outcome_budget"
+                );
+            } else {
+                change(
+                    self,
+                    tx,
+                    &ticket,
+                    "paused",
+                    "Total attempt limit reached. Review the checkpoints and use Run now for one more attempt.",
+                )?;
+                return Ok(None);
+            }
+        }
         if budget > 8 {
             change(
                 self,
@@ -452,6 +481,7 @@ impl Store {
                 "Recheck the live head, CI and review before acting on feedback. Repair in-scope failures and re-test. When waiting, report wait_reason and a checkpoint for the next worker. ",
                 "Reconcile previous checkpoints and any uncertain external effect before making changes; record an effect checkpoint before a non-repeatable action. ",
                 "Use work_report to save progress, wait, ask or finish with evidence. ",
+                "If source_snapshot.finish_check is present, include the live observed_head with done. Inspect the response. A wait means the outcome was not accepted. ",
                 "Stop when your assignment is no longer current. ",
                 "Acknowledge only operations you verified.",
             ),

@@ -21,11 +21,13 @@ export function Delegate({ hat, project, open, cancel }: {
   const [url, setUrl] = useState('')
   const [destination, setDestination] = useState(project)
   const [host, setHost] = useState('')
+  const [verify, setVerify] = useState(false)
   const [title, setTitle] = useState('')
   const [scope, setScope] = useState('')
   const [finish, setFinish] = useState('')
   const github = /^https:\/\/github\.com\//i.test(url.trim())
   const jira = /^https:\/\/[a-z\d-]+\.atlassian\.net\/browse\//i.test(url.trim())
+  const pull = github && /\/pull\/\d+\/?$/i.test(url.trim())
   const ready = jira || (github && hosts.some(h => h.host_id === host && h.connected))
   return <Dialog title="Delegate linked work" busy={action.busy} onClose={cancel}>
     <form className="wk-editor" onSubmit={async event => {
@@ -33,18 +35,21 @@ export function Delegate({ hat, project, open, cancel }: {
       if (!ready) return
       const ticket = await action.send<Ticket>('POST', workApi(hat.id) + '/work/origins', {
         project: destination.trim(), url: url.trim(), ...(github ? { observer: host } : {}),
-        action: { kind: 'delegate', title: title.trim(), scope: scope.trim(), finish: finish.trim() },
+        action: { kind: 'delegate', title: title.trim(), scope: scope.trim(), finish: finish.trim(), ...(pull && verify ? { verify_on_finish: true } : {}) },
       })
       if (ticket) open(ticket)
     }}>
       <p className="wk-muted">Hat · {hat.name}. New tickets start paused. An existing delegation opens unchanged. No source updates or automatic runs.</p>
       <Input label="Project" required value={destination} onChange={e => setDestination(e.target.value)} />
-      <Input label="Issue or pull request URL" type="url" required value={url} onChange={e => { setUrl(e.target.value); setHost('') }} />
+      <Input label="Issue or pull request URL" type="url" required value={url} onChange={e => { setUrl(e.target.value); setHost(''); setVerify(false) }} />
       {github ? <>
-        <Select label="Read once with GitHub CLI" value={host} onChange={e => setHost(e.target.value)}>
+        <Select label="Read once with GitHub CLI" value={host} onChange={e => { setHost(e.target.value); setVerify(false) }}>
           <option value="">Select an observer for {hat.name}</option>
           {hosts.map(h => <option key={h.host_id} value={h.host_id} disabled={!h.connected}>{h.name}{h.connected ? '' : ' · offline'}</option>)}
         </Select>
+        {pull && <label><input type="checkbox" checked={verify} disabled={!ready} onChange={e => setVerify(e.target.checked)} /> Require passing CI and approval on the exact PR head
+          <span className="wk-muted wk-plain-text">Allow the selected observer one extra PR read at finish per attempt for 24 hours, up to 12 attempts. You can revoke reads. Expiry or withdrawal blocks worker completion.</span>
+        </label>}
         {!hosts.length && <p>No GitHub observer is paired with this hat.</p>}
         <p>Allow one read of this issue or PR using the selected host. Source text stays in operator review. Only your task and scope go to the ticket.</p>
       </> : <p>{jira ? 'Jira link only. No connection or status check.' : 'Use a github.com issue or pull request, or an Atlassian Cloud /browse/ link without query parameters.'}</p>}
@@ -54,7 +59,7 @@ export function Delegate({ hat, project, open, cancel }: {
       {action.error && <p role="alert">{action.error}</p>}
       <div className="wk-actions wk-actions-end">
         <Button onClick={cancel} disabled={action.busy}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={!ready || action.busy}>{github ? 'Read once and delegate' : 'Delegate paused'}</Button>
+        <Button type="submit" variant="primary" disabled={!ready || action.busy}>{pull && verify ? 'Delegate with finish checks' : github ? 'Read once and delegate' : 'Delegate paused'}</Button>
       </div>
     </form>
   </Dialog>
@@ -72,6 +77,18 @@ export function OriginPanel({ origin: o, ticket, reload }: { origin: Origin; tic
     {o.checked && <span>Last complete read {when(o.checked)} · {latest.kind}</span>}
     {o.problem && <p role="alert">Last read incomplete · {o.problem} · {when(o.attempted!)}. Showing the previous snapshot.</p>}
     {latest.head && <span>Observed head {latest.head} · Reported checks {latest.checks || 'unknown'} · Review {latest.review || 'unknown'}</span>}
+    {latest.head_evidence && <span className="wk-plain-text">{o.problem || !o.expires || now >= o.expires * 1000 ? 'Historical check' : 'At last read'} · CI {latest.head_evidence.ci ?? 'unknown'} · Review {latest.head_evidence.review ?? 'unknown'}</span>}
+    {o.finish_check && <>
+      <strong>PR check required at completion</strong>
+      <span>{o.finish_check.revoked ? 'Read permission revoked' : now >= o.finish_check.expires * 1000 ? 'Read permission expired' : 'Read permission until ' + when(o.finish_check.expires)}</span>
+      {!o.finish_check.revoked && now < o.finish_check.expires * 1000 && <Button small disabled={action.busy} onClick={async () => {
+        const updated = await action.send<Ticket>('POST', workApi(ticket.hat_id) + '/work/origins', {
+          url: latest.url, observer: o.observer, project: ticket.project,
+          action: { kind: 'revoke_checks', ticket_id: ticket.id, epoch: o.epoch },
+        })
+        if (updated) reload()
+      }}>Revoke finish reads</Button>}
+    </>}
     {o.changes.length > 0 && <p className="ui-callout ui-callout-warn">Review changes to {o.changes.join(', ')} before starting. The local scope is unchanged by this read.</p>}
     <details>
       <summary>Compare source and local scope</summary>
