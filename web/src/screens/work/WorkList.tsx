@@ -2,6 +2,7 @@
 // request box, search and filters, source chips with counts, then a group
 // per state with a card per ticket. The card's first line is always where
 // the ticket came from.
+import { originLabel } from './Origin'
 import { useState, type ReactNode } from 'react'
 import { useClient } from '../../app-client'
 import {
@@ -228,6 +229,7 @@ export default function WorkList({ prompts, coverage, stale, remember, hat, hats
         <button type="button" aria-pressed={mode === 'projects'} onClick={() => { reset(); setMode('projects') }}>Projects</button>
       </div>
       {coverage}
+      {mode === 'work' && !stale.has(destination.id) && <Link className="btn btn-link btn-sm" to={workLink(destination.id, { view: 'delegate', project: project || 'default' })}>Delegate linked work</Link>}
       {project && mode !== 'projects' && <div className="daily-scope">
         <strong>{projectHat ? hatLabel(projectHat) + ' / ' : ''}{project}</strong>
         <Button small onClick={() => { setProject(''); setProjectHat(''); reset() }}>All projects</Button>
@@ -361,6 +363,7 @@ function TicketCard({ ticket: t, hat, selected, now }: { ticket: Ticket; hat: Ha
       <span className="tk-top"><SourceMark url={t.source?.url} more={t.linked_sources ?? 0} /><span>{ago(t.updated_at, now)}</span></span>
       <span className="tk-title"><span className={`ui-status-${state.status} tk-state-i`}><Icon name={state.icon} variant="16/solid" size={16} /><span className="sr-only">{statusLabel[t.status]}: </span></span><span>{t.title}</span></span>
       {t.projection && <span className="tk-next">{t.projection.manual && 'Manual · '}{t.projection.label}</span>}
+      {t.origin && <span className="tk-next">{originLabel(t.origin, now)}{t.origin.changes.length ? ' · Review changes' : ''}</span>}
       {t.projection?.last_progress_at && <span>Last worker progress · {ago(t.projection.last_progress_at, now)}</span>}
       {t.proof && t.proof.total > 0 && <span>{t.proof.recorded}/{t.proof.total} criteria with evidence</span>}
       {next && <span className="tk-next">{next}</span>}

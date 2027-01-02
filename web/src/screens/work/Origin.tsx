@@ -1,0 +1,102 @@
+import { useState } from 'react'
+import { when, workApi, type Origin, type OriginSummary, type Ticket } from '../../api/work'
+import Dialog from '../../components/Dialog'
+import { useSessionScope } from '../../components/SessionScope'
+import { Button, Input, Select, Textarea } from '../../components/ui'
+import type { HatItem } from '../../generated/protocol'
+import { useNow } from '../../hooks/useNow'
+import { useWorkMutation } from './useWorkMutation'
+
+export function originLabel(o: OriginSummary, now: number) {
+  if (o.latest.provider === 'jira') return 'Jira · link only · unverified'
+  const stale = o.problem || !o.checked || !o.expires || now >= o.expires * 1000
+  return 'GitHub · ' + o.latest.state + (stale ? ' · stale' : ' · checked ' + when(o.checked!))
+}
+
+export function Delegate({ hat, project, open, cancel }: {
+  hat: HatItem; project: string; open: (t: Ticket) => void; cancel: () => void
+}) {
+  const action = useWorkMutation()
+  const hosts = useSessionScope()?.hosts?.filter(h => !h.revoked_at && h.default_hat_id === hat.id && h.capabilities.includes('work_github_read')) ?? []
+  const [url, setUrl] = useState('')
+  const [destination, setDestination] = useState(project)
+  const [host, setHost] = useState('')
+  const [title, setTitle] = useState('')
+  const [scope, setScope] = useState('')
+  const [finish, setFinish] = useState('')
+  const github = /^https:\/\/github\.com\//i.test(url.trim())
+  const jira = /^https:\/\/[a-z\d-]+\.atlassian\.net\/browse\//i.test(url.trim())
+  const ready = jira || (github && hosts.some(h => h.host_id === host && h.connected))
+  return <Dialog title="Delegate linked work" busy={action.busy} onClose={cancel}>
+    <form className="wk-editor" onSubmit={async event => {
+      event.preventDefault()
+      if (!ready) return
+      const ticket = await action.send<Ticket>('POST', workApi(hat.id) + '/work/origins', {
+        project: destination.trim(), url: url.trim(), ...(github ? { observer: host } : {}),
+        action: { kind: 'delegate', title: title.trim(), scope: scope.trim(), finish: finish.trim() },
+      })
+      if (ticket) open(ticket)
+    }}>
+      <p className="wk-muted">Hat · {hat.name}. New tickets start paused. An existing delegation opens unchanged. No source updates or automatic runs.</p>
+      <Input label="Project" required value={destination} onChange={e => setDestination(e.target.value)} />
+      <Input label="Issue or pull request URL" type="url" required value={url} onChange={e => { setUrl(e.target.value); setHost('') }} />
+      {github ? <>
+        <Select label="Read once with GitHub CLI" value={host} onChange={e => setHost(e.target.value)}>
+          <option value="">Select an observer for {hat.name}</option>
+          {hosts.map(h => <option key={h.host_id} value={h.host_id} disabled={!h.connected}>{h.name}{h.connected ? '' : ' · offline'}</option>)}
+        </Select>
+        {!hosts.length && <p>No GitHub observer is paired with this hat.</p>}
+        <p>Allow one read of this issue or PR using the selected host. Source text stays in operator review. Only your task and scope go to the ticket.</p>
+      </> : <p>{jira ? 'Jira link only. No connection or status check.' : 'Use a github.com issue or pull request, or an Atlassian Cloud /browse/ link without query parameters.'}</p>}
+      <Input label="Local task" required value={title} onChange={e => setTitle(e.target.value)} />
+      <Textarea label="Scope of work" required rows={2} value={scope} onChange={e => setScope(e.target.value)} />
+      <Input label="Done when" required value={finish} onChange={e => setFinish(e.target.value)} />
+      {action.error && <p role="alert">{action.error}</p>}
+      <div className="wk-actions wk-actions-end">
+        <Button onClick={cancel} disabled={action.busy}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={!ready || action.busy}>{github ? 'Read once and delegate' : 'Delegate paused'}</Button>
+      </div>
+    </form>
+  </Dialog>
+}
+
+export function OriginPanel({ origin: o, ticket, reload }: { origin: Origin; ticket: Ticket; reload: () => void }) {
+  const action = useWorkMutation()
+  const now = useNow(10000)
+  const host = useSessionScope()?.hosts?.find(h => h.default_hat_id === ticket.hat_id && h.host_id === o.observer && !h.revoked_at && h.capabilities.includes('work_github_read'))
+  const latest = o.latest
+  const contract = o.contract
+  return <section className="daily-facts wk-origin" aria-label="External source">
+    <strong>{originLabel(o, now)}</strong>
+    <span>Business status belongs to the source. Local proof is unverified for this revision.</span>
+    {o.checked && <span>Last complete read {when(o.checked)} · {latest.kind}</span>}
+    {o.problem && <p role="alert">Last read incomplete · {o.problem} · {when(o.attempted!)}. Showing the previous snapshot.</p>}
+    {latest.head && <span>Observed head {latest.head} · Reported checks {latest.checks || 'unknown'} · Review {latest.review || 'unknown'}</span>}
+    {o.changes.length > 0 && <p className="ui-callout ui-callout-warn">Review changes to {o.changes.join(', ')} before starting. The local scope is unchanged by this read.</p>}
+    <details>
+      <summary>Compare source and local scope</summary>
+      <h4>Original task · {contract.title}</h4>
+      <p>{contract.scope}</p><p>Done when {contract.finish}</p>
+      <p>Review scope changes or external actions separately. No restricted execution profile is attached.</p>
+      <h4>Current task · {ticket.title}</h4>
+      <p>{ticket.description}</p>{ticket.criteria.map((c,i) => <p key={i}>{c.text}</p>)}
+      {o.checked && (['baseline', 'latest'] as const).map(key => {
+        const f = o[key]
+        return <div key={key}>
+          <h4>{key === 'baseline' ? 'At delegation' : 'Last complete read'} · {f.state}</h4>
+          <p>Revision {f.revision}</p>{f.head && <p>Head {f.head}</p>}
+          <p>Assigned · {f.assigned?.join(', ') || 'unassigned'}</p>
+          <strong>{f.title}</strong><p className="wk-plain-text">{f.body}</p>
+        </div>
+      })}
+    </details>
+    {o.observer && <Button small disabled={!host?.connected || action.busy} onClick={async () => {
+      const result = await action.send<Ticket>('POST', workApi(ticket.hat_id) + '/work/origins', {
+        url: latest.url, observer: o.observer, project: ticket.project,
+        action: { kind: 'refresh', ticket_id: ticket.id, epoch: o.epoch },
+      })
+      if (result) reload()
+    }}>Read once via {host?.name ?? 'unavailable observer'}</Button>}
+    {action.error && <p role="alert">{action.error} <Button small onClick={reload}>Reload ticket</Button></p>}
+  </section>
+}

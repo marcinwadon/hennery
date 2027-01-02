@@ -11,8 +11,8 @@ pub(crate) mod projection;
 mod runner_session;
 mod tools;
 pub(crate) use api::apply_answer_in;
-pub(crate) use api::require_fresh;
 pub use api::router;
+pub(crate) use api::{require_fresh, respond};
 pub(crate) use tools::{context, discovery, execute};
 
 // Operator reads and reviews are separate from the session tool catalogue.

@@ -1030,3 +1030,6 @@ async fn github_work_reads_use_the_paired_socket_and_sanitize_errors() {
         }
     }
 }
+
+#[path = "projects/origins.rs"]
+mod origins;
