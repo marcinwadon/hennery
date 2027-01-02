@@ -1829,6 +1829,15 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
         rpc(&external, "work_import", manifest.clone()).await["structuredContent"]["code"],
         "operator_required"
     );
+    // Simulate the durable delivery facts for a direct turn that an external
+    // client subsequently steers. The native MCP binding must confer no write authority.
+    conn.execute("UPDATE turns SET input_origin='{\"kind\":\"operator\"}' WHERE session_id='external-intake' AND turn_id='external-turn' AND owner_id=?1",[owner]).unwrap();
+    conn.execute("INSERT INTO events(session_id,kind,body,ts,owner_id) VALUES('external-intake','steering_attempt',?1,'2026-01-01T00:00:00Z',?2)",
+        rusqlite::params![json!({"turn_id":"external-turn","origin":{"kind":"external_client","client_id":"fixture","operation_id":"steer"}}).to_string(),owner]).unwrap();
+    assert_eq!(
+        rpc(&external, "work_import", manifest.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
     for id in ["importer", "replay", "other-intake"] {
         assert!(
             h.state

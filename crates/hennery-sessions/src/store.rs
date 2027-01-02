@@ -2222,6 +2222,11 @@ impl Store {
         hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,
+            "external_work_run",
+            &["ALTER TABLE external_work_reads ADD COLUMN run_id TEXT;"],
+        )?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
             "work_decision_peers",
             crate::work_decision_peers::MIGRATIONS,
         )?;

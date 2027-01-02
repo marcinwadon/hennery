@@ -91,7 +91,7 @@ pub(super) fn state_in(tx: &Transaction<'_>, owner: &str, ticket: &Ticket) -> Re
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn request_in(
+pub(crate) fn request_in(
     tx: &Transaction<'_>,
     store: &Store,
     hat: &str,

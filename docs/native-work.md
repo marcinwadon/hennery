@@ -17,7 +17,7 @@ Open **Inbox** and check the hat, project and risk. Only a live session request,
 - A worker answer returns the ticket to its existing queue. The scheduler still checks runner authority and admission conditions.
 - **Approve GO** requires a manual verification note. Inspect each prerequisite first. **Keep paused** records that choice and leaves the gate open for a later review. Reopening an approved gate invalidates dependent completion and blocks admission until fresh evidence is recorded.
 
-If a worker stopped after asking whether an imported ticket may proceed, open **Inbox → Question**. Review the current ticket, version and scope. Use **Send and continue** for an ordinary clarification. A paused import describes initial admission. It does not record approval to start another ticket. The connected client currently has no direct question-text or answer tool. See the [regression and planned authority checks](plans/2027-01-01-work-execution.md#field-regression--historical-pause-after-an-authorised-start).
+If a worker stopped after asking whether an imported ticket may proceed, open **Inbox → Question**. Review the current ticket, version and scope. Use **Send and continue** for an ordinary clarification, or [delegate ordinary Work answers](work-answers.md). A paused import describes initial admission. Each other paused ticket still needs an explicit start.
 
 The review expires in five minutes. Confirm your operator identity when prompted. After a conflict, expiry or uncertain response, read the current ticket or proposal again. A new review requires a new choice. An unavailable hat is shown separately. A temporary read failure leaves the last successful list marked stale. Refresh before acting. **Load more** extends a partial list. Check the destination hat and project before using Quick request.
 
@@ -279,7 +279,7 @@ Work uses the existing external MCP endpoint at `/mcp/external/hennery`. Refresh
 |---|---|
 | `work_capabilities` | None. Returns allowed project IDs, names, hats, limits and grant expiry. |
 | `work_list_tickets` | `project_id`, optional `after` or exact `external_key` |
-| `work_get_ticket` | `project_id`, `ticket_id`, optional `after` for criteria and reported evidence |
+| `work_get_ticket` | `project_id`, `ticket_id`, optional `after` for criteria and reported evidence. Includes prerequisite IDs, status and import keys within the granted project. |
 | `work_list_attempts` | `project_id`, `ticket_id`, optional `before` for older generations |
 | `work_list_proposals` | `project_id`, optional `after` |
 | `work_proposal_get` | `project_id`, `proposal_id`. Returns the kind and decision state without the proposed configuration. |
@@ -297,8 +297,12 @@ After granting read access, expand **Work projects** on that same connection. Ea
 | Allow paused intake | `intake` | Use `work_create_ticket(fields)` or `work_import(tickets)` to add paused work with stable keys, dependencies and optional manual gates. |
 | Allow next-step edits | `edit` | Use `work_edit_ticket(ticket_id, expected_version, patch)` to change only `next_action` (1–2048 UTF-8 bytes) on a paused ticket without attempts or a manual gate. |
 | Allow change feed | `events` | Poll `work_changes(project_id, after, limit?)` for changes since a snapshot. No callback address or session event permission is involved. |
+| Allow ordinary Work answers | `answer` | Read and answer the current ordinary question under its exact ticket version and attempt generation. |
+| Allow manual Work runs | `run` | Start one selected eligible paused or queued ticket with the project's configured runner. |
 
-These permissions cannot release work, issue GO, change authority, supply evidence, configure runners, contact a provider or approve an action. A subsequent operator release can run the ticket under the project's existing runner permissions. Inspect client-authored content and runner authority before releasing it. Ticket history identifies connected app changes by client and operation ID.
+GO, authority changes, privileged approvals and runner configuration retain their operator controls. Ticket history identifies connected app changes by client and operation ID.
+
+For `work_run_ticket`, use the `run` capability and binding from `work_capabilities`, the current runner revision, the exact ticket ID and version, and a stable request key. The runner must be online and in the connected app's authorized host and folder scope. The request reserves one attempt and returns its generation. If the runner cannot admit it now, the request leaves the ticket unchanged. Resolve the blocker, then retry with the same key and payload. Read `work_list_attempts` for progress. Removing permission before worker handoff prevents the queued handoff. A turn that has already started retains its existing Work scope.
 
 Refresh `tools/list` after a change. A tool can be available in just one project. Use the exact row from `work_capabilities().projects` for every command. Read is common to all returned projects. Extra grants appear in that row's `permissions` object. Copy the relevant ID to `capability_id`, copy `binding` unchanged, and pass `runner_revision` as `expected_runner_revision` (zero if there is no runner). For edits use the current `projection.ticket_version`. Never supply a path, operator identity or session. For example, these arguments to `work_import` create a simulator and a dependent gate.
 

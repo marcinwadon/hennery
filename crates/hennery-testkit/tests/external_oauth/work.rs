@@ -3,11 +3,16 @@ use hennery_kernel::hats::HatChange;
 use rusqlite::params;
 
 async fn access(f: &Fixture) -> (String, Value) {
+    access_from(f, "/project").await
+}
+
+async fn access_from(f: &Fixture, root: &str) -> (String, Value) {
     let client = f.client().await;
     let id = f.pending(&client).await;
     let mut grant = f.grant(&id, true);
     grant["read_metadata"] = json!(false);
     grant["existing_sessions"] = json!(false);
+    grant["roots"][0]["root"] = json!(root);
     let response: Value = f
         .operator
         .post(format!("{}/api/external-oauth/consent", f.base))
@@ -199,6 +204,20 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
     );
     assert_eq!(detail["criteria"][0]["text"], "one");
     assert_eq!(detail["projection"]["primary_reason"], "runner.disabled");
+    db.execute(
+        "INSERT INTO work_ticket_dependencies VALUES(?1,?2,?3,?4)",
+        params![owner, f.hat, a2, a],
+    )
+    .unwrap();
+    let dependencies = data(
+        f.rpc(bearer, "work_get_ticket", json!({"project_id":id,"ticket_id":a2}))
+            .await,
+    );
+    assert_eq!(
+        dependencies["dependencies"],
+        json!([{"ticket_id":a,"status":"queued","external_key":"KEY-1"}])
+    );
+    assert!(!dependencies.to_string().contains(&b));
     let next = data(
         f.rpc(
             bearer,
@@ -344,3 +363,4 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
 
 mod answers;
 mod intake;
+mod runs;

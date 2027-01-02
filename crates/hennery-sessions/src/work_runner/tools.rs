@@ -355,8 +355,11 @@ pub(super) fn operator_turn(
     store: &Store,
     c: &SessionToolContext,
 ) -> Result<Option<(String, String)>> {
+    if !crate::work_decision_peers::trusted_native_turn(tx, store.owner_id(), c.session_id())? {
+        return Ok(None);
+    }
     let source=tx.query_row("SELECT t.turn_id,t.content FROM sessions s JOIN turns t ON t.owner_id=s.owner_id AND t.session_id=s.id AND t.turn_id=s.open_turn_id
-        WHERE s.owner_id=?1 AND s.id=?2 AND json_extract(t.input_origin,'$.kind')='operator'",params![store.owner_id(),c.session_id()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+        WHERE s.owner_id=?1 AND s.id=?2",params![store.owner_id(),c.session_id()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
     source
         .map(|(turn, raw)| {
             let text = serde_json::from_str::<Vec<Value>>(&raw)?
