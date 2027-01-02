@@ -327,6 +327,7 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_effect_unresolved",
         "work_request_text",
         "work_request_url",
+        "work_finish_check",
         "work_source_uncertain",
         "invalid_intake",
         "source_unavailable",
@@ -405,6 +406,9 @@ pub fn error_message(error: &anyhow::Error) -> String {
         "schedule_text" => Some("the prompt takes at most 16 KiB of text"),
         "empty_prompt" => Some("write what the scheduled turn should do"),
         "scheduled_turn_gone" => Some("no such turn waits in this session; it has started or was cancelled"),
+        "work_finish_check" => Some(
+            "Read work_current. A protected PR requires the current observed_head and one live check per generation. If consumed, wait for a new attempt. Ask the operator about changed scope, revoked or expired access.",
+        ),
         "work_source_uncertain" => Some(
             "Verify source access and ownership before starting a non-repeatable effect. Schedule a work_report wait or ask the operator.",
         ),

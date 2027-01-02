@@ -113,7 +113,7 @@ pub(super) fn attempts_in(
         "SELECT a.generation,a.session_id,a.phase,a.checkpoint,coalesce(a.next_check,a.retry_after),a.started_at,a.host_id,a.agent,a.cwd,
                 a.launch_config,e.evidence,e.attach_generation,coalesce(s.configuration_error,o.code,s.failure_reason),
                 EXISTS(SELECT 1 FROM work_manual_runs m WHERE m.owner_id=a.owner_id
-                   AND m.ticket_id=a.ticket_id AND m.generation=a.generation),a.feedback,a.effect_pending
+                   AND m.ticket_id=a.ticket_id AND m.generation=a.generation),a.feedback,a.effect_pending,a.outcome_check
          FROM work_attempts a
          LEFT JOIN session_attach_evidence e ON e.owner_id=a.owner_id AND e.session_id=a.session_id
          LEFT JOIN sessions s ON s.owner_id=a.owner_id AND s.id=a.session_id
@@ -127,6 +127,10 @@ pub(super) fn attempts_in(
             generation: r.get(0)?,
             manual: r.get(13)?,
             effect_pending: r.get(15)?,
+            outcome_check: r
+                .get::<_, Option<String>>(16)?
+                .map(|v| serde_json::from_str(&v))
+                .transpose()?,
             session_id: r.get(1)?,
             phase: r.get(2)?,
             checkpoint: r.get(3)?,

@@ -130,6 +130,12 @@ pub(crate) fn summary(s: &AppState, hat: &str, after: &str, limit: usize) -> Res
                 .delivery
                 .as_ref()
                 .is_some_and(|d| d.recorded_for(t, hennery_kernel::secret::unix_now()));
+            // Delivery availability and a worker's own evidence are not
+            // independent verification of a remote or local outcome.
+            let verified = recorded
+                && t.source.is_none()
+                && t.linked_sources == 0
+                && t.delivery.as_ref().is_some_and(|d| d.actor.starts_with("operator"));
             t.criteria.clear();
             t.steps.clear();
             t.authority.clear();
@@ -140,7 +146,7 @@ pub(crate) fn summary(s: &AppState, hat: &str, after: &str, limit: usize) -> Res
             t.next_action = t.next_action.chars().take(240).collect();
             let mut item = serde_json::to_value(&*t)?;
             let origin = origins.remove(&t.id);
-            item["proof"] = json!({"total":count,"recorded":proof,"verified":recorded && origin.is_none()});
+            item["proof"] = json!({"total":count,"recorded":proof,"verified":verified && origin.is_none()});
             if let Some(value) = origin {
                 item["origin"] = value;
             }
