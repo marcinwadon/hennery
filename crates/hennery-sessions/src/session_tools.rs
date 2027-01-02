@@ -302,6 +302,8 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "empty_prompt",
         "ticket_conflict",
         "ticket_request_conflict",
+        "work_decision_conflict",
+        "work_decision_expired",
         "work_import_conflict",
         "work_import_dependency",
         "work_import_duplicate",
@@ -418,6 +420,8 @@ pub fn error_message(error: &anyhow::Error) -> String {
             "Deliver readable text or a same-hat artifact revision. For an external result, wait for a current GitHub observation or ask the operator to open the result and confirm completion on the ticket.",
         ),
         "ticket_conflict" => Some("Re-read work_current and apply the change to its current version."),
+        "work_decision_conflict" => Some("Read the current ordinary question with work_get_question before answering."),
+        "work_decision_expired" => Some("The delegated question expired. Review it in Work."),
         "source_unavailable" => {
             Some("The source could not be verified. Recheck access and retry with the same request key.")
         }

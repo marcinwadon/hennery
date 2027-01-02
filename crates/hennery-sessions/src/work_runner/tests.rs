@@ -917,3 +917,157 @@ fn enabled_runner_waits_for_both_paused_import_release_and_go() {
         .unwrap();
     assert_eq!(id, child.id);
 }
+
+#[test]
+fn ordinary_question_requires_the_current_safe_generation_and_live_expiry() {
+    let f = Fixture::new();
+    f.assign();
+    let session = f.session();
+    let t = f.ticket();
+    let current = f
+        .store
+        .update_ticket(
+            &f.hat,
+            &t.id,
+            &format!("session:{session}"),
+            &UpdateTicket {
+                expected_version: t.version,
+                request_key: "ask".into(),
+                status: Some("blocked".into()),
+                next_action: Some("Which existing acceptance check comes first?".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut conn = f.store.conn();
+    let tx = conn.transaction().unwrap();
+    let owner = f.store.owner_id();
+    tx.execute(
+        "UPDATE work_attempts SET phase='stopped',question=?2 WHERE owner_id=?1 AND session_id=?3",
+        params![owner, current.next_action, session],
+    )
+    .unwrap();
+    crate::work_decisions::record_in(&tx, &f.store, &current, &session).unwrap();
+    let read = || crate::work_decisions::current_in(&tx, &f.store, &f.hat, "alpha", &current.id);
+    let question = serde_json::to_value(read().unwrap().unwrap()).unwrap();
+    let payload = json!({
+        "ticket_id": current.id, "decision_id": question["decision_id"], "generation": question["generation"],
+        "expected_version": current.version, "request_key": "answer", "answer": "Start with the listed smoke check."
+    });
+    let answer = |payload| {
+        crate::work_decisions::answer_in(
+            &tx,
+            &f.store,
+            &f.hat,
+            "alpha",
+            serde_json::from_value(payload).unwrap(),
+            "session:peer",
+            "one-consent",
+        )
+    };
+
+    tx.execute(
+        "UPDATE work_attempts SET effect_pending=1 WHERE owner_id=?1 AND session_id=?2",
+        params![owner, session],
+    )
+    .unwrap();
+    assert!(read().unwrap().is_none());
+    assert_eq!(
+        answer(payload.clone()).unwrap_err().to_string(),
+        "work_decision_conflict"
+    );
+    tx.execute(
+        "UPDATE work_attempts SET effect_pending=0,runtime_pending='permission' WHERE owner_id=?1 AND session_id=?2",
+        params![owner, session],
+    )
+    .unwrap();
+    assert!(read().unwrap().is_none());
+    tx.execute(
+        "UPDATE work_attempts SET runtime_pending=NULL WHERE owner_id=?1 AND session_id=?2",
+        params![owner, session],
+    )
+    .unwrap();
+
+    tx.execute(
+        "UPDATE work_ordinary_questions SET expires_at=unixepoch() WHERE owner_id=?1 AND ticket_id=?2",
+        params![owner, current.id],
+    )
+    .unwrap();
+    assert!(read().unwrap().is_none());
+    assert_eq!(
+        answer(payload.clone()).unwrap_err().to_string(),
+        "work_decision_expired"
+    );
+    tx.execute(
+        "UPDATE work_ordinary_questions SET expires_at=unixepoch()+60 WHERE owner_id=?1 AND ticket_id=?2",
+        params![owner, current.id],
+    )
+    .unwrap();
+    tx.execute(
+        "UPDATE work_runners SET enabled=0 WHERE owner_id=?1 AND hat_id=?2 AND project='alpha'",
+        params![owner, f.hat],
+    )
+    .unwrap();
+    let mut stale = payload.clone();
+    stale["generation"] = json!(2);
+    assert_eq!(answer(stale).unwrap_err().to_string(), "work_decision_conflict");
+    let accepted = answer(payload.clone()).unwrap();
+    assert_eq!(accepted["execution"], "manual_start_required");
+    assert_eq!(accepted["status"], "queued");
+    assert_eq!(answer(payload.clone()).unwrap(), accepted);
+    let mut changed = payload;
+    changed["answer"] = json!("Another answer");
+    assert_eq!(answer(changed).unwrap_err().to_string(), "ticket_request_conflict");
+    assert!(read().unwrap().is_none());
+    tx.commit().unwrap();
+    drop(conn);
+    f.assign();
+    assert_eq!(f.count(), 1);
+}
+
+#[test]
+fn upgrade_restores_an_existing_ordinary_question_from_attempt_and_history() {
+    let f = Fixture::new();
+    f.assign();
+    let t = f.ticket();
+    let session = f.session();
+    let question = "Which acceptance check should I do first?";
+    let updated = f
+        .store
+        .update_ticket(
+            &f.hat,
+            &t.id,
+            &format!("session:{session}"),
+            &UpdateTicket {
+                expected_version: t.version,
+                request_key: "ask-before-upgrade".into(),
+                status: Some("blocked".into()),
+                next_action: Some(question.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    {
+        let c = f.store.conn();
+        c.execute(
+            "UPDATE work_attempts SET phase='stopped',question=?2 WHERE owner_id=?1 AND session_id=?3",
+            params![f.store.owner_id(), question, session],
+        )
+        .unwrap();
+        c.execute_batch(
+            "DROP TABLE work_decision_receipts;
+            DROP TABLE work_ordinary_questions;
+            ALTER TABLE external_work_reads DROP COLUMN answer_id;
+            DELETE FROM schema_versions WHERE component='work_decisions';",
+        )
+        .unwrap();
+    }
+    let upgraded = Store::open(&f.dir.path().join("hennery.db")).unwrap();
+    let mut conn = upgraded.conn();
+    let tx = conn.transaction().unwrap();
+    let read = crate::work_decisions::current_in(&tx, &upgraded, &f.hat, "alpha", &t.id).unwrap();
+    let read = serde_json::to_value(read.unwrap()).unwrap();
+    assert_eq!(read["text"], question);
+    assert_eq!(read["version"], updated.version);
+    assert_eq!(read["kind"], "ordinary_work_question");
+}

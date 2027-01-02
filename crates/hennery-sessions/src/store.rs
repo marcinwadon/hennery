@@ -2214,6 +2214,12 @@ impl Store {
             "external_work_changes",
             &[include_str!("external_work_changes.sql")],
         )?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            "work_decision_peers",
+            crate::work_decision_peers::MIGRATIONS,
+        )?;
         // The transcript index's tables, a component of their own
         // (`history`): after `events`, which they reference.
         Self::migrate_history(&mut conn)?;

@@ -1,11 +1,11 @@
 use super::*;
 
-struct Reader {
-    token: String,
-    path: String,
+pub(super) struct Reader {
+    pub(super) token: String,
+    pub(super) path: String,
 }
 impl Reader {
-    async fn new(f: &Fixture) -> Self {
+    pub(super) async fn new(f: &Fixture) -> Self {
         let (_, token) = access(f).await;
         let token = token["access_token"].as_str().unwrap().to_owned();
         let info = data(f.rpc(&token, "hennery_capabilities", json!({})).await);
@@ -16,10 +16,10 @@ impl Reader {
         );
         Self { token, path }
     }
-    async fn projects(&self, f: &Fixture) -> Vec<Value> {
+    pub(super) async fn projects(&self, f: &Fixture) -> Vec<Value> {
         f.operator.get(&self.path).send().await.unwrap().json().await.unwrap()
     }
-    async fn change(&self, f: &Fixture, index: usize, cap: &str, allow: bool) -> Value {
+    pub(super) async fn change(&self, f: &Fixture, index: usize, cap: &str, allow: bool) -> Value {
         let row = &self.projects(f).await[index];
         let mut input = json!({"project_id":row["project_id"],"binding":row["binding"],"revision":row["revision"],"consent_id":row["consent_id"],"allow":allow});
         if cap != "read" {
@@ -34,7 +34,7 @@ impl Reader {
         );
         updated[index].clone()
     }
-    async fn grant(&self, f: &Fixture, index: usize, permissions: &[&str]) -> Value {
+    pub(super) async fn grant(&self, f: &Fixture, index: usize, permissions: &[&str]) -> Value {
         self.change(f, index, "read", true).await;
         for cap in permissions {
             self.change(f, index, cap, true).await;
@@ -73,7 +73,7 @@ impl Reader {
     }
 }
 
-fn db(f: &Fixture) -> rusqlite::Connection {
+pub(super) fn db(f: &Fixture) -> rusqlite::Connection {
     let db = rusqlite::Connection::open(f._dir.path().join("test.db")).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     db

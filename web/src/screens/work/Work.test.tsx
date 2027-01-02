@@ -744,6 +744,89 @@ it('saves project-scoped Codex settings selected from the host catalog', async (
   }))
 })
 
+it('grants and revokes ordinary Work answers for one peer in the selected project', async () => {
+  const path = base + '/work/decision-peers?project=lab'
+  const session = { id: 'peer-1', title: 'Build review', agent: 'codex', host_id: 'host-1', cwd: '/srv/code', lifecycle: 'parked' }
+  const empty = { project_id: 'project-lab', binding: 'binding-7', sessions: [session], grants: [], sessions_truncated: false }
+  const active = { id: 'consent-1', session_id: session.id, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'active' }
+  const revoked = { ...active, id: 'consent-2', status: 'revoked' }
+  let finish!: (response: Response) => void
+  const server = open('view=rules&project=lab', {
+    ['GET ' + base + '/ticket-categories?project=lab']: json(200, { labels: [], milestones: [] }),
+    ['GET ' + base + '/work/runner?project=lab']: json(200, null),
+    ['GET ' + path]: json(200, empty),
+    ['POST ' + path]: [
+      () => new Promise<Response>((resolve) => { finish = resolve }),
+      json(200, { ...empty, grants: [revoked] }),
+      json(200, { ...empty, grants: [{ ...active, id: 'consent-3' }] }),
+    ],
+  })
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Manage session access' }))
+  const form = await screen.findByRole('form', { name: 'Grant Work answer access' })
+  expect(within(form).getByRole('button', { name: 'Grant answer access' })).toBeDisabled()
+  await userEvent.selectOptions(within(form).getByLabelText('Session'), session.id)
+  await userEvent.selectOptions(within(form).getByLabelText('Access duration'), '3600')
+  expect(form).toHaveTextContent('peer-1 may answer in lab for 1 hour')
+  expect(form).toHaveTextContent('/srv/code')
+  expect(server.sent.some((request) => request.method === 'POST')).toBe(false)
+  await userEvent.dblClick(within(form).getByRole('button', { name: 'Grant answer access' }))
+  const writes = () => server.sent.filter((request) => request.method === 'POST' && request.path === path).map((request) => request.body)
+  const choice = { project_id: 'project-lab', binding: 'binding-7', session_id: session.id }
+  expect(writes()).toEqual([{ ...choice, expected_consent_id: null, action: 'grant', ttl_seconds: 3600 }])
+  await act(async () => finish(json(200, { ...empty, grants: [active] })))
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke answer access for peer-1' }))
+  expect(await screen.findByText('Answer access revoked.')).toBeVisible()
+  expect(screen.getByRole('list', { name: 'Session answer grants' })).toHaveTextContent('Revoked')
+  await userEvent.click(within(form).getByRole('button', { name: 'Grant answer access' }))
+  await waitFor(() => expect(writes()).toEqual([
+    { ...choice, expected_consent_id: null, action: 'grant', ttl_seconds: 3600 },
+    { ...choice, expected_consent_id: 'consent-1', action: 'revoke' },
+    { ...choice, expected_consent_id: 'consent-2', action: 'grant', ttl_seconds: 3600 },
+  ]))
+})
+
+it('requires a new read and choice after another operator changes a peer consent', async () => {
+  const path = base + '/work/decision-peers?project=default'
+  const peer = { id: 'peer-1', title: 'Review', agent: 'codex', host_id: 'host-1', cwd: '/srv/code', lifecycle: 'active' }
+  const access = { project_id: 'p1', binding: 'b1', sessions: [peer], grants: [], sessions_truncated: false }
+  const server = open('view=rules', {
+    ['GET ' + path]: [json(200, access), json(200, { ...access, binding: 'b2' })],
+    ['POST ' + path]: json(409, { code: 'stale_binding', message: 'Project binding changed' }),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Manage session access' }))
+  await userEvent.selectOptions(await screen.findByLabelText('Session'), peer.id)
+  await userEvent.click(screen.getByRole('button', { name: 'Grant answer access' }))
+  expect(await screen.findByText(/^Project binding changed/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Grant answer access' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh session access' }))
+  expect(await screen.findByRole('button', { name: 'Grant answer access' })).toBeDisabled()
+  expect(server.sent.filter((request) => request.method === 'POST' && request.path === path)).toHaveLength(1)
+})
+
+it('can revoke a peer by exact ID outside the recent access page', async () => {
+  const path = base + '/work/decision-peers?project=default'
+  const exact = path + '&session_id=older-peer'
+  const latest = { project_id: 'p1', binding: 'b1', sessions: [], grants: [], sessions_truncated: false, grants_truncated: true }
+  const peer = { id: 'older-peer', title: null, agent: 'codex', host_id: 'host-1', cwd: '/srv/code', lifecycle: 'active' }
+  const consent = { id: 'older-consent', session_id: peer.id, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'active' }
+  const found = { ...latest, sessions: [peer], grants: [consent], grants_truncated: false }
+  const server = open('view=rules', {
+    ['GET ' + path]: json(200, latest),
+    ['GET ' + exact]: json(200, found),
+    ['POST ' + exact]: json(200, { ...found, grants: [{ ...consent, id: 'revoked-consent', status: 'revoked' }] }),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Manage session access' }))
+  await userEvent.type(await screen.findByLabelText('Exact session ID'), peer.id)
+  await userEvent.click(screen.getByRole('button', { name: 'Find session' }))
+  expect(await screen.findByRole('option', { name: 'Untitled session · older-peer' })).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Revoke answer access for older-peer' }))
+  expect(await screen.findByText('Answer access revoked.')).toBeVisible()
+  expect(server.sent.find((request) => request.method === 'POST' && request.path === exact)?.body).toEqual({
+    project_id: 'p1', binding: 'b1', session_id: peer.id, expected_consent_id: consent.id, action: 'revoke',
+  })
+})
+
 it('finds an imported key on a later page without fetching card execution individually', async () => {
   const projection = { external_key: 'OFF-029', ticket_version: 3, label: 'Waiting for the configured host to reconnect' }
   const late = { ...ticket, id: 'later', title: 'Check simulator', projection }

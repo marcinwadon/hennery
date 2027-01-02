@@ -485,6 +485,9 @@ async fn endpoint(
                         | "invalid_ticket"
                         | "ticket_unchanged"
                         | "edit_unavailable"
+                        | "work_decision_conflict"
+                        | "work_decision_expired"
+                        | "ticket_request_conflict"
                         | "stale_version"
                         | "stale_revision") => code,
                         "invalid_arguments" => "invalid_arguments",
@@ -520,7 +523,8 @@ async fn endpoint(
                             "resync_required" => "restart_snapshot",
                             "stale_version" => "work_get_ticket",
                             "stale_revision" => "work_capabilities",
-                            "request_key_conflict" => "check_original_request",
+                            "work_decision_conflict" | "work_decision_expired" => "work_get_question",
+                            "request_key_conflict" | "ticket_request_conflict" => "check_original_request",
                             "busy" => "retry_same_request",
                             _ => "review_request",
                         };
