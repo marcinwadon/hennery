@@ -2849,6 +2849,12 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
                 );
                 assert!(prompt.contains("governs initial admission"), "{prompt}");
                 assert!(
+                    prompt.contains("across repositories within the ticket scope"),
+                    "{prompt}"
+                );
+                assert!(prompt.contains("Full Access does not grant manual GO"), "{prompt}");
+                assert!(prompt.contains("wait_reason"), "{prompt}");
+                assert!(
                     !prompt.contains(historical),
                     "The historical batch text stays outside the launch prompt"
                 );
@@ -2927,6 +2933,51 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         rejected["attempts"][0]["launch"]["error"], "configuration_unavailable",
         "{rejected}"
     );
+    let runtime = &current["structuredContent"]["checkpoints"][0]["runtime"];
+    assert_eq!(runtime["confirmed"], true, "{current}");
+    assert_eq!(runtime["mode"], "agent-full-access");
+    let version = &current["structuredContent"]["ticket"]["version"];
+    let head = "a".repeat(40);
+    let pr = "https://github.com/fake/widget/pull/42";
+    let args = json!({"outcome":"wait","note":"Recheck the failed build before patching.",
+        "wait_source":pr,"observed_head":head,"wait_reason":"ci","request_key":"ci-1","expected_version":version});
+    let unlinked = rpc(&worker_token, "work_report", args.clone()).await;
+    assert_eq!(unlinked["isError"], true, "{unlinked}");
+    let (report, reason) = if manual {
+        (
+            json!({"outcome":"wait","note":"Connection lost before reading the build. Retry the read.",
+            "wait_reason":"network","request_key":"retry-1","expected_version":version}),
+            "network",
+        )
+    } else {
+        let linked = rpc(
+            &worker_token,
+            "work_link_source",
+            json!({"url":pr,"request_key":"bind-pr","expected_version":version}),
+        )
+        .await;
+        assert_eq!(linked["isError"], false, "{linked}");
+        (args, "ci")
+    };
+    let waiting = rpc(&worker_token, "work_report", report.clone()).await;
+    assert_eq!(waiting["isError"], false, "{waiting}");
+    assert_eq!(waiting["structuredContent"]["status"], "waiting");
+    let feedback = &waiting["structuredContent"]["feedback"];
+    assert_eq!(feedback["reason"], reason);
+    assert_eq!(feedback["round"], 1);
+    assert!(feedback["scheduled_at"].as_i64().unwrap() > unix_now());
+    assert_eq!(
+        rpc(&worker_token, "work_report", report).await["structuredContent"],
+        waiting["structuredContent"]
+    );
+    let after = execution(good).await;
+    assert_eq!(after["attempts"][0]["feedback"], *feedback);
+    assert_eq!(after["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(after["enabled"], !manual);
+    if !manual {
+        assert_eq!(feedback["observed_head"], head);
+        assert_eq!(feedback["source"], pr);
+    }
     h.state.shutdown.cancel();
 }
 

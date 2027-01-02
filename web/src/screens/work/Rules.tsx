@@ -342,7 +342,7 @@ function RunnerRows({ path, value, hosts, reload }: { path: string; value: Runne
         const label = key === 'model' ? 'Model' : 'Permission mode'
         return <div className="ui-row" key={key}>
           <div className="ui-row-text"><span className="ui-row-title">{label}</span>
-            {key === 'mode' && selected === 'agent-full-access' && <span className="ui-row-desc">Codex can access files and the network without sandbox restrictions.</span>}
+            {key === 'mode' && selected === 'agent-full-access' && <span className="ui-row-desc">Codex can access files and the network without sandbox restrictions. Use a trusted host and project. Access can include other repositories. Merge, deploy and manual GO still require their own authority.</span>}
           </div>
           <div className="ui-row-end"><select className="ui-select wk-row-select" aria-label={label} value={selected}
             onChange={(event) => setConfig({ ...config, [key]: event.target.value || undefined })}>

@@ -586,3 +586,127 @@ async fn revoked_external_run_cannot_reach_the_worker_during_handoff() {
     assert!(host.prompts.try_recv().is_err());
     assert_eq!(ticket(&f, &client, &project, "T1").await["status"], "paused");
 }
+
+#[tokio::test]
+async fn trusted_runner_rechecks_native_feedback_after_scoped_start() {
+    follow_feedback(false).await;
+}
+
+#[tokio::test]
+async fn trusted_runner_rechecks_linked_feedback_only_after_operator_start() {
+    follow_feedback(true).await;
+}
+
+async fn follow_feedback(linked: bool) {
+    let f = Fixture::with_work_bridge().await;
+    let root = runner(&f, true).await;
+    let client = Reader::scoped(&f, root.to_str().unwrap()).await;
+    initialize(&f, &client).await;
+    let project = client.grant(&f, 0, &["intake", "run"]).await;
+    seed(&f, &client, &project).await;
+    let mut host = ready(&f, &root).await;
+    let selected = if linked {
+        let api = format!("{}/api/hats/{}/work", f.base, f.hat);
+        let t = f.operator.post(format!("{api}/origins")).json(&json!({
+            "project":"A","url":"https://fixture.atlassian.net/browse/LAB-22","request_key":"delegate",
+            "action":{"kind":"delegate","title":"Synthetic task","scope":"Check the fixture in two repositories","finish":"Record the selected option"}
+        })).send().await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(t["status"], "paused", "{t}");
+        let target = json!({"ticket_id":t["id"],"projection":{"ticket_version":t["version"]}});
+        denied(
+            f.rpc(&client.token, "work_run_ticket", request(&project, &target, "denied"))
+                .await,
+            "work_linked_run_requires_operator",
+        );
+        assert_eq!(attempts(&f, &client, &project, &t["id"]).await, json!([]));
+        let result = f
+            .operator
+            .post(format!("{api}/tickets/{}/run", t["id"].as_str().unwrap()))
+            .json(&json!({
+                "expected_version":t["version"],"runner_revision":1,"request_key":"operator-start"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), 200, "{}", result.text().await.unwrap());
+        target
+    } else {
+        let t = ticket(&f, &client, &project, "T0").await;
+        data(
+            f.rpc(&client.token, "work_run_ticket", request(&project, &t, "initial"))
+                .await,
+        );
+        t
+    };
+    let id = &selected["ticket_id"];
+    hennery_sessions::work_runner::start(&f.state);
+
+    let pr = "https://github.com/fake/widget/pull/42";
+    let head = "b".repeat(40);
+    for generation in 1..=3 {
+        wait_attempt(&f, &client, &project, id, generation, "running").await;
+        let token = tokio::time::timeout(Duration::from_secs(5), host.prompts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let current = worker_request(&f, &token, "work_current", json!({})).await;
+        let version = &current["ticket"]["version"];
+        assert_eq!(current["admission"]["generation"], generation);
+        if linked {
+            assert_eq!(
+                current["ticket"]["source"]["external_id"],
+                "fixture.atlassian.net/LAB-22"
+            );
+            let snapshot = &current["source_snapshot"];
+            assert_eq!(snapshot["latest"]["kind"], "link");
+            assert_eq!(snapshot["proof_reason"], "source.unverified");
+            assert!(snapshot.get("observer").is_none() && snapshot.get("contract").is_none());
+        } else {
+            assert!(current["source_snapshot"].is_null());
+        }
+        if generation == 1 {
+            assert_eq!(current["admission"]["kind"], "manual_run");
+            worker_request(
+                &f,
+                &token,
+                "work_link_source",
+                json!({"url":pr,"expected_version":version,"request_key":"link"}),
+            )
+            .await;
+        } else {
+            assert_eq!(current["admission"]["kind"], "project_queue");
+            let prior = &current["checkpoints"][1];
+            assert_eq!(prior["feedback"]["round"], generation - 1);
+            assert_eq!(prior["feedback"]["observed_head"], head);
+            assert_eq!(prior["checkpoint"], "Build pending, verify the live head.");
+        }
+        let external = attempts(&f, &client, &project, id).await;
+        assert_eq!(external.as_array().unwrap().len(), generation as usize);
+        assert!(!external.to_string().contains(&head));
+        assert!(!external.to_string().contains(pr));
+        assert!(!external.to_string().contains("Build pending"));
+        if generation == 3 {
+            let done = worker_request(&f, &token, "work_report",json!({"outcome":"done","note":"Checked the new result.",
+                "result":"Synthetic check passed.","criteria":[{"text":"Record the selected option","evidence":"Verified the fixture result."}],
+                "expected_version":version,"request_key":"finish"})).await;
+            assert_eq!(done["status"], "done");
+            break;
+        }
+        let waiting = worker_request(
+            &f,
+            &token,
+            "work_report",
+            json!({"outcome":"wait","note":"Build pending, verify the live head.",
+            "wait_reason":"ci","observed_head":head,"wait_source":pr,"expected_version":version,"request_key":"wait"}),
+        )
+        .await;
+        assert_eq!(waiting["status"], "waiting");
+        assert_eq!(waiting["feedback"]["round"], generation);
+        wait_attempt(&f, &client, &project, id, generation, "stopped").await;
+        // Advance only the scratch collector's timer. Assignment, dispatch and
+        // resume must all pass through the real scheduler and paired host.
+        assert_eq!(db(&f).execute("UPDATE work_attempts SET next_check=unixepoch()-1 WHERE ticket_id=?1 AND generation=?2 AND next_check>unixepoch()",
+            params![id.as_str().unwrap(),generation]).unwrap(),1);
+    }
+    assert_eq!(ticket(&f, &client, &project, "T1").await["status"], "paused");
+}

@@ -929,6 +929,12 @@ export function TicketDetail({
                       {` · Actual model: ${a.launch.actual?.model || 'unknown'} · Mode: ${a.launch.actual?.mode || 'unknown'}`}
                       {a.launch.error ? ` · ${a.launch.error.replaceAll('_', ' ')}` : ''}
                     </p>}
+                    {a.feedback && <div className="wk-muted wk-plain-text">
+                      <p>{{ ci: 'CI', review: 'Review', network: 'Network', provider_limit: 'Provider limit' }[a.feedback.reason]} · {a.feedback.exhausted ? 'Recheck limit reached' : 'Recheck ' + a.feedback.round + ' of 6'}</p>
+                      {a.feedback.source && <p>{a.feedback.source}</p>}
+                      {a.feedback.observed_head && <p>Worker-reported head {a.feedback.observed_head}</p>}
+                      {a.feedback.scheduled_at && <p>Scheduled for {when(a.feedback.scheduled_at)}</p>}
+                    </div>}
                     {a.checkpoint && <details><summary aria-label={`Checkpoint for attempt ${a.generation}`}>Checkpoint</summary><WorkMarkdown>{a.checkpoint}</WorkMarkdown></details>}
                   </li>
                 ))}

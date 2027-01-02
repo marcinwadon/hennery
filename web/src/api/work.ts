@@ -99,6 +99,7 @@ export interface Ticket extends TicketFields {
   history?: { version: number; actor: string; at: number; summary: string }[]
 }
 export interface Attempt {
+  feedback?: { reason: 'ci' | 'review' | 'network' | 'provider_limit'; round: number; source: string; observed_head: string | null; scheduled_at: number | null; exhausted: boolean }
   host_id?: string
   agent?: string
   generation: number

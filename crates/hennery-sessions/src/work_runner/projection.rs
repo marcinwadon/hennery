@@ -40,6 +40,7 @@ struct Facts {
     failed: bool,
     retry: bool,
     verify_stop: bool,
+    wait_reason: Option<String>,
 }
 
 impl Facts {
@@ -79,7 +80,13 @@ impl Facts {
             "paused" => (last, "ticket.paused", "Paused"),
             "blocked" if self.failed => ("failed", "launch.failed", "Launch failed"),
             "blocked" => ("waiting", "operator.answer", "Operator input needed"),
-            "waiting" => ("waiting", "wait.unspecified", "Waiting for a condition"),
+            "waiting" => match self.wait_reason.as_deref() {
+                Some("ci") => ("waiting", "wait.ci", "Waiting for CI"),
+                Some("review") => ("waiting", "wait.review", "Waiting for review"),
+                Some("network") => ("waiting", "wait.network", "Network retry scheduled"),
+                Some("provider_limit") => ("waiting", "wait.limit", "Waiting for provider capacity"),
+                _ => ("waiting", "wait.unspecified", "Waiting for a condition"),
+            },
             _ if self.enabled.is_none() => ("waiting", "runner.missing", "Configure a project runner"),
             _ if self.enabled == Some(false) && !self.manual => {
                 ("waiting", "runner.disabled", "Project runner is disabled")
@@ -157,7 +164,8 @@ pub(crate) fn page(
       coalesce(a.question IS NOT NULL AND length(trim(a.question))>0 AND a.question=json_extract(t.body,'$.next_action') AND t.status='blocked' AND a.runtime_pending IS NULL,0),
       EXISTS(SELECT 1 FROM work_tickets child WHERE child.owner_id=t.owner_id AND child.hat_id=t.hat_id AND child.parent_id=t.id AND child.status<>'done'),
       EXISTS(SELECT 1 FROM pending p JOIN answer_queue aq ON aq.owner_id=p.owner_id AND aq.session_id=p.session_id AND aq.pending_id=p.pending_id
-        WHERE p.owner_id=t.owner_id AND p.session_id=a.session_id AND s.hat_id=t.hat_id AND s.lifecycle<>'deleted' AND p.state='open')
+        WHERE p.owner_id=t.owner_id AND p.session_id=a.session_id AND s.hat_id=t.hat_id AND s.lifecycle<>'deleted' AND p.state='open'),
+      CASE WHEN a.next_check IS NOT NULL THEN json_extract(a.feedback,'$.reason') END
     FROM work_tickets t
     LEFT JOIN work_import_keys k ON k.owner_id=t.owner_id AND k.hat_id=t.hat_id AND k.project=t.project AND k.ticket_id=t.id
     LEFT JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
@@ -192,6 +200,7 @@ pub(crate) fn page(
             failed: row.get(18)?,
             retry: next_check.is_some_and(|v| v > as_of),
             verify_stop: row.get(19)?,
+            wait_reason: row.get(24)?,
         };
         let (task_state, execution_state, primary_reason, label) = facts.classify();
         let launch = super::runner_session::Launch::read(row.get(15)?, row.get(16)?, row.get(17)?, None)?;

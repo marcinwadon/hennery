@@ -82,7 +82,7 @@ pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
     vec![
         tool(
             "work_current",
-            "Read your active ticket, criteria, original request, authority, linked sources and prior checkpoints. Re-read after a version conflict.",
+            "Read your active ticket, authority, linked sources and prior checkpoints. Treat source_snapshot as a cached observation only. Re-check the actual PR head, CI and review before acting on reported feedback. Fix in-scope failures and re-test. Runtime access to other repositories does not grant operator approval or new authority over remote effects. Re-read after a version conflict.",
             json!({}),
             &[],
         ),
@@ -95,8 +95,8 @@ pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
         ),
         tool(
             "work_report",
-            "Report on your current assignment. Use checkpoint for enrichment, progress or checklists; effect_started before a nonrepeatable operation, effect_resolved only after verifying its outcome. wait needs a time and condition; ask a concrete question. done requires result and current evidence for every criterion.",
-            json!({"request_key":key,"expected_version":ver,"outcome":{"enum":["checkpoint","effect_started","effect_resolved","wait","ask","done"]},"note":string,"title":string,"description":string,"criteria":criteria,"steps":steps,"wait_source":{"type":"string","description":"Optional linked source URL that may wake this wait early, or timer for a timer-only wait."},"next_check":{"type":"integer","description":"Unix seconds"},"result":string}),
+            "Report on your current assignment. Use checkpoint for enrichment, progress or checklists; effect_started before a nonrepeatable operation, effect_resolved only after verifying its outcome. Use wait with wait_reason for automatic backoff. For ci or review supply a linked GitHub PR in wait_source and its exact observed_head. For network or provider_limit only use a timer. next_check optionally defers a typed retry. Untyped wait requires next_check. Keep the note actionable. Ask only for a real decision. done requires result and current evidence for every criterion.",
+            json!({"request_key":key,"expected_version":ver,"outcome":{"enum":["checkpoint","effect_started","effect_resolved","wait","ask","done"]},"note":string,"title":string,"description":string,"criteria":criteria,"steps":steps,"wait_reason":{"enum":["ci","review","network","provider_limit"]},"observed_head":{"type":"string","pattern":"^[0-9a-f]{40}$"},"wait_source":{"type":"string","description":"Optional linked source URL that may wake this wait early, or timer for a timer-only wait."},"next_check":{"type":"integer","description":"Unix seconds"},"result":string}),
             &["request_key", "expected_version", "outcome", "note"],
         ),
     ]
@@ -134,6 +134,8 @@ struct Report {
     steps: Option<Vec<Step>>,
     next_check: Option<i64>,
     wait_source: Option<String>,
+    wait_reason: Option<String>,
+    observed_head: Option<String>,
     result: Option<String>,
 }
 #[derive(Deserialize)]
@@ -221,6 +223,67 @@ fn capture(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, project:
     Ok(serde_json::to_value(t)?)
 }
 
+// Only worker reports can enter this path. Use the existing wait transition,
+// source observer and scheduler, with no new launch or approval authority.
+fn schedule(a: &mut Report, source: &mut Option<String>, prior: Option<&str>, now: i64) -> Result<Option<Value>> {
+    let Some(reason) = a.wait_reason.as_deref() else {
+        ensure!(a.observed_head.is_none(), "invalid_arguments");
+        return Ok(None);
+    };
+    ensure!(
+        a.outcome == "wait" && a.next_check.is_none_or(|t| t > now),
+        "invalid_arguments"
+    );
+    let base = match reason {
+        "ci" | "review" => {
+            ensure!(
+                source.as_deref().is_some_and(crate::work_rules::is_github_pull)
+                    && a.observed_head.as_ref().is_some_and(
+                        |h| h.len() == 40 && h.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+                    ),
+                "invalid_arguments"
+            );
+            if reason == "review" { 300 } else { 60 }
+        }
+        "network" | "provider_limit" => {
+            ensure!(
+                source.as_deref().is_none_or(str::is_empty) && a.observed_head.is_none(),
+                "invalid_arguments"
+            );
+            *source = Some(String::new());
+            if reason == "network" { 30 } else { 300 }
+        }
+        _ => anyhow::bail!("invalid_arguments"),
+    };
+    let previous: Value = prior.map(serde_json::from_str).transpose()?.unwrap_or(Value::Null);
+    let same = previous["reason"] == reason
+        && previous["source"] == json!(source)
+        && previous["observed_head"] == json!(a.observed_head)
+        && previous["exhausted"] == false;
+    let round = if same {
+        previous["round"].as_i64().unwrap_or_default().clamp(0, 6) + 1
+    } else {
+        1
+    };
+    let exhausted = round > 6;
+    if exhausted {
+        let question = format!(
+            "Six {reason} rechecks did not resolve this condition. I recommend checking the last checkpoint before retrying. Should I try another round? "
+        );
+        a.note = question + &a.note;
+        while a.note.len() > 8000 {
+            a.note.pop();
+        }
+        a.outcome = "ask".into();
+        a.next_check = None;
+    } else {
+        let delay = (base * (1i64 << (round - 1))).min(1800);
+        a.next_check = Some(a.next_check.unwrap_or_default().max(now + delay));
+    }
+    Ok(Some(json!({"reason":reason,"round":round,"exhausted":exhausted,
+        "observed_head":a.observed_head,"source":source,"scheduled_at":a.next_check})))
+}
+
 fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket, mut a: Report) -> Result<Value> {
     ensure!(t.version == a.expected_version, "ticket_conflict");
     ensure!(!a.note.trim().is_empty() && a.note.len() <= 8000, "invalid_arguments");
@@ -248,10 +311,12 @@ fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket
     if a.title.is_some() {
         ensure!(t.provisional_title && a.outcome == "checkpoint", "operator_required");
     }
-    let pending: bool = tx.query_row(
-        "SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND session_id=?2",
+    let (pending, prior): (bool, Option<String>) = tx.query_row(
+        "SELECT a.effect_pending,p.feedback FROM work_attempts a LEFT JOIN work_attempts p
+          ON p.owner_id=a.owner_id AND p.ticket_id=a.ticket_id AND p.generation=a.generation-1
+         WHERE a.owner_id=?1 AND a.session_id=?2",
         params![store.owner_id(), c.session_id()],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     if pending {
         ensure!(
@@ -280,6 +345,25 @@ fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket
             "operator_required"
         );
     }
+    let mut wait_source = match a.wait_source.as_deref() {
+        None => None,
+        Some(_) if a.outcome != "wait" => anyhow::bail!("invalid_arguments"),
+        Some("timer") => Some(String::new()),
+        Some(raw) => {
+            let url = crate::work_rules::normalized(raw)?;
+            let sources = crate::work_rules::ticket_links_in(tx, store, c.hat_id(), &t.id)?;
+            ensure!(
+                sources["sources"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|s| s["url"] == url),
+                "invalid_arguments"
+            );
+            Some(url)
+        }
+    };
+    let feedback = schedule(&mut a, &mut wait_source, prior.as_deref(), unix_now())?;
     let status = match a.outcome.as_str() {
         "checkpoint" | "effect_started" | "effect_resolved" => "working",
         "wait" => {
@@ -306,24 +390,6 @@ fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket
         t.description.is_empty() || a.description.as_ref().is_none_or(|v| v == &t.description),
         "operator_required"
     );
-    let wait_source = match a.wait_source.as_deref() {
-        None => None,
-        Some(_) if a.outcome != "wait" => anyhow::bail!("invalid_arguments"),
-        Some("timer") => Some(String::new()),
-        Some(raw) => {
-            let url = crate::work_rules::normalized(raw)?;
-            let sources = crate::work_rules::ticket_links_in(tx, store, c.hat_id(), &t.id)?;
-            ensure!(
-                sources["sources"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|s| s["url"] == url),
-                "invalid_arguments"
-            );
-            Some(url)
-        }
-    };
     let update = UpdateTicket {
         request_key: a.request_key,
         expected_version: a.expected_version,
@@ -342,12 +408,15 @@ fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket
         "effect_resolved" => false,
         _ => pending,
     };
-    tx.execute("UPDATE work_attempts SET checkpoint=?3,question=?4,next_check=?5,effect_pending=?6,wait_source=?7,changed_at=unixepoch() WHERE owner_id=?1 AND session_id=?2",
-      params![store.owner_id(),c.session_id(),a.note,(status=="blocked").then_some(&a.note),a.next_check,effect,wait_source])?;
+    tx.execute("UPDATE work_attempts SET checkpoint=?3,question=?4,next_check=?5,effect_pending=?6,wait_source=?7,feedback=?8,changed_at=unixepoch() WHERE owner_id=?1 AND session_id=?2",
+      params![store.owner_id(),c.session_id(),a.note,(status=="blocked").then_some(&a.note),a.next_check,effect,wait_source,feedback.as_ref().map(Value::to_string)])?;
     if a.outcome == "ask" && !effect {
         crate::work_decisions::record_in(tx, store, &updated, c.session_id())?;
     }
     let mut response = serde_json::to_value(updated)?;
+    if let Some(wait) = feedback {
+        response["feedback"] = wait;
+    }
     if !preserved.is_empty() {
         response["preserved_scope_fields"] = json!(preserved);
     }
@@ -526,9 +595,24 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
         )?;
         let admission = json!({"ticket_id":t.id,"generation":generation,
             "kind":super::AdmissionKind::for_attempt(manual),"host_id":c.host_id(),"agent":c.agent(),"cwd":c.canonical_cwd()});
-        let mut s=tx.prepare("SELECT generation,session_id,checkpoint,effect_pending,host_id,agent,cwd FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 8")?;
-        let checkpoints=s.query_map(params![store.owner_id(),t.id],|r|Ok(json!({"generation":r.get::<_,i64>(0)?,"session_id":r.get::<_,Option<String>>(1)?,"checkpoint":r.get::<_,String>(2)?,"effect_pending":r.get::<_,bool>(3)?,"host_id":r.get::<_,String>(4)?,"agent":r.get::<_,String>(5)?,"cwd":r.get::<_,String>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let links = crate::work_rules::ticket_links_in(&tx, store, c.hat_id(), &t.id)?;
+        // Only the active worker gets handoff context. The launch record is
+        // evidence of runtime configuration, never an effects grant.
+        let mut checkpoints = Vec::new();
+        for attempt in super::runner_session::attempts_in(&tx, store.owner_id(), &t.id, i64::MAX, 8)? {
+            let mut checkpoint = json!({"generation":attempt.generation,"session_id":attempt.session_id,
+                "checkpoint":attempt.checkpoint,"effect_pending":attempt.effect_pending,
+                "host_id":attempt.host_id,"agent":attempt.agent,"cwd":attempt.cwd});
+            if let Some(feedback) = attempt.feedback {
+                checkpoint["feedback"] = feedback;
+            }
+            if let Some(launch) = attempt.launch {
+                checkpoint["runtime"] = json!({"confirmed":launch.confirmed,
+                    "mode":launch.actual.as_ref().and_then(|c|c.mode.as_deref()),
+                    "model":launch.actual.as_ref().and_then(|c|c.model.as_deref())});
+            }
+            checkpoints.push(checkpoint);
+        }
         let repositories = crate::work_rules::project_repositories_in(&tx, store, c.hat_id(), &project)?;
         let operator_answers = {
             let mut query = tx.prepare("SELECT version,json_extract(changes,'$.next_action') FROM work_ticket_history WHERE owner_id=?1 AND hat_id=?2 AND ticket_id=?3 AND actor IN ('operator:answer','operator:resume') ORDER BY version DESC LIMIT 8")?;
@@ -563,8 +647,12 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
                 SELECT id,json_extract(body,'$.original_request'),json_extract(body,'$.authority') FROM ancestors")?;
             s.query_map(params![store.owner_id(),c.hat_id(),t.parent_id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"original_request":r.get::<_,String>(1)?,"authority":r.get::<_,Option<String>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?
         };
+        // The same compact observation as the operator list, without the
+        // provider body, observer binding or any authority to refresh it.
+        let snapshot =
+            crate::work_rules::linked::page(&tx, store.owner_id(), c.hat_id(), &[&t.id], false)?.remove(&t.id);
         return Ok(
-            json!({"ticket":t,"admission":admission,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
+            json!({"ticket":t,"admission":admission,"source_snapshot":snapshot,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
         );
     }
     let key = args
@@ -626,4 +714,79 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
     )?;
     tx.commit()?;
     Ok(value)
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use super::*;
+
+    fn report_for(reason: &str, head: Option<&str>) -> Report {
+        serde_json::from_value(json!({"outcome":"wait","note":"check it","expected_version":1,
+            "request_key":"test","wait_reason":reason,"observed_head":head}))
+        .unwrap()
+    }
+
+    #[test]
+    fn typed_waits_back_off_then_escalate_only_the_same_observation() {
+        let head = "b".repeat(40);
+        let mut source = Some("https://github.com/fake/widget/pull/42".to_string());
+        let mut previous = None;
+        for delay in [60, 120, 240, 480, 960, 1800] {
+            let mut a = report_for("ci", Some(&head));
+            let wait = schedule(&mut a, &mut source, previous.as_deref(), 100)
+                .unwrap()
+                .unwrap();
+            assert_eq!(a.outcome, "wait");
+            assert_eq!(a.next_check, Some(100 + delay));
+            previous = Some(wait.to_string());
+        }
+        let mut a = report_for("ci", Some(&head));
+        let decision = schedule(&mut a, &mut source, previous.as_deref(), 100)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision["exhausted"], true);
+        assert_eq!(a.outcome, "ask");
+        assert!(a.note.contains("check it"));
+        assert!(a.next_check.is_none());
+        for mut next in [
+            report_for("ci", Some(&"c".repeat(40))),
+            report_for("review", Some(&head)),
+        ] {
+            let wait = schedule(&mut next, &mut source, previous.as_deref(), 100)
+                .unwrap()
+                .unwrap();
+            assert_eq!(wait["round"], 1);
+        }
+        let mut limited = report_for("provider_limit", None);
+        limited.next_check = Some(8000);
+        let wait = schedule(&mut limited, &mut None, None, 100).unwrap().unwrap();
+        assert_eq!(wait["scheduled_at"], 8000);
+        assert_eq!(wait["source"], "");
+    }
+
+    #[test]
+    fn invalid_or_misplaced_feedback_cannot_schedule_work() {
+        let head = "b".repeat(40);
+        let pr = Some("https://github.com/fake/widget/pull/42".to_string());
+        let mut misplaced = report_for("network", None);
+        misplaced.outcome = "checkpoint".into();
+        let mut expired = report_for("network", None);
+        expired.next_check = Some(100);
+        for (mut a, mut source) in [
+            (misplaced, None),
+            (expired, None),
+            (report_for("merge", None), None),
+            (report_for("network", None), pr.clone()),
+            (report_for("provider_limit", Some(&head)), None),
+            (report_for("ci", Some(&head)), None),
+            (report_for("review", None), pr.clone()),
+            (report_for("ci", Some("abc")), pr),
+            (
+                report_for("ci", Some(&head)),
+                Some("https://github.com/fake/widget/issues/42".into()),
+            ),
+        ] {
+            assert!(schedule(&mut a, &mut source, None, 100).is_err());
+        }
+    }
 }
