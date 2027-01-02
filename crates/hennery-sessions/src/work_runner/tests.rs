@@ -818,6 +818,41 @@ fn runtime_overrides_survive_legacy_edits_and_fence_superseded_attempts() {
 }
 
 #[test]
+fn external_intake_never_enters_automatic_assignment() {
+    for enabled in [false, true] {
+        let (_dir, state, identity) = crate::external_fixture::world();
+        let store = &state.store;
+        let owner = store.owner_id();
+        let hat = identity.client.hat_id.clone().unwrap();
+        let client = identity.client.client_id.clone();
+        store.conn().execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency) VALUES(?1,?2,'lab','host','fake','/project',?3,1)",params![owner,hat,enabled]).unwrap();
+        store.conn().execute("INSERT INTO external_work_reads(owner_id,client_id,project_id,client_revision,consent_id,granted_at,intake_id)
+          SELECT ?1,?2,id,?3,'read',1,'intake' FROM work_project_ids WHERE owner_id=?1 AND hat_id=?4",params![owner,client,identity.client.revision,hat]).unwrap();
+        let invoke = |name, args| crate::external_work::invoke(&state, &identity, name, args).unwrap()["data"].clone();
+        let p = &invoke("work_capabilities", json!({}))["projects"][0];
+        let tickets: Vec<_> = (0..42)
+            .map(|i| json!({"external_key":format!("K{i}"),"title":"Simulate","manual_gate":i==31}))
+            .collect();
+        let result = invoke(
+            "work_import",
+            json!({"project_id":p["project_id"],"binding":p["binding"],"capability_id":"intake","expected_runner_revision":1,"request_key":"import","tickets":tickets}),
+        );
+        let ids = result["outcome"]["ticket_ids"].as_object().unwrap();
+        assert_eq!(ids.len(), 42);
+        for id in ids.values() {
+            store.assign_work(&hat, "lab", id.as_str().unwrap(), "host").unwrap();
+        }
+        let count: i64 = store
+            .conn()
+            .query_row("SELECT count(*) FROM work_attempts WHERE owner_id=?1", [owner], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
+#[test]
 fn enabled_runner_waits_for_both_paused_import_release_and_go() {
     let f = Fixture::new();
     let (gate, child) =

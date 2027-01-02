@@ -1747,6 +1747,25 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
         rpc(&token, "work_import", manifest.clone()).await["structuredContent"]["code"],
         "operator_required"
     );
+    // A connected client supplying the same words through a session
+    // cannot exercise the operator's native import path.
+    let external = attach("external-intake", local, &h.hat);
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "external-intake",
+                "external-turn",
+                &[json!({"type":"text","text":"Import the approved local backlog as paused."})]
+            )
+            .unwrap()
+    );
+    assert_eq!(conn.execute("UPDATE turns SET input_origin=?1 WHERE session_id='external-intake' AND turn_id='external-turn' AND owner_id=?2",
+        rusqlite::params![json!({"kind":"external_client","client_id":"fixture","operation_id":"import"}).to_string(),owner]).unwrap(),1);
+    assert_eq!(
+        rpc(&external, "work_import", manifest.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
     for id in ["importer", "replay", "other-intake"] {
         assert!(
             h.state

@@ -1,4 +1,6 @@
-//! Read consent for an exact project is independent of session and source access.
+//! Work permissions are independent of session and source access.
+mod changes;
+mod commands;
 use crate::{
     AppState,
     external_clients::{self, ExternalIdentity},
@@ -18,25 +20,88 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-const PROJECTS: &str = "SELECT p.id,p.hat_id,p.project,p.binding,c.revision,g.consent_id,g.cursor_key
+const PROJECTS: &str = "SELECT p.id,p.hat_id,p.project,p.binding,c.revision,g.consent_id,g.cursor_key,g.intake_id,g.edit_id,g.events_id,g.events_from,
+ coalesce((SELECT revision FROM work_runners r WHERE r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project),0)
  FROM work_project_ids p JOIN external_clients c ON c.owner_id=p.owner_id
  LEFT JOIN external_work_reads g ON g.owner_id=p.owner_id AND g.project_id=p.id AND g.client_id=c.id AND g.client_revision=c.revision
  WHERE p.owner_id=?1 AND c.id=?2 AND c.revoked_at IS NULL AND c.expires_at>unixepoch()
  AND (c.all_hats OR EXISTS(SELECT 1 FROM external_client_hats ch WHERE ch.owner_id=c.owner_id AND ch.client_id=c.id AND ch.hat_id=p.hat_id))
  AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=p.owner_id AND hat_id=p.hat_id)";
 
+#[derive(Default, Debug)]
+pub(crate) struct Access {
+    read: bool,
+    intake: bool,
+    edit: bool,
+    events: bool,
+}
+
+struct Scope {
+    id: String,
+    hat: String,
+    project: String,
+    binding: String,
+    key: Vec<u8>,
+    intake: Option<String>,
+    edit: Option<String>,
+    events: Option<String>,
+    events_from: i64,
+    runner: i64,
+}
+
+impl Scope {
+    fn load(tx: &Transaction<'_>, owner: &str, client: &str, id: &str) -> Result<Self> {
+        tx.query_row(
+            &format!("{PROJECTS} AND p.id=?3 AND g.consent_id IS NOT NULL"),
+            params![owner, client, id],
+            |r| {
+                Ok(Self {
+                    id: r.get(0)?,
+                    hat: r.get(1)?,
+                    project: r.get(2)?,
+                    binding: r.get(3)?,
+                    key: r.get(6)?,
+                    intake: r.get(7)?,
+                    edit: r.get(8)?,
+                    events: r.get(9)?,
+                    events_from: r.get(10)?,
+                    runner: r.get(11)?,
+                })
+            },
+        )
+        .optional()?
+        .context("not_found")
+    }
+}
+
 fn projects(tx: &Transaction<'_>, owner: &str, id: &str, operator: bool) -> Result<Vec<Value>> {
     let filter = if operator { "" } else { "AND g.consent_id IS NOT NULL" };
     let mut stmt = tx.prepare(&format!("{PROJECTS} {filter} ORDER BY p.hat_id,p.project"))?;
-    Ok(stmt.query_map(params![owner,id],|row|{
-        let mut p=json!({"project_id":row.get::<_,String>(0)?,"hat_id":row.get::<_,String>(1)?,"project":row.get::<_,String>(2)?});
+    let rows = stmt.query_map(params![owner, id], |row| {
+        let mut p = json!({
+            "project_id": row.get::<_, String>(0)?,
+            "hat_id": row.get::<_, String>(1)?,
+            "project": row.get::<_, String>(2)?,
+        });
+        let mut permissions = serde_json::Map::new();
+        for (index, cap) in [(7, "intake"), (8, "edit"), (9, "events")] {
+            if let Some(grant) = row.get::<_, Option<String>>(index)? {
+                permissions.insert(cap.into(), grant.into());
+            }
+        }
+        // Keep the original three-field project rows for read-only apps.
+        if operator || !permissions.is_empty() {
+            p["permissions"] = Value::Object(permissions);
+            p["binding"] = row.get::<_, String>(3)?.into();
+            p["runner_revision"] = row.get::<_, i64>(11)?.into();
+        }
         if operator {
-            p["binding"]=row.get::<_,String>(3)?.into();
-            p["revision"]=row.get::<_,i64>(4)?.into();
-            p["consent_id"]=row.get::<_,Option<String>>(5)?.into();
+            p["revision"] = row.get::<_, i64>(4)?.into();
+            p["consent_id"] = row.get::<_, Option<String>>(5)?.into();
         }
         Ok(p)
-    })?.collect::<rusqlite::Result<_>>()?)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 #[derive(Deserialize)]
@@ -47,12 +112,18 @@ pub(crate) struct Consent {
     revision: i64,
     consent_id: Option<String>,
     allow: bool,
+    #[serde(default)]
+    capability: Option<String>,
 }
 
 fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) -> Response {
     let result = (|| -> Result<_> {
         let mut c = state.store.conn();
-        let tx = c.transaction()?;
+        let tx = c.transaction_with_behavior(if change.is_some() {
+            rusqlite::TransactionBehavior::Immediate
+        } else {
+            rusqlite::TransactionBehavior::Deferred
+        })?;
         let owner = state.store.owner_id();
         if let Some((input, actor)) = change {
             crate::work_runner::require_fresh(&tx, owner, &actor)?;
@@ -64,13 +135,44 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                 )
                 .optional()?
                 .context("stale_consent")?;
-            ensure!(
-                current == input.consent_id && current.is_none() == input.allow,
-                "stale_consent"
-            );
-            if input.allow {
+            ensure!(current == input.consent_id, "stale_consent");
+            if let Some(cap) = input.capability {
+                let scope =
+                    Scope::load(&tx, owner, id, &input.project_id).map_err(|_| anyhow::anyhow!("stale_consent"))?;
+                let mut intake = scope.intake.clone();
+                let mut edit = scope.edit.clone();
+                let mut events = scope.events.clone();
+                let mut start = scope.events_from;
+                let slot = match cap.as_str() {
+                    "intake" => &mut intake,
+                    "edit" => &mut edit,
+                    "events" => {
+                        start = changes::watermark(&tx, owner, &scope)?;
+                        &mut events
+                    }
+                    _ => anyhow::bail!("stale_consent"),
+                };
+                ensure!(slot.is_none() == input.allow, "stale_consent");
+                *slot = input.allow.then(|| uuid::Uuid::now_v7().to_string());
+                tx.execute(
+                    "UPDATE external_work_reads SET intake_id=?4,edit_id=?5,events_id=?6,events_from=?7,consent_id=?8
+                    WHERE owner_id=?1 AND client_id=?2 AND project_id=?3",
+                    params![
+                        owner,
+                        id,
+                        input.project_id,
+                        intake,
+                        edit,
+                        events,
+                        start,
+                        uuid::Uuid::now_v7().to_string()
+                    ],
+                )?;
+            } else if input.allow {
+                ensure!(current.is_none(), "stale_consent");
                 tx.execute("INSERT INTO external_work_reads(owner_id,client_id,project_id,client_revision,consent_id,granted_at) VALUES(?1,?2,?3,?4,?5,unixepoch())",params![owner,id,input.project_id,input.revision,uuid::Uuid::now_v7().to_string()])?;
             } else {
+                ensure!(current.is_some(), "stale_consent");
                 // Stale forms (including an old Allow POST) must not resurrect access.
                 tx.execute(
                     "UPDATE work_project_ids SET binding=lower(hex(randomblob(16))) WHERE owner_id=?1 AND id=?2",
@@ -107,18 +209,28 @@ pub(crate) async fn consent(
     manage(&state, &id, Some((input, actor)))
 }
 
-pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<bool> {
-    let c = state.store.conn();
+pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<Access> {
+    let mut c = state.store.conn();
+    let tx = c.transaction()?;
     let owner = state.store.owner_id();
-    ensure!(external_clients::live(&c, owner, identity)?, "external_unauthenticated");
-    Ok(c.query_row(
-        &format!("SELECT EXISTS({PROJECTS} AND g.consent_id IS NOT NULL)"),
-        params![owner, identity.client.client_id],
-        |r| r.get(0),
-    )?)
+    ensure!(
+        external_clients::live(&tx, owner, identity)?,
+        "external_unauthenticated"
+    );
+    let rows = projects(&tx, owner, &identity.client.client_id, false)?;
+    let any = |cap: &str| rows.iter().any(|row| row["permissions"][cap].is_string());
+    Ok(Access {
+        read: !rows.is_empty(),
+        intake: any("intake"),
+        edit: any("edit"),
+        events: any("events"),
+    })
 }
 
-pub(crate) fn tools() -> Vec<Value> {
+pub(crate) fn tools(access: Access) -> Vec<Value> {
+    if !access.read {
+        return vec![];
+    }
     let string = json!({"type":"string","minLength":1,"maxLength":160});
     let cursor = json!({"type":"string","minLength":1,"maxLength":512});
     let limit = json!({"type":"integer","minimum":1,"maximum":50});
@@ -126,7 +238,7 @@ pub(crate) fn tools() -> Vec<Value> {
     for (name, description, mut properties, mut required) in [
         (
             "work_capabilities",
-            "List explicitly granted read-only Work projects.",
+            "List Work projects, permissions and command fences. Only granted permissions apply.",
             json!({}),
             vec![],
         ),
@@ -167,6 +279,10 @@ pub(crate) fn tools() -> Vec<Value> {
         }
         tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}));
     }
+    if access.events {
+        tools.push(json!({"name":"work_changes","description":"Poll project changes from the first ticket page snapshot_cursor. Advance with next_cursor even at the tail. On resync_required restart the snapshot.","inputSchema":{"type":"object","properties":{"project_id":string,"after":cursor,"limit":limit},"required":["project_id","after"],"additionalProperties":false}}));
+    }
+    tools.extend(commands::tools(&access));
     tools
 }
 
@@ -212,10 +328,17 @@ impl Page<'_> {
 }
 
 pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, args: Value) -> Result<Value> {
-    let tool = tools()
-        .into_iter()
-        .find(|t| t["name"] == name)
-        .context("unknown_tool")?;
+    if commands::handles(name) {
+        return commands::invoke(state, identity, name, args);
+    }
+    let tool = tools(Access {
+        read: true,
+        events: true,
+        ..Access::default()
+    })
+    .into_iter()
+    .find(|t| t["name"] == name)
+    .context("unknown_tool")?;
     let schema = &tool["inputSchema"];
     let input = args.as_object().context("invalid_arguments")?;
     for (key, value) in input {
@@ -249,17 +372,32 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
         let rows = projects(&tx, owner, &client.client_id, false)?;
         ensure!(!rows.is_empty(), "not_found");
         return Ok(
-            json!({"data":{"projects":rows,"capabilities":["read"],"max_page":50,"cursor_ttl_seconds":900,"expires_at":(!client.never_expires).then_some(client.expires_at)}}),
+            json!({"data":{"projects":rows,"capabilities":["read"],"max_page":50,"cursor_ttl_seconds":900,"max_request_bytes":crate::external_mcp::MAX_BODY,"native_manifest_max_bytes":524288,"max_import_tickets":128,"max_command_receipts":4096,"staged_upload":false,"schema_version":1,"expires_at":(!client.never_expires).then_some(client.expires_at)}}),
         );
     }
-    let (hat, project, key): (String, String, Vec<u8>) = tx
-        .query_row(
-            &format!("{PROJECTS} AND p.id=?3 AND g.consent_id IS NOT NULL"),
-            params![owner, client.client_id, args["project_id"].as_str()],
-            |r| Ok((r.get(1)?, r.get(2)?, r.get(6)?)),
-        )
-        .optional()?
-        .context("not_found")?;
+    let scope = Scope::load(
+        &tx,
+        owner,
+        &client.client_id,
+        args["project_id"].as_str().context("invalid_arguments")?,
+    )?;
+    let (hat, project, key) = (&scope.hat, &scope.project, scope.key.clone());
+    if name == "work_changes" {
+        let data = changes::read(&tx, owner, &client.client_id, &scope, &args)?;
+        tx.commit()?;
+        // Drop the read snapshot before checking for concurrent revocation.
+        let fresh = conn.transaction()?;
+        ensure!(
+            external_clients::live(&fresh, owner, identity)?,
+            "external_unauthenticated"
+        );
+        let current = Scope::load(&fresh, owner, &client.client_id, &scope.id)?;
+        ensure!(
+            current.events == scope.events && current.intake == scope.intake && current.edit == scope.edit,
+            "not_found"
+        );
+        return Ok(json!({"data":data}));
+    }
     let ticket = args["ticket_id"].as_str().unwrap_or_default();
     let mut page = Page {
         key,
@@ -268,7 +406,7 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
         version: 0,
         limit: args["limit"].as_u64().unwrap_or(25) as usize,
     };
-    let read = |ids: &[&str]| crate::work_runner::projection::page(&tx, owner, &hat, ids, |h| state.hub.is_ready(h));
+    let read = |ids: &[&str]| crate::work_runner::projection::page(&tx, owner, hat, ids, |h| state.hub.is_ready(h));
     let data = match name {
         "work_list_tickets" => {
             let key = args["external_key"].as_str();
@@ -288,7 +426,11 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
             let mut facts = read(&rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>())?;
             let cursor = page.cursor(more, rows.last().map(|r| r.0.clone()).unwrap_or_default())?;
             let tickets=rows.into_iter().map(|(id,title,status)|json!({"ticket_id":id,"title":title,"status":status,"projection":facts.remove(&id)})).collect::<Vec<_>>();
-            json!({"tickets":tickets,"next_cursor":cursor})
+            let mut out = json!({"tickets":tickets,"next_cursor":cursor});
+            if scope.events.is_some() && key.is_none() && !input.contains_key("after") {
+                out["snapshot_cursor"] = changes::snapshot(&tx, owner, &scope)?;
+            }
+            out
         }
         "work_get_ticket" | "work_list_attempts" => {
             let version: i64 = tx
@@ -303,7 +445,7 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
                 page.version = version;
                 let anchor = page.anchor(&args)?;
                 let start = if anchor.is_empty() { 0 } else { anchor.parse::<usize>()? };
-                let t = state.store.get_ticket_in(&tx, &hat, ticket)?;
+                let t = state.store.get_ticket_in(&tx, hat, ticket)?;
                 let end = (start + page.limit).min(t.criteria.len());
                 let facts = read(&[ticket])?;
                 json!({"ticket_id":ticket,"title":t.title,"status":t.status,"manual_gate":t.manual_gate,"projection":facts[ticket],"criteria":t.criteria[start..end],"next_cursor":page.cursor(end<t.criteria.len(),end.to_string())?})
@@ -342,6 +484,32 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrading_a_read_grant_preserves_only_read_and_its_existing_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("migration.db");
+        let mut conn = hennery_kernel::db::open(&db).unwrap();
+        let owner = hennery_kernel::db::kernel_owner(&mut conn).unwrap();
+        hennery_kernel::db::migrate(&mut conn, crate::store::MIGRATIONS).unwrap();
+        hennery_kernel::db::migrate_component(&mut conn, crate::work_runner::COMPONENT, crate::work_runner::MIGRATIONS)
+            .unwrap();
+        let old = &[include_str!("external_work.sql")];
+        hennery_kernel::db::migrate_component(&mut conn, "external_work", old).unwrap();
+        let hat: String = conn
+            .query_row("SELECT id FROM hats WHERE owner_id=?1 LIMIT 1", [&owner], |r| r.get(0))
+            .unwrap();
+        conn.execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency) VALUES(?1,?2,'lab','host','fake','/lab',0,1)",params![owner,hat]).unwrap();
+        conn.execute("INSERT INTO external_clients(owner_id,id,label,hat_id,token_hash,read_metadata,existing_sessions,revision,expires_at,read_transcript,control_sessions) VALUES(?1,'client','reader',?2,'x',0,0,1,9999999999,0,0)",params![owner,hat]).unwrap();
+        conn.execute("INSERT INTO external_work_reads(owner_id,client_id,project_id,client_revision,consent_id,granted_at,cursor_key)
+           SELECT ?1,'client',id,1,'original',1,X'0011' FROM work_project_ids WHERE owner_id=?1",[&owner]).unwrap();
+        drop(conn);
+        let store = crate::store::Store::open(&db).unwrap();
+        let mut c = store.conn();
+        assert!(c.query_row("SELECT consent_id='original' AND cursor_key=X'0011' AND intake_id IS NULL AND edit_id IS NULL AND events_id IS NULL
+          FROM external_work_reads WHERE owner_id=?1",[&owner],|r|r.get::<_,bool>(0)).unwrap());
+        hennery_kernel::db::migrate_component(&mut c, "external_work", old).unwrap();
+    }
 
     #[test]
     fn foreign_owner_and_revoked_principal_cannot_reuse_a_cached_identity() {

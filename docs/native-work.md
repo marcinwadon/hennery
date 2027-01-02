@@ -222,4 +222,48 @@ Work uses the existing external MCP endpoint at `/mcp/external/hennery`. Refresh
 
 Read `structuredContent.data`. Pages accept `limit` from 1 to 50, default 25. Pass `next_cursor` unchanged into the same read until null. Pages reflect live state. Cursors expire after 15 minutes. A revised ticket invalidates its criteria cursor. Restart pagination after an invalid cursor. A scope mismatch returns `not_found`.
 
-Search **Find tickets** by import key even when the title has no key. The board and ticket execution panel use the same `projection` as client summaries. `task_state` describes the commitment, `execution_state` describes current activity and `phase` records the latest attempt. Read `primary_reason` for the cause, `next_check` for a known due time and `host_ready` for the runner connection at sampling time. A null launch confirmation means evidence is unavailable. A stopped attempt is insufficient evidence of task completion. This version supports polling. Intake, commands and Work subscriptions for external clients remain planned.
+Search **Find tickets** by import key even when the title has no key. The board and ticket execution panel use the same `projection` as client summaries. `task_state` describes the commitment, `execution_state` describes current activity and `phase` records the latest attempt. Read `primary_reason` for the cause, `next_check` for a known due time and `host_ready` for the runner connection at sampling time. A null launch confirmation means evidence is unavailable. A stopped attempt is insufficient evidence of task completion. Clients can also follow durable changes as described below.
+
+### Grant paused intake, edits or change notifications
+
+After granting read access, expand **Work projects** on that same connection. Each permission is independent and initially off. Check the client, hat, project and ID before granting access. Removing a permission leaves the other choices in place. Removing read access also withdraws all three. New grants receive fresh IDs. A stale settings form returns HTTP 409. Reload before trying again.
+
+| Button | Permission key | What the client can do |
+|---|---|---|
+| Allow paused intake | `intake` | Use `work_create_ticket(fields)` or `work_import(tickets)` to add paused work with stable keys, dependencies and optional manual gates. |
+| Allow next-step edits | `edit` | Use `work_edit_ticket(ticket_id, expected_version, patch)` to change only `next_action` (1–2048 UTF-8 bytes) on a paused ticket without attempts or a manual gate. |
+| Allow change feed | `events` | Poll `work_changes(project_id, after, limit?)` for changes since a snapshot. No callback address or session event permission is involved. |
+
+These permissions cannot release work, issue GO, change authority, supply evidence, configure runners, contact a provider or approve an action. A subsequent operator release can run the ticket under the project's existing runner permissions. Inspect client-authored content and runner authority before releasing it. Ticket history identifies connected app changes by client and operation ID.
+
+Refresh `tools/list` after a change. A tool can be available in just one project. Use the exact row from `work_capabilities().projects` for every command. Read is common to all returned projects. Extra grants appear in that row's `permissions` object. Copy the relevant ID to `capability_id`, copy `binding` unchanged, and pass `runner_revision` as `expected_runner_revision` (zero if there is no runner). For edits use the current `projection.ticket_version`. Never supply a path, operator identity or session. For example, these arguments to `work_import` create a simulator and a dependent gate.
+
+```json
+{
+  "project_id": "<project_id>",
+  "binding": "<binding>",
+  "expected_runner_revision": 1,
+  "capability_id": "<permissions.intake>",
+  "request_key": "simulators-v1",
+  "tickets": [
+    {"external_key": "SIM-1", "title": "Check simulator", "criteria": [{"text": "Smoke tests pass"}]},
+    {"external_key": "GO-1", "title": "Review simulator evidence", "manual_gate": true,
+     "dependencies": [{"key": "SIM-1"}]}
+  ]
+}
+```
+
+For a single create replace `tickets` with `fields` containing one such object. For an edit use the edit ID, a fresh key, `ticket_id`, `expected_version` and e.g. `"patch": {"next_action": "Check the simulator fixture"}`. Commands share a request-key namespace per client and project. Use 1–160 UTF-8 bytes. Retry a lost response with the same arguments, including array order, key, permission ID and revisions. The server verifies current access before replay. A different payload under a used key returns `request_key_conflict`. Reusing an identical ticket definition under a new request can resolve the existing ID. A deleted key stays retired.
+
+Read `structuredContent.data`. A successful command returns `state: committed`, `operation_id`, `committed_at` and the original `outcome` (including `ticket_ids` and `created` for intake). Retrieve it with `work_operation_get(project_id, operation_id)` while that same permission is live. This records the local transaction only. Get current ticket state separately. The limit is 4096 receipts per client and project. At capacity new keys fail with `operation_limit`. Existing receipts remain replayable. On `stale_revision` refresh capabilities and review the binding. On `stale_version` re-read the ticket before making a new decision. Scope misses return `not_found` or an unavailable tool.
+
+The entire external JSON-RPC request, including its envelope, must fit in 65,536 bytes. HTTP 413 rejects larger requests before execution. The native session import limit of 512 KiB for arguments does not increase that allowance. Both paths accept at most 128 tickets. Staged upload remains unavailable. Do not split one atomic manifest into independent operations to work around the limit.
+
+### Follow project changes
+
+1. Obtain the first unfiltered `work_list_tickets` page and save its `snapshot_cursor` before following ticket pages. Rebuild the local project snapshot, including proposals as needed. Later pages read live data.
+2. Call `work_changes` with that first cursor as `after`. Read up to 50 events and persist `next_cursor` only after handling the page. Drain while `has_more` is true. Keep the returned cursor even for an empty page. Poll again on reconnect.
+3. Deduplicate by `event_id` within the project, process contiguous `sequence` values and ignore older deliveries. Recover gaps from the last acknowledged cursor. On `resync_required` replace the snapshot and restart from its first watermark. Cursors expire after 15 minutes. The project keeps at most 4096 changes. A new subscription starts at the current watermark.
+4. Events are invalidations. Use `ticket_id` or `proposal_id` to refresh an authorised GET. Refresh project summaries on runner or capacity changes. A deleted ticket disappears. A `ready.changed` event asks for a fresh eligibility check. It never authorises execution. An `operation_id` is visible only to the client with the corresponding live command permission.
+
+The feed covers ticket changes, deletion, blocked work, review of completed results, changed prerequisite facts, attempt phases and waits, runner revisions and configuration proposal decisions. It carries no transcripts, checkpoint text, proposal bodies or external credentials. Connection readiness and other transient host evidence still require periodic reads. Existing session events remain separate. This release adds no outbound Work webhook, launch watchdog or automatic retries.

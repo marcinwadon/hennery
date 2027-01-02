@@ -55,6 +55,7 @@ fn the_binary_of_0_18_0_opens_a_database_with_the_whole_new_schema() {
     assert!(versions.contains_key("history"), "{versions:?}");
     assert!(versions.contains_key("launcher"), "{versions:?}");
     assert!(versions.contains_key("hat_hosts"), "{versions:?}");
+    assert!(versions.contains_key("external_work_changes"), "{versions:?}");
     assert!(versions.contains_key("external_work"), "{versions:?}");
     assert!(versions.contains_key("work_projects"), "{versions:?}");
 
