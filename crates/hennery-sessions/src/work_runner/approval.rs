@@ -7,14 +7,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 impl Store {
     pub(crate) fn work_answer_allowed_in(&self, c: &Connection, session: &str, pending: &str) -> Result<bool> {
         let row=c.query_row("SELECT a.host_id,a.cwd,t.hat_id,EXISTS(
-            SELECT 1 FROM work_unpaused_tickets u JOIN work_runners r ON r.owner_id=u.owner_id
-            JOIN hosts h ON h.owner_id=r.owner_id AND h.id=r.host_id
+            SELECT 1 FROM work_unpaused_tickets u JOIN work_attempt_runner_access x
+              ON x.owner_id=u.owner_id AND x.ticket_id=u.id AND x.generation=a.generation
             JOIN sessions session ON session.owner_id=t.owner_id AND session.id=a.session_id AND session.hat_id=t.hat_id
               AND session.host_id=a.host_id AND session.agent=a.agent AND session.cwd=a.cwd AND session.close_requested=0
-            WHERE u.owner_id=t.owner_id AND u.id=t.id AND r.hat_id=t.hat_id AND r.project=t.project
-            AND r.enabled=1 AND r.host_id=a.host_id AND r.agent=a.agent AND r.cwd=a.cwd AND h.revoked_at IS NULL
-            AND a.phase IN ('starting','running') AND (t.status='working' OR (t.status='blocked' AND a.runtime_pending=?3))
-            AND NOT EXISTS(SELECT 1 FROM purged_hats p WHERE p.owner_id=t.owner_id AND p.hat_id=t.hat_id))
+            WHERE u.owner_id=t.owner_id AND u.id=t.id AND x.phase IN ('starting','running')
+            AND (t.status='working' OR (t.status='blocked' AND a.runtime_pending=?3)))
           FROM work_attempts a JOIN work_tickets t ON t.id=a.ticket_id AND t.owner_id=a.owner_id
           WHERE a.session_id=?1 AND a.owner_id=?2",params![session,self.owner_id(),pending],
           |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?))).optional()?;

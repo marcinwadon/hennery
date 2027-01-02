@@ -176,6 +176,11 @@ const SOURCES: &[(&str, &str, usize)] = &[
         9,
     ),
     (
+        "hennery-sessions/src/work_runner/manual_run.rs",
+        include_str!("../../hennery-sessions/src/work_runner/manual_run.rs"),
+        1,
+    ),
+    (
         "hennery-sessions/src/work_runner/runner_session.rs",
         include_str!("../../hennery-sessions/src/work_runner/runner_session.rs"),
         1,

@@ -2206,6 +2206,11 @@ impl Store {
         hennery_kernel::db::migrate_component(&mut conn, "external_work", &[include_str!("external_work.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,
+            crate::work_runner::MANUAL_COMPONENT,
+            crate::work_runner::MANUAL_MIGRATIONS,
+        )?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
             crate::scheduled_turns::COMPONENT,
             crate::scheduled_turns::MIGRATIONS,
         )?;

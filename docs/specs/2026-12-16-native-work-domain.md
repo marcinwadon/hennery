@@ -92,6 +92,12 @@ Sygnał inicjuje ocenę stanu i zakresu. Karta zapisuje przyczynę oraz rozstrzy
 
 Stan zadania i stan sesji są odrębne. Oczekiwanie na review, eksport lub termin może przebiegać przy wszystkich sesjach zaparkowanych. Zamknięcie rozmowy nie anuluje zobowiązania. Błąd wykonawcy kończy próbę. Zadanie pozostaje otwarte z zaplanowaną reakcją albo prośbą o interwencję.
 
+Operator może zlecić jedną próbę na konkretnym zgłoszeniu bez włączania
+autostartu projektu. Dyspozycja zachowuje wersję zgłoszenia i wskazuje próbę
+po jej przydzieleniu. Obowiązują zależności, limit projektu i potwierdzona
+dostępność hosta. Wyłączenie autostartu nie cofa ręcznej dyspozycji. Operator
+może ją wycofać przez zatrzymanie zgłoszenia.
+
 ## 5. Kontynuacja, utrata kontekstu i przerwy
 
 - Każde otwarte zadanie ma następny ruch. Hennery ponownie ocenia otwarte zadania po uruchomieniu, odzyskaniu łączności i okresowo. Przegapione powiadomienie może wydłużyć oczekiwanie do następnego sprawdzenia.

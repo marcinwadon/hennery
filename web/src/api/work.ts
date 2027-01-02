@@ -88,6 +88,9 @@ export interface Execution {
   stop_verification?: { generation: number; session_id: string | null } | null
   uncertain_effect?: boolean
   reason?: string | null
+  runner_revision?: number | null
+  manual_run?: { state: 'queued' | 'running' | 'stopping'; generation?: number | null } | null
+  manual_run_blocker?: string | null
   runtime_question?: { session_id: string; pending_id: string; kind: string } | null
   enabled: boolean
   question: string | null

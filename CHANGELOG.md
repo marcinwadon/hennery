@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.24.0
+
+- Run or stop one Work ticket from desktop and mobile Work. Manual starts preserve the project's automatic scheduling setting.
+- Read Work execution status and grant project-scoped connected apps access to read, paused intake, limited edits or project changes.
+- View work across hats and review current operator decisions in My Work and Inbox.
+- Delegate ordinary ticket questions to an authorized session or connected app while retaining operator controls for runtime permissions, GO and settings.
+
 ## 0.23.0
 
 - Import a local Work backlog in one operation. Tickets stay paused, dependencies keep their native IDs, and manual GO gates require an operator decision. Project sessions can page through tickets and attempts to verify the result.

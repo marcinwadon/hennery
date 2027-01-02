@@ -346,3 +346,60 @@ async fn external_work_answer_refuses_privileged_expired_and_revoked_decisions()
     );
     assert_eq!(f.state.store.get_ticket(&f.hat, &ordinary).unwrap().version, 2);
 }
+
+#[tokio::test]
+async fn operator_review_and_delegated_answer_consume_the_same_question_once() {
+    let f = Fixture::new(None).await;
+    let (ticket, decision) = ordinary_question(&f, &f.hat, "A", "concurrent-answers");
+    let app = Reader::new(&f).await;
+    let grant = app.grant(&f, 0, &["answer"]).await;
+    let route = format!("{}/api/hats/{}/work/decisions/answer/{ticket}", f.base, f.hat);
+    let review: Value = f
+        .operator
+        .get(&route)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(review["decision"]["version"], 2);
+    let operator_answer = json!({
+        "nonce":review["nonce"],"expires_at":review["expires_at"],"choice":"answer",
+        "note":"Use the operator's option."
+    });
+    let (operator, delegated) = tokio::join!(
+        f.operator.post(&route).json(&operator_answer).send(),
+        f.rpc(
+            &app.token,
+            "work_answer",
+            reply(&grant, &ticket, &decision, "competing-answer")
+        )
+    );
+    let operator = operator.unwrap().status();
+    let updated = f.state.store.get_ticket(&f.hat, &ticket).unwrap();
+    assert_eq!((updated.version, updated.status.as_str()), (3, "queued"));
+    let entry = updated.history.iter().find(|row| row.version == 3).unwrap();
+    if operator.is_success() {
+        assert_eq!(entry.actor, "operator:answer");
+        denied(delegated, "work_decision_conflict");
+    } else {
+        assert_eq!(operator, reqwest::StatusCode::CONFLICT);
+        assert!(entry.actor.starts_with("work-answer:external:"));
+        assert_eq!(data(delegated)["version"], 3);
+    }
+    assert!(updated.authority.is_empty());
+    assert_eq!(
+        db(&f)
+            .query_row(
+                "SELECT (SELECT count(*) FROM work_attempts WHERE ticket_id=?1),
+                        (SELECT enabled FROM work_runners WHERE owner_id=?2 AND hat_id=?3 AND project='A')",
+                params![ticket, f.state.store.owner_id(), f.hat],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .unwrap(),
+        (1, false)
+    );
+}
