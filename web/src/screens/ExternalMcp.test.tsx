@@ -360,3 +360,23 @@ describe('when a grant ends', () => {
     expect(ends(local(30, 9), now)).toBe(new Date(local(30, 9)).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))
   })
 })
+
+it('uses explicit project consent and revokes it without touching session access', async () => {
+  history.replaceState(null, '', '/settings/apps')
+  const grant = { client_id: 'g1', label: 'Reader', hat_id: 'hat', roots: [], read_metadata: false, existing_sessions: false, expires_at: 9999999999, revoked: false }
+  const project = { project: 'Lab', hat_id: 'hat', project_id: 'p1', binding: 'b1', revision: 1, consent_id: null }
+  const path = '/api/external-clients/g1/work'
+  const s = stubServer({ ...SHELL, 'GET /api/external-clients': json(200, [grant]), ['GET ' + path]: json(200, [project]),
+    ['POST ' + path]: [json(200, [{ ...project, consent_id: 'consent' }]), json(200, [project])] })
+  render(<App fetchImpl={s.fetch} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Work projects' }))
+  expect(await screen.findByText(/\/ Lab$/)).toBeVisible()
+  expect(s.sent.every(r => r.method === 'GET')).toBe(true)
+  await userEvent.click(screen.getByRole('button', { name: 'Allow read access' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Remove access' }))
+  expect(await screen.findByText('No access')).toBeVisible()
+  expect(s.sent.filter(r => r.method === 'POST').map(r => r.body)).toEqual([
+    { project_id: 'p1', binding: 'b1', revision: 1, consent_id: null, allow: true },
+    { project_id: 'p1', binding: 'b1', revision: 1, consent_id: 'consent', allow: false },
+  ])
+})

@@ -47,6 +47,8 @@ pub struct History {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ticket {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<crate::work_runner::projection::Projection>,
     pub id: String,
     pub hat_id: String,
     pub project: String,

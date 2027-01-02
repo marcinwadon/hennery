@@ -743,3 +743,18 @@ it('saves project-scoped Codex settings selected from the host catalog', async (
     session_config: { model: 'test-model', mode: 'agent-full-access', effort: { axis: 'reasoning_effort', value: 'high' } },
   }))
 })
+
+it('finds an imported key on a later page without fetching card execution individually', async () => {
+  const projection = { external_key: 'OFF-029', ticket_version: 3, label: 'Waiting for the configured host to reconnect' }
+  const late = { ...ticket, id: 'later', title: 'Check simulator', projection }
+  const server = open('', {
+    ['GET ' + base + '/tickets?limit=100']: json(200, { tickets: [ticket], next_cursor: ticket.id }),
+    ['GET ' + base + '/tickets?limit=100&after=' + ticket.id]: json(200, { tickets: [late], next_cursor: null }),
+  })
+  await screen.findByText(late.title)
+  await userEvent.type(screen.getByLabelText('Find tickets'), 'off-029')
+  expect(screen.getByText(late.title)).toBeVisible()
+  expect(screen.queryByText(ticket.title)).toBeNull()
+  expect(screen.getByText(projection.label)).toBeVisible()
+  expect(server.sent.some(r => r.path.endsWith('/execution'))).toBe(false)
+})

@@ -151,7 +151,7 @@ async fn write_runner(
     })())
 }
 
-pub(super) fn require_fresh(tx: &rusqlite::Transaction<'_>, o: &str, authenticated: &Authenticated) -> Result<()> {
+pub(crate) fn require_fresh(tx: &rusqlite::Transaction<'_>, o: &str, authenticated: &Authenticated) -> Result<()> {
     let now = unix_now();
     ensure!(authenticated.owner_id==o && tx.query_row("SELECT EXISTS(SELECT 1 FROM auth_sessions WHERE owner_id=?1 AND id_hash=?2 AND expires_at>?3 AND last_step_up_at>?4)",params![o,authenticated.session_id,now,now-STEP_UP_SECS],|r|r.get::<_,bool>(0))?,"step_up");
     Ok(())
@@ -276,22 +276,21 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
         } else {
             None
         };
-        let reason = if !matches!(t.status.as_str(), "queued" | "working" | "waiting") {
-            None
-        } else if !enabled {
-            Some("Project runner is disabled")
-        } else if let Some(r) = &runner {
-            if !state.hub.is_ready(&r.host_id){Some("Waiting for the configured host to reconnect")}
-                else if !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?2)",params![id,state.store.owner_id()],|row|row.get::<_,bool>(0))?{Some("Waiting for prerequisites, a parent, or a verified external handoff")}
-                else if t.status=="queued" && attempts.first().is_some_and(|a|a.next_check.is_some_and(|time|time>unix_now())){Some("Recovery retry is scheduled")}
-                else if t.status=="queued" && attempts.first().is_some_and(|a|matches!(a.phase.as_str(),"starting"|"running"|"stopping")){Some("Waiting for the previous session to stop")}
-                else if t.status=="queued" && tx.query_row("SELECT count(*) FROM work_attempts a JOIN work_tickets t ON t.id=a.ticket_id AND t.owner_id=a.owner_id WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.project=?3 AND a.phase IN ('starting','running','stopping')",params![state.store.owner_id(),hat,t.project],|row|row.get::<_,i64>(0))?>=i64::from(r.concurrency){Some("Project runner concurrency limit reached")}
-                else {None}
-        } else {
-            None
-        };
+        let projection = super::projection::page(&tx, state.store.owner_id(), &hat, &[&id], |host| {
+            state.hub.is_ready(host)
+        })?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("ticket_not_found"))?;
+        let reason = matches!(t.status.as_str(), "queued" | "working" | "waiting")
+            .then_some(projection.label)
+            .filter(|_| {
+                !matches!(
+                    projection.primary_reason,
+                    "attempt.running" | "attempt.assigned" | "queue.ready" | "wait.unspecified"
+                )
+            });
         Ok(
-            json!({"enabled":enabled,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
+            json!({"enabled":enabled,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"projection":projection,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
         )
     })())
 }

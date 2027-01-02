@@ -32,6 +32,11 @@ fn private(response: impl IntoResponse) -> Response {
 pub fn router(state: AppState) -> Router {
     let manage = Router::new()
         .route(
+            "/api/external-clients/{id}/work",
+            get(crate::external_work::list)
+                .post(crate::external_work::consent.layer(middleware::from_fn(hennery_kernel::auth::require_step_up))),
+        )
+        .route(
             "/api/external-clients",
             get(list).post(issue.layer(middleware::from_fn(hennery_kernel::auth::require_step_up))),
         )
@@ -95,7 +100,7 @@ fn rpc(id: Value, code: i32, message: &str) -> Response {
 fn result(id: Value, value: Value) -> Response {
     private(Json(json!({"jsonrpc":"2.0","id":id,"result":value})))
 }
-fn tools(identity: &ExternalIdentity) -> Vec<Value> {
+fn tools(identity: &ExternalIdentity, work: bool) -> Vec<Value> {
     let mut tools = vec![
         json!({"name":"hennery_capabilities","description":"Read this external client's effective scope, session-control capability and limits.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"host_list","description":"List only hosts explicitly granted to this external client.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
@@ -104,6 +109,9 @@ fn tools(identity: &ExternalIdentity) -> Vec<Value> {
     if identity.client.read_metadata {
         tools.push(json!({"name":"session_list","description":"Read bounded session metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations within this external client's explicit hat/host/root and session grant. Response excerpts and plans require transcript consent. Background not_reported is not an empty task inventory; queue.external covers only this client's prompts. Follow next_cursor; a page is not an all-sessions completion verdict. Never acknowledges unseen activity.","inputSchema":{"type":"object","properties":{"after":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":50},"filters":{"type":"object","properties":{"hat_id":{"type":"string"},"host_id":{"type":"string"},"agent":{"type":"string"},"cwd":{"type":"string"},"lifecycle":{"type":"string"},"activity":{"type":"string"},"query":{"type":"string"},"agent_session_id":{"type":"string"},"sidebar_pinned":{"type":"boolean"}},"additionalProperties":false}},"additionalProperties":false}}));
         tools.push(json!({"name":"session_get","description":"Read one authorized session's metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations. Response excerpts and plans require transcript consent. Missing background telemetry does not establish completion. Reading never acknowledges activity or answers permissions.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string","minLength":1,"maxLength":128}},"required":["session_id"],"additionalProperties":false}}));
+    }
+    if work {
+        tools.extend(crate::external_work::tools());
     }
     for tool in &mut tools {
         tool["annotations"] =
@@ -415,13 +423,19 @@ async fn endpoint(
             }
         }
         Some("ping") => result(id, json!({})),
-        Some("tools/list") => result(id, json!({"tools":tools(&identity)})),
+        Some("tools/list") => match crate::external_work::granted(&state, &identity) {
+            Ok(work) => result(id, json!({"tools":tools(&identity,work)})),
+            Err(e) if e.to_string() == "external_unauthenticated" => crate::external_oauth::challenge(&state),
+            Err(_) => rpc(id, -32603, "internal_error"),
+        },
         Some("tools/call") => {
             let call: Call = match serde_json::from_value(request.get("params").cloned().unwrap_or(Value::Null)) {
                 Ok(v) => v,
                 Err(_) => return rpc(id, -32602, "invalid_arguments"),
             };
-            let outcome = if crate::external_attachments::handles(&call.name) {
+            let outcome = if call.name.starts_with("work_") {
+                crate::external_work::invoke(&state, &identity, &call.name, call.arguments)
+            } else if crate::external_attachments::handles(&call.name) {
                 crate::external_attachments::invoke(&state, &identity, &call.name, call.arguments).await
             } else if crate::external_tools::handles(&call.name) {
                 crate::external_tools::invoke(&state, &identity, &call.name, call.arguments).await

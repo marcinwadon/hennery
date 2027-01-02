@@ -1044,3 +1044,6 @@ async fn reduced_consent_requires_a_scope_challenge_without_widening_the_grant()
         .unwrap();
     assert_eq!(old_access.status(), 403);
 }
+
+#[path = "external_oauth/work.rs"]
+mod work;

@@ -105,16 +105,21 @@ struct Page {
 }
 
 async fn list(State(s): State<AppState>, Path(hat): Path<String>, Query(q): Query<Page>) -> Response {
-    match s
-        .store
-        .ticket_page(&hat, q.after.as_deref().unwrap_or_default(), q.limit.unwrap_or(100))
-    {
+    match s.store.ticket_page_with_host(
+        &hat,
+        q.after.as_deref().unwrap_or_default(),
+        q.limit.unwrap_or(100),
+        Some(&|host| s.hub.is_ready(host)),
+    ) {
         Ok(page) => Json(page).into_response(),
         Err(e) => fail(e),
     }
 }
 async fn read(State(s): State<AppState>, Path((hat, id)): Path<(String, String)>) -> Response {
-    match s.store.get_ticket(&hat, &id) {
+    match s
+        .store
+        .get_ticket_with_host(&hat, &id, Some(&|host| s.hub.is_ready(host)))
+    {
         Ok(t) => Json(t).into_response(),
         Err(e) => fail(e),
     }

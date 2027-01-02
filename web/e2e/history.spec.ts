@@ -245,13 +245,19 @@ test.describe('a turn of thousands of entries', () => {
     test.setTimeout(180_000)
     const transcript = page.locator('.transcript')
     await transcript.evaluate(el => { el.scrollTop = 600 })
+    // Scrolling past the prompt restores the turn strip on the next scroll
+    // event. Its extra padding changes scrollTop while keeping the row still.
+    // Measure the effect of incoming entries after that layout change.
+    await expect(page.locator('.turn-strip-button')).toBeVisible()
     const before = await transcript.evaluate(el => el.scrollTop)
+    const row = await anchor(page)
     await page.locator('.composer textarea').fill('Once more, please.')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const pill = page.getByRole('button', { name: /^Latest/ })
     await expect(pill).toBeVisible({ timeout: 60_000 })
     await expect(pill).toContainText(/\d+ new entr/)
     expect(await transcript.evaluate(el => el.scrollTop)).toBe(before)
+    expect(await anchor(page)).toEqual(row)
     await pill.click()
     await expect(pill).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(100)

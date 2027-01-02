@@ -141,7 +141,7 @@ export default function WorkList({ hat, hats, writeHat, tickets, error, rules, r
       (!priority || t.priority === Number(priority)) &&
       (!label || t.labels.includes(label)) &&
       (!milestone || t.milestone === milestone) &&
-      (!text || [t.id, t.title, t.original_request, t.description, t.next_action].some((s) => s.toLocaleLowerCase().includes(text)))
+      (!text || [t.id, t.projection?.external_key ?? '', t.title, t.original_request, t.description, t.next_action].some((s) => s.toLocaleLowerCase().includes(text)))
   )
   const inTab = (name: typeof tab, t: Ticket) => {
     if (name === 'Archive') return t.archived
@@ -285,6 +285,7 @@ function TicketCard({ ticket: t, hat, selected, now }: { ticket: Ticket; hat: Ha
   const state = ticketState[t.status]
   const next = t.status === 'blocked' && t.next_action ? t.next_action.split(/\n\s*\n/)[0] : ''
   const meta: ReactNode[] = []
+  if (t.projection?.external_key) meta.push(<bdi key="import">{t.projection.external_key}</bdi>)
   if (hat) meta.push(<HatMark key="hat" hat={hat} />)
   meta.push(<span key="project">{t.project}</span>)
   if (t.priority !== 2) meta.push(<span key="priority">{priorityLabels[t.priority] ?? 'Normal'}</span>)
@@ -294,6 +295,7 @@ function TicketCard({ ticket: t, hat, selected, now }: { ticket: Ticket; hat: Ha
     <Link className={'tk' + (selected ? ' on' : '')} aria-current={selected ? 'true' : undefined} to={workLink(t.hat_id, { ticket: t.id })}>
       <span className="tk-top"><SourceMark url={t.source?.url} more={t.linked_sources ?? 0} /><span>{ago(t.updated_at, now)}</span></span>
       <span className="tk-title"><span className={`ui-status-${state.status} tk-state-i`}><Icon name={state.icon} variant="16/solid" size={16} /><span className="sr-only">{statusLabel[t.status]}: </span></span><span>{t.title}</span></span>
+      {t.projection && <span className="tk-next">{t.projection.manual && 'Manual · '}{t.projection.label}</span>}
       {next && <span className="tk-next">{next}</span>}
       <span className="tk-meta">{meta}</span>
     </Link>

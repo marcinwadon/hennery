@@ -128,3 +128,8 @@
   .sp-actions .btn { min-height:44px; }
   .hc-hat .ui-select, .hc-hat .btn { min-height:44px; }
 }
+
+.work-access { white-space: normal; overflow-wrap: anywhere; }
+.work-access-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding-block: .5rem; }
+.work-access-row small { flex-basis: 100%; color: var(--hn-fg-2); }
+.work-access-row bdi { flex: 1 1 10rem; min-width: 0; }

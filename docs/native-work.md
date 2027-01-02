@@ -202,3 +202,24 @@ Use Unix seconds for creation time. Include a final revision for a completed obj
 The runner directory is a shared starting directory. For code changes the worker is instructed to use an isolated checkout and record its branch and path. Set concurrency to one for tools that require exclusive access to a shared resource.
 
 The collector reconciles execution every five seconds. Source checks are normally scheduled two minutes apart. Concurrent scans, provider rate limits and outages can extend this interval. Use the timestamps and coverage shown on the rule to determine what Hennery has actually observed.
+
+## Let a connected app follow one project
+
+In **Settings → Connected apps**, find the connection and expand **Work projects**. Check the connection ID, hat, project name and project ID. Choose **Allow read access** for each project you want that client to follow. This uses operator step-up authentication. Choose **Remove access** to withdraw just that project's read permission. Revoking the connection withdraws all its access.
+
+Existing connections start with no Work projects. Even an all-hats connection needs a separate choice for each project. Project consent applies to the project's current and future tickets, including their titles, criteria and recorded evidence. Check those fields for sensitive material first. It adds no session, source, execution or editing permissions. Session permissions already granted to the app remain in effect. For a reader, leave session metadata, conversations, control and events off when connecting the app.
+
+Work uses the existing external MCP endpoint at `/mcp/external/hennery`. Refresh the tool list after changing consent. Projects appear once they have a runner or ticket. A local directory needs no Git remote. The client cannot choose a folder. A runner host, folder or agent change withdraws that project's access. A concurrency change keeps the same project ID and permission.
+
+| Read tool | Arguments |
+|---|---|
+| `work_capabilities` | None. Returns allowed project IDs, names, hats, limits and grant expiry. |
+| `work_list_tickets` | `project_id`, optional `after` or exact `external_key` |
+| `work_get_ticket` | `project_id`, `ticket_id`, optional `after` for criteria and reported evidence |
+| `work_list_attempts` | `project_id`, `ticket_id`, optional `before` for older generations |
+| `work_list_proposals` | `project_id`, optional `after` |
+| `work_proposal_get` | `project_id`, `proposal_id`. Returns the kind and decision state without the proposed configuration. |
+
+Read `structuredContent.data`. Pages accept `limit` from 1 to 50, default 25. Pass `next_cursor` unchanged into the same read until null. Pages reflect live state. Cursors expire after 15 minutes. A revised ticket invalidates its criteria cursor. Restart pagination after an invalid cursor. A scope mismatch returns `not_found`.
+
+Search **Find tickets** by import key even when the title has no key. The board and ticket execution panel use the same `projection` as client summaries. `task_state` describes the commitment, `execution_state` describes current activity and `phase` records the latest attempt. Read `primary_reason` for the cause, `next_check` for a known due time and `host_ready` for the runner connection at sampling time. A null launch confirmation means evidence is unavailable. A stopped attempt is insufficient evidence of task completion. This version supports polling. Intake, commands and Work subscriptions for external clients remain planned.

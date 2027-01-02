@@ -6,8 +6,10 @@ mod approval;
 pub(crate) mod config;
 mod config_batch;
 pub(crate) mod project_tools;
+pub(crate) mod projection;
 mod runner_session;
 mod tools;
+pub(crate) use api::require_fresh;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
 

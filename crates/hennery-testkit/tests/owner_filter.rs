@@ -136,6 +136,16 @@ const SOURCES: &[(&str, &str, usize)] = &[
         8,
     ),
     (
+        "hennery-sessions/src/work_runner/projection.rs",
+        include_str!("../../hennery-sessions/src/work_runner/projection.rs"),
+        2,
+    ),
+    (
+        "hennery-sessions/src/external_work.rs",
+        include_str!("../../hennery-sessions/src/external_work.rs"),
+        9,
+    ),
+    (
         "hennery-sessions/src/work_runner/runner_session.rs",
         include_str!("../../hennery-sessions/src/work_runner/runner_session.rs"),
         1,
@@ -718,7 +728,12 @@ struct Touched {
 
 /// These trigger bodies are audited separately against the same owner rules.
 /// Other trigger writes remain part of their invoking statement's audit.
-const WORKSPACE_MEMBERSHIP_TRIGGERS: &[&str] = &["workspace_existing_users", "workspace_session_admission"];
+const MEMBERSHIP_TRIGGERS: &[&str] = &[
+    "workspace_existing_users",
+    "workspace_session_admission",
+    "work_project_runner_add",
+    "work_project_ticket_add",
+];
 
 /// The audit's connection to the migrated `db`, with SQLite's legacy
 /// double-quoted string literals turned off (3b-iii final re-review, N1).
@@ -739,6 +754,13 @@ fn audit_connection(db: &Path) -> rusqlite::Connection {
     }
     for migration in hennery_gateway::plugin::management::MANAGEMENT_MIGRATIONS {
         conn.execute_batch(migration).unwrap();
+    }
+    // Also audit the optional manual-start read on stores predating that component.
+    if !conn.table_exists(None, "work_manual_runs").unwrap() {
+        conn.execute_batch(
+            "CREATE TEMP TABLE work_manual_runs(owner_id,hat_id,project,ticket_id,generation,queued_version,cancelled)",
+        )
+        .unwrap();
     }
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false).unwrap();
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false).unwrap();
@@ -764,9 +786,7 @@ fn touched(conn: &mut rusqlite::Connection, sql: &str) -> Touched {
                 t.changed.insert(table_name.to_string());
             }
             AuthAction::Insert { table_name }
-                if !ctx
-                    .accessor
-                    .is_some_and(|name| WORKSPACE_MEMBERSHIP_TRIGGERS.contains(&name)) =>
+                if !ctx.accessor.is_some_and(|name| MEMBERSHIP_TRIGGERS.contains(&name)) =>
             {
                 t.inserted.insert(table_name.to_string());
             }
@@ -1080,9 +1100,9 @@ fn problems(conn: &mut rusqlite::Connection, sql: &str) -> Vec<String> {
 /// A trigger receives its owner's identity from the inserted row rather
 /// than a caller's parameter. Audit its actual installed body with those
 /// row references bound as parameters; the owner must still be inserted
-/// explicitly and compared when reading another table. These two triggers
+/// explicitly and compared when reading another table. These triggers
 /// have no table reads in their WHEN clauses.
-fn workspace_membership_trigger_problems(conn: &mut rusqlite::Connection, name: &str) -> Vec<String> {
+fn membership_trigger_problems(conn: &mut rusqlite::Connection, name: &str) -> Vec<String> {
     let sql: String = conn
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
@@ -1107,6 +1127,8 @@ fn workspace_membership_trigger_problems(conn: &mut rusqlite::Connection, name: 
         ("host_id", "?3"),
         ("root", "?4"),
         ("cwd", "?5"),
+        ("hat_id", "?6"),
+        ("project", "?7"),
     ] {
         body = body.replace(&format!("NEW.{field}"), parameter);
     }
@@ -1150,8 +1172,8 @@ fn every_query_of_the_stores_filters_by_the_owner() {
     GatewayStore::open(&db).unwrap();
     let mut conn = audit_connection(&db);
     let mut found = Vec::new();
-    for name in WORKSPACE_MEMBERSHIP_TRIGGERS {
-        for problem in workspace_membership_trigger_problems(&mut conn, name) {
+    for name in MEMBERSHIP_TRIGGERS {
+        for problem in membership_trigger_problems(&mut conn, name) {
             found.push(format!("trigger {name}: {problem}"));
         }
     }
@@ -1175,12 +1197,18 @@ fn membership_triggers_cannot_bypass_the_owner_audit() {
     let db = dir.path().join("hennery.db");
     Store::open(&db).unwrap();
     let mut conn = audit_connection(&db);
-    for name in WORKSPACE_MEMBERSHIP_TRIGGERS {
-        assert_eq!(
-            workspace_membership_trigger_problems(&mut conn, name),
-            Vec::<String>::new()
-        );
+    for name in MEMBERSHIP_TRIGGERS {
+        assert_eq!(membership_trigger_problems(&mut conn, name), Vec::<String>::new());
     }
+    conn.execute_batch(
+        "DROP TRIGGER work_project_ticket_add;
+        CREATE TRIGGER work_project_ticket_add AFTER INSERT ON work_tickets
+BEGIN
+ INSERT INTO work_project_ids(hat_id,project) VALUES(NEW.hat_id,NEW.project);
+END;",
+    )
+    .unwrap();
+    assert!(!membership_trigger_problems(&mut conn, "work_project_ticket_add").is_empty());
     conn.execute_batch("DROP TRIGGER workspace_session_admission").unwrap();
     for bad_body in [
         // The target's owner column is required even with a scoped read.
@@ -1194,7 +1222,7 @@ fn membership_triggers_cannot_bypass_the_owner_audit() {
             "CREATE TRIGGER workspace_session_admission AFTER INSERT ON sessions\nBEGIN\n{bad_body}\nEND;"
         ))
         .unwrap();
-        assert!(!workspace_membership_trigger_problems(&mut conn, "workspace_session_admission").is_empty());
+        assert!(!membership_trigger_problems(&mut conn, "workspace_session_admission").is_empty());
         conn.execute_batch("DROP TRIGGER workspace_session_admission").unwrap();
     }
     // An unlisted trigger cannot acquire the two known triggers' treatment.
