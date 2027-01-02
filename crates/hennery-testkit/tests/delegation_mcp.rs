@@ -2830,7 +2830,10 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
 
 #[tokio::test]
 async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session() {
-    use hennery_proto::frames::SessionBody;
+    use hennery_proto::{
+        delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
+        frames::{CollectorFrame, HostFrame, Indexed, SessionBody, SessionConfig},
+    };
 
     let h = Harness::new().await;
     let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
@@ -3143,35 +3146,63 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
         .unwrap();
     assert_eq!((attempts, enabled), (1, false));
 
-    // The operator may separately enable autostart. The same scheduler resumes
-    // this ticket after the original host attests that its worker closed.
+    // The operator authorizes only this continuation, with autostart still off.
     h.state.store.ingest("worker", 2, &SessionBody::SessionClosed).unwrap();
-    let runner_path = h.url.replace(
-        "/mcp/builtin/hennery",
-        &format!("/api/hats/{}/work/runner?project=alpha", h.hat),
+    let run = json!({
+        "project":"alpha","ticket_id":ticket.id,"expected_version":accepted["structuredContent"]["version"],
+        "expected_runner_revision":1,"request_key":"run-answered-ticket"
+    });
+    let outside_project = call(&peer, "work_run_ticket", run.clone()).await;
+    assert_eq!(outside_project["isError"], true, "{outside_project}");
+
+    let operator = attach("run-operator", "/project");
+    assert!(
+        h.state
+            .store
+            .open_turn(
+                "run-operator",
+                "run-selected-ticket",
+                &[json!({"type":"text","text":"Run only the answered synthetic ticket once. Keep autostart off."})]
+            )
+            .unwrap()
     );
-    let runner = browser
-        .put(runner_path)
-        .header("origin", ORIGIN)
-        .header("cookie", format!("__Host-hennery_session={cookie}"))
-        .json(&json!({"revision":1,"host_id":"host","agent":"claude","cwd":"/project","enabled":true,"concurrency":1}))
-        .send()
-        .await
+    let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    let capabilities = Capabilities(vec![
+        Capability::McpServers,
+        Capability::ResolvePath,
+        Capability::CatalogProbe,
+        Capability::DelegationConfig,
+        Capability::OperatorResume,
+    ]);
+    let isolation = AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into());
+    h.state
+        .hosts
+        .record_hello("host", "test", &capabilities, unix_now())
         .unwrap();
-    assert_eq!(runner.status(), StatusCode::OK, "{}", runner.text().await.unwrap());
-    let (sender, _frames) = tokio::sync::mpsc::unbounded_channel();
-    let registration = h
-        .state
-        .hub
-        .register(
-            "host",
-            sender,
-            Capabilities(vec![Capability::McpServers, Capability::ResolvePath]),
-            AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
-        )
-        .unwrap();
+    h.state.hosts.record_mcp_isolation("host", &isolation).unwrap();
+    let registration = h.state.hub.register("host", sender, capabilities, isolation).unwrap();
     h.state.hub.mark_ready("host", registration.conn_id);
     hennery_sessions::work_runner::start(&h.state);
+    let list_args = json!({"project":"alpha","ticket_id":ticket.id,"expected_runner_revision":1});
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let attempts = call(&operator, "work_list_attempts", list_args.clone()).await;
+            assert_eq!(attempts["isError"], false, "{attempts}");
+            assert_eq!(attempts["structuredContent"]["total"], 1);
+            if attempts["structuredContent"]["attempts"][0]["phase"] == "stopped" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let started = call(&operator, "work_run_ticket", run.clone()).await;
+    assert_eq!(started["isError"], false, "{started}");
+    assert_eq!(
+        call(&operator, "work_run_ticket", run).await["structuredContent"],
+        started["structuredContent"]
+    );
     tokio::time::timeout(std::time::Duration::from_secs(8), async {
         loop {
             let later: (i64, i64) = conn
@@ -3190,5 +3221,118 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
     })
     .await
     .unwrap();
+    let attempts = call(&operator, "work_list_attempts", list_args).await;
+    assert_eq!(attempts["isError"], false, "{attempts}");
+    assert_eq!(attempts["structuredContent"]["total"], 2);
+    assert_eq!(attempts["structuredContent"]["attempts"][0]["generation"], 2);
+    assert_eq!(attempts["structuredContent"]["attempts"][0]["manual"], true);
+    let resumed = attempts["structuredContent"]["attempts"][0]["session_id"]
+        .as_str()
+        .unwrap();
+    let worker_token = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        let mut token = None;
+        loop {
+            match frames.recv().await.unwrap() {
+                CollectorFrame::ResolvePath { request_id, path } => {
+                    h.state.hub.probe_reply(
+                        "host",
+                        registration.conn_id,
+                        HostFrame::ResolvedPath {
+                            request_id,
+                            canonical: path,
+                            exists: true,
+                            is_dir: true,
+                        },
+                    );
+                }
+                CollectorFrame::ProbeCatalog { request_id, .. } => {
+                    h.state.hub.probe_reply(
+                        "host",
+                        registration.conn_id,
+                        HostFrame::Catalog {
+                            request_id,
+                            catalog: HostCatalog {
+                                agent: "claude".into(),
+                                adapter_revision: "fixture".into(),
+                                config_options: vec![],
+                                defaults: SessionConfig::default(),
+                                security: SecurityClassification {
+                                    known: true,
+                                    axes: Default::default(),
+                                },
+                                freshness: CatalogFreshness::Fresh,
+                                saved_at: None,
+                            },
+                        },
+                    );
+                }
+                CollectorFrame::DelegatedAttach {
+                    session_id,
+                    request_id,
+                    attach_generation,
+                    config,
+                    mcp,
+                    ..
+                } => {
+                    assert_eq!(session_id, resumed);
+                    assert!(token.is_none(), "only one continuation should attach");
+                    token = mcp.mcp_servers.into_iter().find_map(|server| match server {
+                        McpServer::Http { name, headers, .. } if name == "hennery_work" => {
+                            Some(headers[0].value.strip_prefix("Bearer ").unwrap().to_owned())
+                        }
+                        _ => None,
+                    });
+                    assert!(token.is_some(), "continued Work receives its scoped tools");
+                    h.state
+                        .store
+                        .ingest(
+                            resumed,
+                            1,
+                            &SessionBody::SessionStarted {
+                                request_id,
+                                agent_session_id: "fixture".into(),
+                                indexed: Indexed {
+                                    config_evidence: Some(Box::new(ConfigEvidence {
+                                        attach_generation,
+                                        config_revision: 1,
+                                        completeness: ConfigCompleteness::Complete,
+                                        actual: config,
+                                    })),
+                                    ..Default::default()
+                                },
+                                agent_home: None,
+                            },
+                        )
+                        .unwrap();
+                }
+                CollectorFrame::DelegatedPrompt { session_id, .. } | CollectorFrame::Prompt { session_id, .. } => {
+                    assert_eq!(session_id, resumed);
+                    break token.expect("the prompt follows the selected worker attachment");
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let worker_state = call(&worker_token, "work_current", json!({})).await;
+    assert_eq!(worker_state["isError"], false, "{worker_state}");
+    assert_eq!(worker_state["structuredContent"]["ticket"]["id"], ticket.id);
+    assert_eq!(worker_state["structuredContent"]["operator_answers"], json!([]));
+    assert_eq!(
+        worker_state["structuredContent"]["delegated_answers"],
+        json!([{"version":accepted["structuredContent"]["version"],
+               "answer":"Delegated response within existing ticket scope: Use compact."}])
+    );
+    let (paused, enabled, revision): (i64, bool, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM work_tickets WHERE owner_id=r.owner_id AND hat_id=r.hat_id
+                 AND project=r.project AND status='paused'),r.enabled,r.revision
+             FROM work_runners r WHERE owner_id=?1 AND hat_id=?2 AND project='alpha'",
+            [owner, &h.hat],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((paused, enabled, revision), (41, false, 1));
     h.state.shutdown.cancel();
 }
