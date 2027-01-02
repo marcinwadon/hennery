@@ -8,7 +8,7 @@ Use the project selected in **Work → Projects** as the destination. A conversa
 
 ### Preview
 
-`POST /api/hats/{hat}/work/plans/preview` accepts a schema 1 document with the exact project and 1–128 complete ticket definitions. The limit is 64 KiB including the envelope. Return 413 above it. Use A3’s ticket grammar plus optional `expected_version`, `milestone` and unique `resources` from `device`, `simulator`, `offline`, `checkout`. These labels carry no scheduling or permission semantics. Reject unexpected fields, commands, supplied proof and any initial status other than paused.
+`POST /api/hats/{hat}/work/plans/preview` accepts a schema 1 document with the exact project and 1–128 complete ticket definitions. The limit is 64 KiB including the envelope. Return 413 above it. Use A3’s ticket grammar plus optional `expected_version`, `milestone` and unique `resources` from `device`, `simulator`, `offline`, `checkout`. These labels alone authorize no scheduling or permissions. A separate operator review uses them for resource selection. Reject unexpected fields, commands, supplied proof and any initial status other than paused.
 
 1. Recheck operator session and recent authentication in an immediate transaction. Resolve the current project ID inside owner and hat. Load keys and ticket bodies in bounded queries. Refuse projects above 2,048 tickets, 8 MiB of ticket JSON or 4,096 retained keys. Limit review rows together to 1 MiB. A legacy dependency crossing the project boundary prevents full validation and returns a generic reference error.
 2. Resolve ID and key aliases before duplicate detection. Compare current definitions, preserving criteria order and comparing dependency and resource sets canonically. Use both current and proposed prerequisite graphs, including child edges. Topological ordering exposes prerequisites first. Show a path on cycles. A deleted key remains reserved. Missing or foreign references disclose no target details.
@@ -21,11 +21,11 @@ Use the project selected in **Work → Projects** as the destination. A conversa
 
 Use the A3 paused creation path for additions. Edits require the exact reviewed version and an unarchived paused native ticket with no attempt, linked source, special authority or delivery. Preserve gate type. Protect prerequisites of active or protected work. Replace the reviewed fields and clear criterion evidence. An earlier prerequisite edit can advance the version of a paused dependent inside this transaction. Read that version again under the same lock. Omission of a ticket leaves its definition in place. Normal prerequisite history notifications still apply.
 
-Store milestone and resource metadata in the ticket. Ticket history and normal Work change events commit together with a single receipt containing the new revision, created and edited counts and submitted key-to-ID mapping. Erase the stored manifest on apply. Retiring the project removes reviews and receipts. No GO, assignment or resume is part of this transaction.
+Store milestone and resource metadata in the ticket. Ticket history and normal Work change events commit together with a single receipt containing the new revision, created and edited counts and submitted key-to-ID mapping. New receipts also retain the keys of fresh additions for optional plan execution. Erase the stored manifest on apply. Retiring the project removes reviews and receipts. No GO, assignment or resume is part of this transaction.
 
 ## Qualification
 
 - Exercise the two simulators, 29 offline tasks, one manual GO and ten device tasks through HTTP with both runner policies. Race two applies and check a stable mapping, 42 paused tasks and zero attempts.
 - Exercise stale policy, competing insertion, expiry, fresh session, external bearer, same-hat project and foreign hat. Check the 64 KiB limit, gate conversion, old graph cycle, alias duplication, omitted row, criterion changes and rejected active edits.
 - In Chromium at 390 and 1440 px, preview and apply the batch. Verify the changed fields, confirmation and rejection after a competing edit, then review and apply the updated version.
-- D3 remains separate. It needs explicit execution admission, resource reservations, concurrency limits and enforcement of manual gates. No resource class here grants hardware access or imposes checkout isolation.
+- [D3](2027-01-02-work-autopilot.md) requires separate approval of eligible additions and reserves resources on admission. No resource class here grants hardware access or imposes checkout isolation.

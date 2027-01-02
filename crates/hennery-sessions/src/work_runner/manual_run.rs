@@ -129,6 +129,7 @@ pub(crate) fn request_in(
         return Ok(serde_json::from_str(&response)?);
     }
     ensure!(ticket.version == expected_version, "version_conflict");
+    super::autopilot::manual(tx, owner, id, actor)?;
     let runner = runner_in(tx, owner, hat, &ticket.project)?;
     if let Some(code) = blocker(tx, store, &ticket, runner.as_ref())? {
         anyhow::bail!(code);

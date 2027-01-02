@@ -493,6 +493,7 @@ async fn endpoint(
                         | "work_manual_pending"
                         | "work_manual_runner"
                         | "work_outcome_budget"
+                        | "work_pilot_reserved"
                         | "work_linked_run_requires_operator"
                         | "work_run_unavailable"
                         | "ticket_active"

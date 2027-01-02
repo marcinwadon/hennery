@@ -127,6 +127,14 @@ pub(crate) fn page(
             manual.insert(id?);
         }
     }
+    let mut plans = std::collections::HashSet::new();
+    if tx.table_exists(None, "work_pilot_members")? {
+        let mut q=tx.prepare("SELECT m.ticket_id FROM work_pilot_members m JOIN work_pilot_runs r ON r.owner_id=m.owner_id AND r.id=m.run_id
+            WHERE m.owner_id=?1 AND r.hat_id=?2 AND r.stopped IS NULL AND m.ticket_id IN (SELECT value FROM json_each(?3))")?;
+        for id in q.query_map(params![owner, hat, keys], |r| r.get::<_, String>(0))? {
+            plans.insert(id?);
+        }
+    }
     // Walk only the requested tickets' ancestor chains. CROSS JOIN keeps the
     // dependency index on the outside of each lookup even before ANALYZE.
     let sql="WITH busy AS (
@@ -217,6 +225,12 @@ pub(crate) fn page(
                     "Total attempt limit reached. Review before Run now.",
                 )
             }
+            (state, _, "ticket.paused" | "queue.ready", _) if plans.contains(&row.get::<_, String>(0)?) => (
+                state,
+                "waiting",
+                "plan.pending",
+                "Approved for autopilot. Check timing, host and reservations in Projects.",
+            ),
             other => other,
         };
         let launch = super::runner_session::Launch::read(row.get(15)?, row.get(16)?, row.get(17)?, None)?;

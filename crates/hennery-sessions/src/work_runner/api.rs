@@ -46,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .merge(super::daily::routes())
         .merge(super::decisions::routes())
         .merge(crate::work_decision_peers::routes())
+        .merge(super::autopilot::routes())
         .layer(DefaultBodyLimit::max(32 * 1024))
         .merge(super::plans::routes());
     auth::operator_only(routes, state.operator.clone()).with_state(state)
@@ -56,6 +57,11 @@ pub(crate) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
         Ok(v) => Json(v).into_response(),
         Err(e) => match e.to_string().as_str() {
             "not_found" | "ticket_not_found" => error(StatusCode::NOT_FOUND, "not_found", "No such ticket or project"),
+            "work_pilot_reserved" => error(
+                StatusCode::CONFLICT,
+                "work_pilot_reserved",
+                "Stop the plan before starting this ticket manually. Only an operator may start a former plan ticket.",
+            ),
             "plan_large" => error(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "plan_large",
@@ -350,7 +356,11 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
         let uncertain:bool=tx.query_row("SELECT coalesce((SELECT effect_pending FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 1),0)",params![state.store.owner_id(),id],|r|r.get(0))?;
         let enabled = runner.as_ref().is_some_and(|r| r.enabled);
         let manual = manual_run::state_in(&tx, state.store.owner_id(), &t)?;
-        let manual_blocker = if manual.is_none() && matches!(t.status.as_str(), "queued" | "paused") && !t.manual_gate {
+        let managed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_pilot_members m JOIN work_pilot_runs r ON r.owner_id=m.owner_id AND r.id=m.run_id
+            WHERE m.owner_id=?1 AND m.ticket_id=?2 AND r.stopped IS NULL)",params![state.store.owner_id(),id],|row|row.get(0))?;
+        let manual_blocker = if managed {
+            Some("Managed by plan autopilot. Stop it in Projects before a manual start.")
+        } else if manual.is_none() && matches!(t.status.as_str(), "queued" | "paused") && !t.manual_gate {
             manual_run::blocker(&tx, &state.store, &t, runner.as_ref())?.map(|code| {
                 manual_run::explanation(code).unwrap_or(match code {
                     "source_hat" => "Runner directory does not belong to this hat",

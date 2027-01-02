@@ -3,6 +3,7 @@
 //! reconciliation delivers the prompt independently of this scheduler's life.
 mod api;
 mod approval;
+mod autopilot;
 pub(crate) mod config;
 mod config_batch;
 pub(crate) mod manual_run;
@@ -85,6 +86,7 @@ struct Attempt {
 enum AdmissionKind {
     ManualRun,
     ProjectQueue,
+    PlanAutopilot,
 }
 
 impl AdmissionKind {
@@ -95,6 +97,9 @@ impl AdmissionKind {
     fn prompt_label(self) -> &'static str {
         match self {
             Self::ManualRun => "an explicit manual run request",
+            Self::PlanAutopilot => {
+                "an operator-approved bounded offline plan. Do not start other work, access hardware or assume any new permission"
+            }
             Self::ProjectQueue => "the configured project queue",
         }
     }
@@ -190,6 +195,7 @@ fn tick(state: &AppState) -> Result<Vec<crate::store::SessionRow>> {
     // mode a read remains possible while an unrelated writer holds SQLite.
     let pending = store.conn().query_row(
         "SELECT EXISTS(SELECT 1 FROM work_tickets WHERE owner_id=?1 AND status IN ('queued','working','waiting','blocked'))
+         OR EXISTS(SELECT 1 FROM work_pilot_runs WHERE owner_id=?1 AND stopped IS NULL)
          OR EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?1 AND phase IN ('starting','running','stopping'))",
         [store.owner_id()],|row| row.get::<_,bool>(0),
     )?;
@@ -207,7 +213,7 @@ fn tick(state: &AppState) -> Result<Vec<crate::store::SessionRow>> {
             closing.push(s);
         }
     }
-    let candidates = {
+    let mut candidates = {
         let conn = state.store.conn();
         let mut stmt=conn.prepare("SELECT t.hat_id,t.project,t.id,r.host_id FROM work_tickets t JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
           JOIN work_ready_positions pos ON pos.ticket_id=t.id AND pos.owner_id=t.owner_id
@@ -227,6 +233,7 @@ fn tick(state: &AppState) -> Result<Vec<crate::store::SessionRow>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?
     };
+    candidates.extend(autopilot::candidates(store)?);
     for (hat, project, id, host) in candidates {
         if state.hub.is_ready(&host)
             && let Err(err) = state.store.assign_work(&hat, &project, &id, &host)
@@ -330,8 +337,13 @@ impl Store {
 
     fn assign_work(&self, hat: &str, project: &str, id: &str, host: &str) -> Result<()> {
         let mut c = self.conn();
-        let tx = c.transaction()?;
-        self.assign_work_in(&tx, hat, project, id, host)?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // A paused member enters the queue only within the transaction
+        // that creates its actual attempt. A failed admission rolls back both.
+        let staged = autopilot::stage(self, &tx, hat, project, id, host)?;
+        if self.assign_work_in(&tx, hat, project, id, host)?.is_none() && staged {
+            return Ok(());
+        }
         tx.commit()?;
         Ok(())
     }
@@ -363,6 +375,9 @@ impl Store {
         if !r.enabled && manual.is_none() {
             return Ok(None);
         }
+        let Some(admission) = autopilot::admit(tx, owner, &ticket, &r, manual.is_some())? else {
+            return Ok(None);
+        };
         let can:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?4)
            AND NOT EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?4 AND ticket_id=?1 AND (phase IN ('starting','running','stopping') OR retry_after>unixepoch()))
            AND (SELECT count(*) FROM work_attempts a JOIN work_tickets t ON t.id=a.ticket_id AND t.owner_id=a.owner_id WHERE t.hat_id=?2 AND t.project=?3 AND t.owner_id=?4 AND a.phase IN ('starting','running','stopping'))<?5",
@@ -438,6 +453,7 @@ impl Store {
         let config = serde_json::to_string(&config)?;
         let session = uuid::Uuid::now_v7().to_string();
         let ts = crate::store::now();
+        admission.reserve(tx, owner, &ticket, &r, generation)?;
         tx.execute("INSERT INTO work_attempts(owner_id,ticket_id,generation,session_id,host_id,agent,cwd,phase,budget,launch_config) VALUES(?1,?2,?3,?4,?5,?6,?7,'starting',?8,?9)",
           params![owner,id,generation,session,host,r.agent,r.cwd,budget,r.session_config.as_ref().map(|_| &config)])?;
         if let Some(sequence) = manual {
@@ -450,7 +466,7 @@ impl Store {
             VALUES(?1,?2,?3,?4,?5,?6,'starting',?7,?7,?8,?8,'agent')",params![session,owner,host,hat,r.agent,r.cwd,ts,crate::store::one_line(&ticket.title,100,256)])?;
         // Never render untrusted issue descriptions as operator-authored text.
         // A worker fetches its own current scope and checkpoint from the tool.
-        let admission = AdmissionKind::for_attempt(manual.is_some()).prompt_label();
+        let admission = admission.kind.prompt_label();
         let text = format!(
             concat!(
                 "You are the executor for a native Hennery Work ticket. ",
@@ -519,6 +535,7 @@ impl Store {
         let tx = c.transaction()?;
         let owner = self.owner_id();
         let now = unix_now();
+        autopilot::maintain(self, &tx)?;
         let missing = {
             let mut query=tx.prepare("SELECT t.id,t.hat_id,a.session_id FROM work_attempts a JOIN work_tickets t ON t.owner_id=a.owner_id AND t.id=a.ticket_id
                 WHERE a.owner_id=?1 AND a.session_id IS NOT NULL AND a.phase IN ('starting','running','stopping') AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.owner_id=a.owner_id AND s.id=a.session_id)
