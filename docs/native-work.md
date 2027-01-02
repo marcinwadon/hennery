@@ -11,7 +11,7 @@ Use **Work → Delegate linked work** to select a single external task. Confirm 
 
 The ticket's **External source** section separates external state from local progress. **Read once via …** authorises a fresh check on the original observer. The dashboard reads saved facts. After 15 minutes or a failed check it marks observations stale. On failure it keeps the last complete read and reports the failed attempt. Use **Compare source and local scope** to compare the original and current local requirements with both external snapshots. Review changed scope, assignees, closure or a new head before starting work. A check never changes the task, releases a dependency or resumes an attempt.
 
-The local title, scope, criterion and source reference are ticket data. Keep sensitive information out of those fields. Raw GitHub snapshots are reserved for operator review. Treat the displayed source text as untrusted. A green rollup is informational. Linked tickets stay out of **Verified outcomes**. A file check can verify one fact about the observed head. Starting work separately uses the existing project runner with its actual credentials. This intake grants no execution, writeback, merge or deployment permission.
+The local title, scope, criterion and source reference are ticket data. Keep sensitive information out of those fields. Raw GitHub snapshots are reserved for operator review. Treat the displayed source text as untrusted. A green rollup is informational. A head check covers the PR only. Linked tickets stay out of **Verified outcomes** until their full criteria can be independently attested. Starting work separately uses the existing project runner with its actual credentials. This intake grants no execution, writeback, merge or deployment permission.
 
 ### Check a package version
 
@@ -20,6 +20,62 @@ Open the **External source** section of a paused GitHub pull request delegated a
 **Inspect proof** shows the result, commit, observed base, tree, blob, file digest and contract binding. A match proves only this comparison. The ticket stays paused, with its broader acceptance criterion unchanged. A different file, a GitHub issue or a Jira link cannot use this check. A missing file, a symlink, an invalid manifest or a read failure yields no evidence.
 
 The receipt is valid for at most five minutes and never beyond the original observation. A new source read or ticket version invalidates it. If the host or provider is unavailable, check the reason and try again manually after recovery. **Revoke check** invalidates the result, including one still in flight. Reads already sent to the host can finish. A new check requires fresh consent and supersedes the last one.
+
+### Choose the start path
+
+| Case | Ready today | Separate authority or future work |
+|---|---|---|
+| Native ticket | In a trusted native session with the project binding and an authenticated operator turn use `work_run_ticket`. A connected client with separate **Allow manual Work runs** can request a targeted native start using the exact project, binding, capability, runner and ticket versions. | Read, import and ordinary answers never authorise start. The connected-client request requires immediate admission. Operator **Run now** can queue while offline. |
+| Jira Cloud task | Delegate one link, describe the outcome and repositories, review the paused ticket and choose **Run now** as operator. The worker can use the configured session across repositories, link the resulting PR and wait for CI. | `jira.link_only` means unverified. No Jira account, API read, issue update, automatic sprint import or inferred approval. A secondary PR link does not opt into finish checks. |
+| GitHub pull request | Delegate its exact pull URL and optionally select **Require passing CI and approval on the exact PR head**. Start the paused ticket separately. | Connected client starts exclude linked intake. PR verification supplies no merge, deploy, manual GO or writeback rights. |
+
+### Require an independent PR check
+
+**Delegate with finish checks** authorises one fixed read on the original observer at each worker finish, for up to 24 hours and the first 12 attempt generations. This option starts off. It only applies to a new GitHub pull request delegation. A duplicate cannot add or renew it. **Revoke finish reads** stops further automatic reads and prevents acceptance of an in-flight reply. Withdrawal and expiry leave the requirement in place. Review the work as operator if automatic verification is no longer available. Existing one-read delegations keep their original consent.
+
+The worker supplies `observed_head` with `work_report` outcome `done` and evidence for the task criterion. The collector reads the PR independently. It requires the same open, non-draft PR, the exact commit, a successful nonempty rollup with every returned context successful, GitHub approval, current-head writer approvals and all threads resolved. Each connection is bounded to 50 entries. Missing or partial coverage, skipped checks, a different head or an old approval cannot pass. A failed verification returns a wait or a budget question. Re-read the returned status before announcing completion. A lost probe consumes its reservation. An expired or revoked permit rejects completion.
+
+**Activity** records the check as of that attempt. The evidence digest identifies the inputs. A newer push can invalidate that observation. No mergeability or protection guarantee follows from it. Task criteria and provider checks are separate. A worker's own delivery alone never enters **Verified outcomes**. Manual source refresh shows the latest independently observed PR facts without completing a task.
+
+## Review a native project plan
+
+Open **Work → Projects**, choose the exact hat and project and select **Review plan**. Ask the planning conversation for a schema 1 JSON document with stable keys. Paste it into **Plan JSON**, then select **Preview changes**. Keep the document under 64 KiB and at most 128 rows. Exclude credentials and private logs.
+
+```json
+{
+  "schema": 1,
+  "project": "Lab",
+  "tickets": [
+    {"external_key": "SIM", "title": "Build simulator", "milestone": "Offline", "resources": ["simulator"], "criteria": [{"text": "Record test output"}]},
+    {"external_key": "GO", "title": "Inspect the bench", "manual_gate": true, "dependencies": [{"key": "SIM"}]},
+    {"external_key": "DEVICE", "title": "Measure response", "resources": ["device"], "dependencies": [{"key": "GO"}]}
+  ]
+}
+```
+
+Check the destination, prerequisites and milestones. To edit an existing paused task, include its displayed `expected_version` and **all** desired fields for that key. Missing optional fields revert to defaults. Omitting an entire key preserves that ticket. Edited criteria lose their prior evidence. Review the changes, confirm edits and choose **Apply N paused**. Changes apply together. Every affected task stays paused even with automatic start enabled. Review again after ten minutes or if the project changed.
+
+For manual work choose **Run now** on an eligible ticket. Approve a manual GO in the inbox only after checking its requirements. See [plan review limits and version checks](plans/2027-01-02-work-plan-review.md).
+
+### Run a bounded software plan
+
+**Autopilot starts off in every project.** Applying the example above creates three paused tasks. Only SIM can enter a separate autopilot review. GO and DEVICE stay outside the run, even after you approve GO.
+
+1. In **Projects** open the same hat and project and choose **Autopilot · Off**. This requires an enabled runner. Review the existing queue before enabling a runner because that setting can start other queued work.
+2. Check the host, folder, agent, scope, criteria and dependencies. Only untouched additions from the latest applied revision with criteria and explicit `offline`, `checkout` or `simulator` labels qualify. Every prerequisite must be in the same selection. Existing imports, edits, linked tasks, hardware and gate descendants stay out. Use manual starts for other work.
+3. Choose 1–64 total attempts, a delay of 0–60 minutes and a window of 1–240 minutes. Confirm the displayed selection and choose **Enable autopilot for this plan** within five minutes. This authorizes one run for that revision. Retries and resumed workers each consume another attempt. The last admitted attempt can finish within the window.
+4. Check the reservation count and reason on the project. Open **Inbox** for decisions. A blocked member holds further starts until resolved within the remaining budget. Offline hosts can reconnect within the window. Missed windows expire.
+5. **Stop autopilot** closes admission and withdraws active assignments. Wait for the reservation count to reach zero before reusing a folder. Expiry, runner disablement, policy changes, a newer applied plan or changing the approved scope also end the run. Review remaining tasks for a one-off operator **Run now**. An external run grant cannot restart a former plan member.
+
+One project uses its configured checkout serially. Different folders can run together within Work limits. Sessions retain configured permissions, including Full Access and cross-repository access. Resource labels guide the scheduler. They provide no runtime isolation or additional authority for hardware, external changes, merge or deployment. See [reservation and recovery details](plans/2027-01-02-work-autopilot.md).
+
+### Drain Work for maintenance
+
+Open **Work → Work queue** to see queue counts across all hats and projects. Review the counts, confirm and choose **Drain Work**. This prevents new Work launches, including manual and connected-client starts. Other sessions continue. Already issued turns can finish. Reservations awaiting an initial prompt are paused and any associated plan closes. Stop active plans separately to cancel their remaining work.
+
+Wait for **Work drained**. Check any unconfirmed stop on the ticket and verify uncertain effects before continuing. The interlock survives collector restart. Recheck the counts after maintenance. **Resume Work admission** can start queued tasks and eligible tasks in unexpired plans immediately. Review paused tasks separately.
+
+Only versions supporting this interlock can enforce the gate. See the [D4 rollout and rollback checklist](plans/2027-01-02-work-drain.md) before the first upgrade or a downgrade.
 
 ## My Work and Inbox
 
@@ -36,7 +92,7 @@ Open **Inbox** and check the hat, project and risk. Only a live session request,
 - A worker answer returns the ticket to its existing queue. The scheduler still checks runner authority and admission conditions.
 - **Approve GO** requires a manual verification note. Inspect each prerequisite first. **Keep paused** records that choice and leaves the gate open for a later review. Reopening an approved gate invalidates dependent completion and blocks admission until fresh evidence is recorded.
 
-If a worker stopped after asking whether an imported ticket may proceed, open **Inbox → Question**. Review the current ticket, version and scope. Use **Send and continue** for an ordinary clarification. A paused import describes initial admission. It does not record approval to start another ticket. With separate consent a connected client can [read and answer an ordinary question](work-answers.md). See the [regression and planned authority checks](plans/2027-01-01-work-execution.md#field-regression--historical-pause-after-an-authorised-start).
+If a worker stopped after asking whether an imported ticket may proceed, open **Inbox → Question**. Review the current ticket, version and scope. Use **Send and continue** for an ordinary clarification, or [delegate ordinary Work answers](work-answers.md). A paused import describes initial admission. Each other paused ticket still needs an explicit start. See the [historical pause regression](plans/2027-01-01-work-execution.md#field-regression--historical-pause-after-an-authorised-start).
 
 The review expires in five minutes. Confirm your operator identity when prompted. After a conflict, expiry or uncertain response, read the current ticket or proposal again. A new review requires a new choice. An unavailable hat is shown separately. A temporary read failure leaves the last successful list marked stale. Refresh before acting. **Load more** extends a partial list. Check the destination hat and project before using Quick request.
 
@@ -176,6 +232,35 @@ open operator turn as import. A repeat with the same key and payload
 returns the original receipt. Use `work_list_attempts` to see the generation
 and whether the attempt was started manually.
 
+### Follow CI, review and transient failures
+
+Select a trusted project, host and agent in **Project rules**. The worker keeps the session's configured access to other repositories. Codex Full Access can reach files, credentials and the network available to that user. Use it only when you trust the agent and the inputs it handles. Work cannot restrict shell commands in this mode. Full Access grants no Work approval, client access, manual GO, merge, deployment or writeback rights. Keep those permissions explicit in the assignment. A linked intake starts paused. Use **Run now** to start it after reviewing the scope and source.
+
+An assigned worker can link a GitHub pull request with `work_link_source`, read `work_current` and call `work_report` with the current ticket version and a new request key. For example, a synthetic worker waiting for CI might report
+
+```json
+{
+  "request_key": "check-42-1",
+  "expected_version": 7,
+  "outcome": "wait",
+  "wait_reason": "ci",
+  "wait_source": "https://github.com/fake/widget/pull/42",
+  "observed_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "note": "Tests are queued. Verify the current head before repairing a failure."
+}
+```
+
+| Reason | Required input | Initial timer |
+|---|---|---|
+| `ci` | Linked GitHub PR URL and observed 40-character lowercase commit ID | 60 seconds |
+| `review` | Same as CI | 5 minutes |
+| `network` | Omit source or use `timer`, omit head | 30 seconds |
+| `provider_limit` | Same as network | 5 minutes |
+
+The timer doubles on each consecutive attempt waiting for the same reason, source and head, up to 30 minutes. Use a later `next_check` in Unix seconds for a known reset time. An existing observation rule can wake a PR wait early on a source change. Linking alone installs no rule. A timer-only wait cannot wake from a source change. Untyped waits still require a future `next_check`. After six consecutive rechecks the next identical wait opens one ordinary question in **Needs you**. A changed condition or an intervening attempt without that feedback starts a new sequence. A separate limit counts every generation of the same ticket, including earlier starts, failures, operator starts, ordinary answers that lead to a new attempt and changes of reason or head. After 12 generations, automatic assignment pauses the ticket and connected-client start returns `work_outcome_budget`. Review the work and use operator **Run now** for one further attempt at a time. This does not reset the count, waive blockers or extend finish-read consent. This is an attempt limit. It does not bound tokens, time or the cost of a single session.
+
+**Start work automatically** allows the queue to dispatch another eligible attempt after a wake. With this setting off, the ticket returns to the queue and needs another **Run now**. An open GO, unresolved effect or unconfirmed stop still blocks dispatch. Pausing stops automatic continuation. **Activity** records the reason, timer and worker-reported head. A successor reads the prior checkpoint, actual runtime and compact `source_snapshot` in `work_current`, checks live feedback, repairs in-scope failures and records fresh evidence. The snapshot describes cached source facts and freshness. A Jira link remains unverified. A reported commit is a hint for the live check. Work does not independently verify CI, review or a repair from this report.
+
 ### Set the runner's model, mode and effort
 
 In **Project rules**, choose the host, agent and folder. Select **Load runtime
@@ -282,7 +367,7 @@ For other systems, a rule can read an HTTPS JSON feed. Use an endpoint reachable
 
 Use Unix seconds for creation time. Include a final revision for a completed object so its ticket can observe the outcome. Set `complete` to false if observations are missing. An `external_owner` string identifies another active steward. When the source releases that steward, use the ticket's handoff control to confirm which ticket should take over. A ticket that links an object owned by another active ticket only observes it until a handoff; an object owned by a done or cancelled ticket passes to the linking ticket automatically, and tickets waiting for such a finished owner resume. Disabling discovery preserves observation of already accepted work. Feeds accept up to 2,000 items within a 2 MiB response. Failed reads leave the previous confirmed observation available and the rule reports a coverage problem.
 
-The runner directory is a shared starting directory. For code changes the worker is instructed to use an isolated checkout and record its branch and path. Set concurrency to one for tools that require exclusive access to a shared resource.
+The runner directory is a shared starting directory. Record each branch and path to help a successor resume. A separate worktree is optional and useful for concurrent edits. Set concurrency to one for tools that require exclusive access to a shared resource.
 
 The collector reconciles execution every five seconds. Source checks are normally scheduled two minutes apart. Concurrent scans, provider rate limits and outages can extend this interval. Use the timestamps and coverage shown on the rule to determine what Hennery has actually observed.
 
@@ -298,7 +383,7 @@ Work uses the existing external MCP endpoint at `/mcp/external/hennery`. Refresh
 |---|---|
 | `work_capabilities` | None. Returns allowed project IDs, names, hats, limits and grant expiry. |
 | `work_list_tickets` | `project_id`, optional `after` or exact `external_key` |
-| `work_get_ticket` | `project_id`, `ticket_id`, optional `after` for criteria and reported evidence |
+| `work_get_ticket` | `project_id`, `ticket_id`, optional `after` for criteria and reported evidence. Includes prerequisite IDs, status and import keys within the granted project. |
 | `work_list_attempts` | `project_id`, `ticket_id`, optional `before` for older generations |
 | `work_list_proposals` | `project_id`, optional `after` |
 | `work_proposal_get` | `project_id`, `proposal_id`. Returns the kind and decision state without the proposed configuration. |
@@ -316,8 +401,12 @@ After granting read access, expand **Work projects** on that same connection. Ea
 | Allow paused intake | `intake` | Use `work_create_ticket(fields)` or `work_import(tickets)` to add paused work with stable keys, dependencies and optional manual gates. |
 | Allow next-step edits | `edit` | Use `work_edit_ticket(ticket_id, expected_version, patch)` to change only `next_action` (1–2048 UTF-8 bytes) on a paused ticket without attempts or a manual gate. |
 | Allow change feed | `events` | Poll `work_changes(project_id, after, limit?)` for changes since a snapshot. No callback address or session event permission is involved. |
+| Allow ordinary Work answers | `answer` | Read and answer the current ordinary question under its exact ticket version and attempt generation. |
+| Allow manual Work runs | `run` | Start one selected eligible paused or queued ticket with the project's configured runner. |
 
-These permissions cannot release work, issue GO, change authority, supply evidence, configure runners, contact a provider or approve an action. A subsequent operator release can run the ticket under the project's existing runner permissions. Inspect client-authored content and runner authority before releasing it. Ticket history identifies connected app changes by client and operation ID.
+GO, authority changes, privileged approvals and runner configuration retain their operator controls. Ticket history identifies connected app changes by client and operation ID.
+
+For `work_run_ticket`, use the `run` capability and binding from `work_capabilities`, the current runner revision, the exact ticket ID and version, and a stable request key. The runner must be online and in the connected app's authorized host and folder scope. Tickets created through operator linked intake retain their separate source contract. The request reserves one attempt and returns its generation. If the runner cannot admit it now, the request leaves the ticket unchanged. Resolve the blocker, then retry with the same key and payload. Read `work_list_attempts` for progress. Removing permission before worker handoff prevents the queued handoff. A turn that has already started retains its existing Work scope.
 
 Refresh `tools/list` after a change. A tool can be available in just one project. Use the exact row from `work_capabilities().projects` for every command. Read is common to all returned projects. Extra grants appear in that row's `permissions` object. Copy the relevant ID to `capability_id`, copy `binding` unchanged, and pass `runner_revision` as `expected_runner_revision` (zero if there is no runner). For edits use the current `projection.ticket_version`. Never supply a path, operator identity or session. For example, these arguments to `work_import` create a simulator and a dependent gate.
 
@@ -349,4 +438,4 @@ The entire external JSON-RPC request, including its envelope, must fit in 65,536
 3. Deduplicate by `event_id` within the project, process contiguous `sequence` values and ignore older deliveries. Recover gaps from the last acknowledged cursor. On `resync_required` replace the snapshot and restart from its first watermark. Cursors expire after 15 minutes. The project keeps at most 4096 changes. A new subscription starts at the current watermark.
 4. Events are invalidations. Use `ticket_id` or `proposal_id` to refresh an authorised GET. Refresh project summaries on runner or capacity changes. A deleted ticket disappears. A `ready.changed` event asks for a fresh eligibility check. It never authorises execution. An `operation_id` is visible only to the client with the corresponding live command permission.
 
-The feed covers ticket changes, deletion, blocked work, review of completed results, changed prerequisite facts, attempt phases and waits, runner revisions and configuration proposal decisions. It carries no transcripts, checkpoint text, proposal bodies or external credentials. Connection readiness and other transient host evidence still require periodic reads. Existing session events remain separate. This release adds no outbound Work webhook, launch watchdog or automatic retries.
+The feed covers ticket changes, deletion, blocked work, review of completed results, changed prerequisite facts, attempt phases and waits, runner revisions and configuration proposal decisions. It carries no transcripts, checkpoint text, proposal bodies or external credentials. Connection readiness and other transient host evidence still require periodic reads. Existing session events remain separate. This feed adds no outbound Work webhook or launch watchdog. Scheduled worker rechecks run independently of feed delivery.

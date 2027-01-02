@@ -2,6 +2,9 @@
 // request box, search and filters, source chips with counts, then a group
 // per state with a card per ticket. The card's first line is always where
 // the ticket came from.
+import { Maintenance } from './Maintenance'
+import { Autopilot } from './Autopilot'
+import { PlanEditor } from './PlanEditor'
 import { originLabel } from './Origin'
 import { useState, type ReactNode } from 'react'
 import { useClient } from '../../app-client'
@@ -109,7 +112,7 @@ const sections = ['Needs you', 'Ready to run', 'Running', 'Awaiting external', '
 export function section(t: Ticket): string {
   const p = t.projection
   if (!p?.primary_reason) return groupOf(t)
-  if (decisionKind(t) || ['operator.runtime', 'effect.uncertain', 'stop.verify'].includes(p.primary_reason)) return 'Needs you'
+  if (decisionKind(t) || ['operator.runtime', 'effect.uncertain', 'stop.verify', 'budget.exhausted'].includes(p.primary_reason)) return 'Needs you'
   if (['running', 'assigned', 'stopping'].includes(p.execution_state)) return 'Running'
   if (p.primary_reason === 'queue.ready') return 'Ready to run'
   if (t.status === 'done' && t.proof?.verified && (t.proof.total > 0 || t.manual_gate) && t.proof.recorded === t.proof.total) return 'Verified outcomes'
@@ -117,7 +120,8 @@ export function section(t: Ticket): string {
   return 'Other tasks'
 }
 
-export default function WorkList({ prompts, coverage, stale, remember, hat, hats, writeHat, tickets, error, rules, rulesError, reload, selected, phone, chooseHat }: {
+export default function WorkList({ refreshHat, prompts, coverage, stale, remember, hat, hats, writeHat, tickets, error, rules, rulesError, reload, selected, phone, chooseHat }: {
+  refreshHat: (hat: string) => void
   prompts: Prompt[]
   coverage: ReactNode
   stale: Set<string>
@@ -229,12 +233,16 @@ export default function WorkList({ prompts, coverage, stale, remember, hat, hats
         <button type="button" aria-pressed={mode === 'projects'} onClick={() => { reset(); setMode('projects') }}>Projects</button>
       </div>
       {coverage}
+      <Maintenance reload={reload} />
       {mode === 'work' && !stale.has(destination.id) && <Link className="btn btn-link btn-sm" to={workLink(destination.id, { view: 'delegate', project: project || 'default' })}>Delegate linked work</Link>}
       {project && mode !== 'projects' && <div className="daily-scope">
         <strong>{projectHat ? hatLabel(projectHat) + ' / ' : ''}{project}</strong>
         <Button small onClick={() => { setProject(''); setProjectHat(''); reset() }}>All projects</Button>
         <p>{inProject.filter(t => t.status === 'done').length} of {inProject.length} finished · {inProject.filter(t => t.archived).length} archived</p>
         <p>{inProject.some(t => t.source || t.linked_sources) ? 'External links · local execution only. Check each source for its business status.' : 'Native Work · local tickets and dependencies'}</p>
+        {mode === 'work' && projectHat && destination.id === projectHat && inProject.length > 0 &&
+          <><Autopilot key={JSON.stringify([hat, projectHat, project, inProject.length])} hat={projectHat} project={project} stale={stale.has(projectHat)} reload={() => refreshHat(projectHat)} />
+          <PlanEditor key={JSON.stringify([hat, projectHat, project])} hat={projectHat} project={project} stale={stale.has(projectHat)} reload={() => refreshHat(projectHat)} /></>}
         {unique(inProject.flatMap(t => t.milestone ? [t.milestone] : [])).map(m => <Button small key={m} onClick={() => { setMilestone(m === milestone ? '' : m); setMode('work') }}>{m} · {inProject.filter(t => t.milestone === m && t.status === 'done').length}/{inProject.filter(t => t.milestone === m).length}</Button>)}
       </div>}
       {mode === 'projects' ? <div className="wk-groups">

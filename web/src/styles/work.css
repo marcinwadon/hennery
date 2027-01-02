@@ -270,6 +270,13 @@
 .daily-nav button[aria-pressed=true] { color:var(--hn-fg-1); background:var(--hn-accent-wash); box-shadow:inset 0 0 0 1px var(--hn-accent); }
 .daily-nav b { font-variant-numeric:tabular-nums; }
 .daily-project { text-align:left; cursor:pointer; }
+.wk-plan { display:grid; gap:12px; width:100%; min-width:0; grid-template-columns:minmax(0,1fr); }
+.wk-plan .daily-facts > *, .wk-plan article { box-sizing:border-box; width:100%; min-width:0; }
+.wk-plan article { border-top:1px solid var(--hn-line); padding-top:12px; }
+.wk-plan summary { cursor:pointer; padding-block:8px; }
+.wk-plan dl, .wk-plan ul { margin:4px 0; padding-inline-start:16px; }
+.wk-plan dt { font-weight:600; }
+.wk-plan dd { margin:0 0 8px; white-space:pre-wrap; }
 .daily-project strong, .daily-scope strong { font:500 15px/21px var(--font-display); color:var(--hn-fg-1); }
 .daily-scope, .daily-facts, .wk-review-panel { display:flex; flex-direction:column; gap:10px; align-items:flex-start; min-width:0; overflow-wrap:anywhere; }
 .daily-scope, .daily-facts { padding:14px; border:1px solid var(--hn-line); border-radius:12px; font:400 14px/20px var(--font-body); }

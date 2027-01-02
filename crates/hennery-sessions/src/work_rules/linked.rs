@@ -1,5 +1,6 @@
 //! Explicit delegation, independent of discovery rules. A fresh operator
 //! authorizes one exact observation. Only operator input enters the ticket.
+pub(crate) mod checks;
 pub(crate) mod proof;
 use super::{digest, https, link_ticket, object_ticket, observer_access, provider, valid_text};
 use crate::{
@@ -36,6 +37,12 @@ enum Action {
         title: String,
         scope: String,
         finish: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        verify_on_finish: bool,
+    },
+    RevokeChecks {
+        ticket_id: String,
+        epoch: i64,
     },
     Refresh {
         ticket_id: String,
@@ -188,6 +195,13 @@ fn github(repo: &str, n: u64, pull: bool, issue: &Value, detail: Option<&Value>)
     let mut facts = json!({"provider":"github","kind":if pr {"pull"}else{"issue"},"repository":repo,
         "number":n,"identity":format!("github.com/{id}"),"url":url,"title":title,"body":body,
         "state":state,"assigned":assigned,"updated":stamp,"head":head,"checks":checks,"review":review});
+    if let Some(detail) = detail {
+        let p = &detail["data"]["repository"]["pullRequest"];
+        if let Some(id) = p["id"].as_str().filter(|v| valid_text(v, 256)) {
+            facts["pull_id"] = json!(id);
+            facts["head_evidence"] = checks::evaluate(p, head.context("invalid")?);
+        }
+    }
     facts["revision"] = digest(&facts.to_string()).into();
     Ok(facts)
 }
@@ -201,6 +215,9 @@ fn guard(tx: &Transaction<'_>, owner: &str, hat: &str, actor: &Authenticated, r:
         |row| row.get(0),
     )?;
     ensure!(active, "not_found");
+    if matches!(r.action, Action::RevokeChecks { .. }) {
+        return Ok(());
+    }
     observer_access(tx, owner, hat, r.observer.as_deref())
 }
 fn current(tx: &Transaction<'_>, owner: &str, hat: &str, r: &Request) -> Result<()> {
@@ -277,7 +294,17 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
             },
         "invalid"
     );
-    if let Action::Delegate { title, scope, finish } = &r.action {
+    if let Action::Delegate {
+        title,
+        scope,
+        finish,
+        verify_on_finish,
+    } = &r.action
+    {
+        ensure!(
+            !*verify_on_finish || matches!(target, Target::Github { pull: true, .. }),
+            "invalid"
+        );
         ensure!(
             valid_text(title, 500) && valid_text(scope, 4096) && valid_text(finish, 1024),
             "invalid"
@@ -310,14 +337,35 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
             return Ok(t);
         }
     }
-    let facts = observe(s, hat, actor, &r, &target, |_| Ok(())).await.ok();
+    let facts = if matches!(r.action, Action::RevokeChecks { .. }) {
+        None
+    } else {
+        observe(s, hat, actor, &r, &target, |_| Ok(())).await.ok()
+    };
     let mut c = s.store.conn();
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(t) = replay(&tx)? {
         return Ok(t);
     }
     let (ticket, epoch) = match &r.action {
-        Action::Delegate { title, scope, finish } => {
+        Action::RevokeChecks { ticket_id, epoch } => {
+            ensure!(
+                tx.execute(
+                    "UPDATE work_origins SET checks_revoked=1,epoch=epoch+1
+                WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND ticket_id=?4 AND epoch=?5 AND observer=?6 AND url=?7
+                  AND json_type(contract,'$.verify_until')='integer' AND checks_revoked=0",
+                    params![owner, hat, r.project, ticket_id, epoch, r.observer, r.url]
+                )? == 1,
+                "conflict"
+            );
+            (s.store.get_ticket_in(&tx, hat, ticket_id)?, epoch + 1)
+        }
+        Action::Delegate {
+            title,
+            scope,
+            finish,
+            verify_on_finish,
+        } => {
             let f = facts.context("origin_unavailable")?;
             let url = f["url"].as_str().context("invalid")?;
             let identity = f["identity"].as_str().context("invalid")?;
@@ -331,6 +379,13 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
                 .optional()?;
             let steward = object_ticket(&tx, &s.store, hat, url)?;
             if let Some((id, epoch)) = existing {
+                // A duplicate must never silently turn a requested gate into
+                // a legacy delivery or renew a withdrawn permission.
+                if *verify_on_finish {
+                    ensure!(tx.query_row("SELECT checks_revoked=0 AND coalesce(json_extract(contract,'$.verify_until'),0)>unixepoch()
+                        FROM work_origins WHERE owner_id=?1 AND hat_id=?2 AND ticket_id=?3",
+                        params![owner,hat,id], |row|row.get::<_,bool>(0))?,"conflict");
+                }
                 ensure!(steward.as_ref() == Some(&id), "conflict");
                 (s.store.get_ticket_in(&tx, hat, &id)?, epoch)
             } else {
@@ -352,11 +407,21 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
                     .store
                     .create_paused_ticket_in(&tx, hat, "operator:delegate", &input, false)?;
                 link_ticket(&tx, &s.store, hat, &t.id, url)?;
-                let contract = json!({
+                let mut contract = json!({
                     "schema":1,"title":title,"scope":scope,"finish":finish,
                     "identity":identity,"revision":f["revision"],"head":f["head"],
                     "profile":null,"effects":[],"pause_on":["scope_change","external_action"]
                 });
+                if *verify_on_finish {
+                    ensure!(
+                        f["pull_id"].is_string()
+                            && f["state"] == "open"
+                            && f["head"].as_str().is_some_and(checks::valid_head),
+                        "origin_unavailable"
+                    );
+                    contract["verify_until"] = json!(unix_now() + 86400);
+                    contract["pull_id"] = f["pull_id"].clone();
+                }
                 tx.execute("INSERT INTO work_origins(owner_id,hat_id,project,ticket_id,identity,url,observer,contract,baseline,latest,attempted,checked,summary)
                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?10,?11)",
                     params![owner,hat,r.project,t.id,identity,url,r.observer,contract.to_string(),f.to_string(),r.observer.as_ref().map(|_|unix_now()),summary(&f,&f).to_string()]
@@ -384,7 +449,13 @@ fn refresh(tx: &Transaction<'_>, owner: &str, hat: &str, id: &str, facts: Option
     let old: Value = serde_json::from_str(&previous)?;
     let (fresh, problem) = match facts {
         None => (None, Some("incomplete")),
-        Some(f) if f["identity"] != old["identity"] || f["url"] != old["url"] => (None, Some("identity_changed")),
+        Some(f)
+            if f["identity"] != old["identity"]
+                || f["url"] != old["url"]
+                || (old["pull_id"].is_string() && f["pull_id"] != old["pull_id"]) =>
+        {
+            (None, Some("identity_changed"))
+        }
         Some(f) if f["updated"].as_i64() < old["updated"].as_i64() => (None, Some("older_revision")),
         Some(f) => (Some(f), None),
     };
@@ -407,7 +478,16 @@ fn summary(base: &Value, latest: &Value) -> Value {
         .filter(|key| base[key] != latest[key])
         .collect::<Vec<_>>();
     let mut compact = json!({});
-    for key in ["provider", "kind", "head", "state", "revision", "checks"] {
+    for key in [
+        "provider",
+        "kind",
+        "head",
+        "state",
+        "revision",
+        "checks",
+        "review",
+        "head_evidence",
+    ] {
         if let Some(v) = latest.get(key) {
             compact[key] = v.clone();
         }
@@ -424,7 +504,8 @@ pub(crate) fn page(
 ) -> Result<BTreeMap<String, Value>> {
     let mut q = tx.prepare(
         "SELECT ticket_id,epoch,observer,summary,attempted,checked,problem,
-            CASE WHEN ?4 THEN baseline END,CASE WHEN ?4 THEN latest END,CASE WHEN ?4 THEN contract END
+            CASE WHEN ?4 THEN baseline END,CASE WHEN ?4 THEN latest END,CASE WHEN ?4 THEN contract END,
+            json_extract(contract,'$.verify_until'),checks_revoked
         FROM work_origins WHERE owner_id=?1 AND hat_id=?2 AND ticket_id IN (SELECT value FROM json_each(?3))",
     )?;
     let mut rows = q.query(params![owner, hat, serde_json::to_string(ids)?, full])?;
@@ -453,6 +534,20 @@ pub(crate) fn page(
             for (index, key) in ["baseline", "latest", "contract"].iter().enumerate() {
                 value[*key] = serde_json::from_str(&row.get::<_, String>(index + 7)?)?;
             }
+        }
+        if let Some(until) = row.get::<_, Option<i64>>(10)? {
+            value["finish_check"] = json!({"expires":until,"revoked":row.get::<_,bool>(11)?});
+        }
+        if value["latest"]["provider"] == "jira" {
+            value["provider_state"] = json!("jira.link_only");
+        } else if value["latest"]["kind"] == "pull" {
+            value["provider_state"] = json!(if reason == "source.stale" || reason == "source.unverified" {
+                "github.stale"
+            } else if value["latest"]["head_evidence"]["state"] == "passed" {
+                "github.head_passed"
+            } else {
+                "github.unverified"
+            });
         }
         result.insert(row.get(0)?, value);
     }

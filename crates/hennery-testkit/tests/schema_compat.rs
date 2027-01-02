@@ -58,9 +58,15 @@ fn the_binary_of_0_18_0_opens_a_database_with_the_whole_new_schema() {
     assert!(versions.contains_key("external_work_changes"), "{versions:?}");
     assert_eq!(versions.get("work_profile_checks"), Some(&1));
     assert_eq!(versions.get("work_origins"), Some(&1));
+    assert_eq!(versions.get("external_work_run"), Some(&1));
     assert_eq!(versions.get("work_decisions"), Some(&1));
     assert_eq!(versions.get("work_decision_peers"), Some(&1));
     assert!(versions.contains_key("external_work"), "{versions:?}");
+    assert_eq!(versions.get("work_feedback"), Some(&1));
+    assert_eq!(versions.get("work_outcome"), Some(&1));
+    assert_eq!(versions.get("work_plans"), Some(&1));
+    assert_eq!(versions.get("work_maintenance"), Some(&1));
+    assert_eq!(versions.get("work_autopilot"), Some(&1));
     assert!(versions.contains_key("work_projects"), "{versions:?}");
     assert_eq!(versions.get("work_manual_runs"), Some(&1));
     db::migrate_component(&mut conn, "work_projects", &gate(2)).unwrap();

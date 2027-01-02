@@ -4,7 +4,8 @@ use super::{Access, Scope, changes};
 use crate::{
     AppState,
     external_clients::{self, ExternalIdentity},
-    work_runner::project_tools,
+    external_control_store,
+    work_runner::{manual_run, project_tools, runner_in},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -14,7 +15,7 @@ use sha2::{Digest, Sha256};
 pub(super) fn handles(name: &str) -> bool {
     matches!(
         name,
-        "work_import" | "work_create_ticket" | "work_edit_ticket" | "work_operation_get"
+        "work_import" | "work_create_ticket" | "work_edit_ticket" | "work_run_ticket" | "work_operation_get"
     )
 }
 
@@ -42,9 +43,15 @@ pub(super) fn tools(access: &Access) -> Vec<Value> {
             json!({"ticket_id":id,"expected_version":{"type":"integer","minimum":1},"patch":{"type":"object","properties":{"next_action":{"type":"string","minLength":1,"maxLength":2048}},"required":["next_action"],"additionalProperties":false}}),
         ),
         (
-            access.intake || access.edit,
+            access.run,
+            "work_run_ticket",
+            "Start exactly one eligible paused or queued ticket on its configured runner. Requires manual run permission. If the host is offline or the runner cannot admit the attempt now, no request is queued.",
+            json!({"ticket_id":id,"expected_version":{"type":"integer","minimum":1}}),
+        ),
+        (
+            access.intake || access.edit || access.run,
             "work_operation_get",
-            "Read your committed intake or edit receipt under the same permission.",
+            "Read your committed intake, edit or manual run receipt under the same permission.",
             json!({"operation_id":id}),
         ),
     ] {
@@ -56,7 +63,8 @@ pub(super) fn tools(access: &Access) -> Vec<Value> {
             fields["request_key"] = id.clone();
             fields["capability_id"] = id.clone();
             fields["binding"] = id.clone();
-            fields["expected_runner_revision"] = json!({"type":"integer","minimum":0});
+            fields["expected_runner_revision"] =
+                json!({"type":"integer","minimum":i32::from(name == "work_run_ticket")});
         }
         let required = fields.as_object().unwrap().keys().collect::<Vec<_>>();
         out.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":fields,"required":required,"additionalProperties":false}}));
@@ -104,12 +112,15 @@ pub(super) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
     );
     let scope = Scope::load(&tx, owner, client, text(&args, "project_id", 160)?)?;
     if status {
-        let response:String=tx.query_row("SELECT response FROM external_work_commands WHERE owner_id=?1 AND client_id=?2 AND project_id=?3 AND operation_id=?4 AND capability_id IN (?5,?6)",
-            params![owner,client,scope.id,text(&args,"operation_id",160)?,scope.intake,scope.edit],|r|r.get(0)).optional()?.context("not_found")?;
+        let response:String=tx.query_row("SELECT response FROM external_work_commands WHERE owner_id=?1 AND client_id=?2 AND project_id=?3 AND operation_id=?4 AND capability_id IN (?5,?6,?7)",
+            params![owner,client,scope.id,text(&args,"operation_id",160)?,scope.intake,scope.edit,scope.run],|r|r.get(0)).optional()?.context("not_found")?;
         return Ok(serde_json::from_str(&response)?);
     }
-    let editing = name == "work_edit_ticket";
-    let cap = if editing { &scope.edit } else { &scope.intake };
+    let cap = match name {
+        "work_run_ticket" => &scope.run,
+        "work_edit_ticket" => &scope.edit,
+        _ => &scope.intake,
+    };
     let cap = cap.as_deref().context("not_found")?;
     ensure!(cap == text(&args, "capability_id", 160)?, "not_found");
     let request = hash(text(&args, "request_key", 160)?);
@@ -141,7 +152,54 @@ pub(super) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
     let start = changes::watermark(&tx, owner, &scope)?;
     let operation = uuid::Uuid::now_v7().to_string();
     let actor = format!("external:{client}:{operation}");
-    let outcome = if editing {
+    let outcome = if name == "work_run_ticket" {
+        let ticket_id = text(&args, "ticket_id", 160)?;
+        let version = args["expected_version"]
+            .as_i64()
+            .filter(|v| *v > 0)
+            .context("invalid_arguments")?;
+        let runner = runner_in(&tx, owner, &scope.hat, &scope.project)?.context("work_manual_runner")?;
+        external_control_store::placement(&tx, owner, &identity.client, &runner.host_id, &runner.cwd, &scope.hat)?;
+        // Check the target before observing runner readiness so a guessed ID
+        // cannot be used to probe a different project's ticket or state.
+        let ticket = store.get_ticket_in(&tx, &scope.hat, ticket_id).map_err(|error| {
+            if error.to_string() == "ticket_not_found" {
+                anyhow::anyhow!("not_found")
+            } else {
+                error
+            }
+        })?;
+        ensure!(ticket.project == scope.project, "not_found");
+        ensure!(ticket.version == version, "stale_version");
+        // Linked intake has its own source contract. A native project run
+        // grant supplies no execution authority over those imported origins.
+        ensure!(
+            !tx.table_exists(None, "work_origins")? || !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM work_origins WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND ticket_id=?4)",
+                params![owner, scope.hat, scope.project, ticket_id], |r| r.get::<_, bool>(0),
+            )?,
+            "work_linked_run_requires_operator"
+        );
+        ensure!(state.hub.is_ready(&runner.host_id), "host_offline");
+        manual_run::request_in(
+            &tx,
+            store,
+            &scope.hat,
+            Some(&scope.project),
+            ticket_id,
+            version,
+            runner.revision,
+            &operation,
+            &actor,
+        )?;
+        // The intermediate queue state never commits. If admission cannot
+        // reserve an attempt, roll back the request and all ticket changes.
+        let generation = store
+            .assign_work_in(&tx, &scope.hat, &scope.project, ticket_id, &runner.host_id)?
+            .context("work_run_unavailable")?;
+        let ticket = store.get_ticket_in(&tx, &scope.hat, ticket_id)?;
+        json!({"ticket_id":ticket_id,"ticket_version":ticket.version,"generation":generation,"state":"starting"})
+    } else if name == "work_edit_ticket" {
         let id = text(&args, "ticket_id", 160)?;
         let version = args["expected_version"]
             .as_i64()

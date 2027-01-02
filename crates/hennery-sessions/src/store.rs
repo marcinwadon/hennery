@@ -2219,13 +2219,30 @@ impl Store {
             "external_work_changes",
             &[include_str!("external_work_changes.sql")],
         )?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            "work_feedback",
+            &["ALTER TABLE work_attempts ADD COLUMN feedback TEXT CHECK(feedback IS NULL OR json_valid(feedback));"],
+        )?;
         hennery_kernel::db::migrate_component(&mut conn, "work_origins", &[include_str!("work_origins.sql")])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_outcome", &[
+            "ALTER TABLE work_attempts ADD COLUMN outcome_check TEXT CHECK(outcome_check IS NULL OR json_valid(outcome_check));
+             ALTER TABLE work_origins ADD COLUMN checks_revoked INTEGER NOT NULL DEFAULT 0 CHECK(checks_revoked IN(0,1));"
+        ])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_plans", &[include_str!("work_plans.sql")])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_autopilot", &[include_str!("work_autopilot.sql")])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_maintenance", &[include_str!("work_maintenance.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,
             "work_profile_checks",
             &[include_str!("work_profile_checks.sql")],
         )?;
         hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            "external_work_run",
+            &["ALTER TABLE external_work_reads ADD COLUMN run_id TEXT;"],
+        )?;
         hennery_kernel::db::migrate_component(
             &mut conn,
             "work_decision_peers",
@@ -5542,6 +5559,21 @@ impl Store {
             let lifecycle = if presumed { "active" } else { lifecycle.as_str() };
             match (lifecycle, host) {
                 ("starting", None) => {
+                    // A Work reservation precedes catalog lookup. Absence from the
+                    // host snapshot cannot refute a launch we never sent.
+                    if !close_requested
+                        && tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM work_current_assignments w
+                         JOIN session_attach_evidence e ON e.owner_id=w.owner_id AND e.session_id=w.session_id
+                         JOIN session_operations o ON o.owner_id=w.owner_id AND o.operation_id=w.session_id
+                         WHERE w.owner_id=?1 AND w.session_id=?2
+                         AND e.launch_sent=0 AND o.state='queued' AND o.turn_id IS NULL)",
+                            params![self.owner_id(), id],
+                            |row| row.get::<_, bool>(0),
+                        )?
+                    {
+                        continue;
+                    }
                     out.events.push(collector_event(
                         &tx,
                         &self.owner,

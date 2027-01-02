@@ -12,8 +12,9 @@ and release decisions retain their dedicated operator controls.
   **Manage session access**. Select one eligible same-hat session and an
   expiry, then select **Grant answer access** and complete operator step-up.
   Verify the session ID, host, agent, directory and project in the form.
-  The session can answer from a native operator turn. A turn controlled or
-  steered by an external client uses that client's own grant instead.
+  Open the selected session in Hennery and send a prompt from its composer
+  to use the session's grant. An external client answers through its own
+  Work tools and project grant.
   Choose **Revoke answer access** to withdraw the session's consent.
 - In **Settings → Connected apps → Work projects**, grant read access to the
   project, then choose **Allow ordinary Work answers** and complete step-up.
@@ -28,10 +29,19 @@ sending a prompt into a session confers no Work authority.
 
 ## Read and answer
 
-The session endpoint is `/mcp/builtin/work`. Refresh the tool list after
-granting access. Call `work_decision_projects({})` for the authorised
-`project_id`. On `/mcp/external/hennery`, use the corresponding project
-from `work_capabilities({})` and look for `permissions.answer`.
+In a native session, use `hennery_work` (`/mcp/builtin/work`). Its
+ordinary-answer tool definitions are stable across grant changes. Call
+`work_decision_projects({})` from the composer-started turn to read the
+live project grants. An empty list means the session has no current
+in-scope grant. On `/mcp/external/hennery`, rediscover tools after a grant
+change and use the project from `work_capabilities({})` with
+`permissions.answer`.
+
+If a client still has a catalog loaded from Hennery v0.24.0, use
+**Park** on the idle session, wait until it is parked, then select
+**Resume** for the same session. Resume starts a fresh MCP attachment
+and keeps the grant tied to that session ID. Check that the existing grant
+is active and ask the session to list its answer projects before answering.
 
 On either endpoint, call `work_get_question({project_id,ticket_id})`.
 It returns the current ordinary question's text, decision ID, ticket version,

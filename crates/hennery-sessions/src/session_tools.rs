@@ -311,6 +311,8 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_runner_revision",
         "work_manual_gate",
         "work_manual_state",
+        "work_draining",
+        "work_pilot_reserved",
         "work_manual_prerequisites",
         "work_manual_pending",
         "work_manual_runner",
@@ -327,6 +329,7 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_effect_unresolved",
         "work_request_text",
         "work_request_url",
+        "work_finish_check",
         "work_source_uncertain",
         "invalid_intake",
         "source_unavailable",
@@ -405,6 +408,9 @@ pub fn error_message(error: &anyhow::Error) -> String {
         "schedule_text" => Some("the prompt takes at most 16 KiB of text"),
         "empty_prompt" => Some("write what the scheduled turn should do"),
         "scheduled_turn_gone" => Some("no such turn waits in this session; it has started or was cancelled"),
+        "work_finish_check" => Some(
+            "Read work_current. A protected PR requires the current observed_head and one live check per generation. If consumed, wait for a new attempt. Ask the operator about changed scope, revoked or expired access.",
+        ),
         "work_source_uncertain" => Some(
             "Verify source access and ownership before starting a non-repeatable effect. Schedule a work_report wait or ask the operator.",
         ),
@@ -414,6 +420,8 @@ pub fn error_message(error: &anyhow::Error) -> String {
         "work_request_url" => Some("Use the exact source URL in the current operator request."),
         "work_runner_revision" => Some("Read the latest runner revision with work_config_read and retry."),
         "work_manual_gate" => Some("A manual GO gate requires the operator's Approve GO action."),
+        "work_draining" => Some("Work admission paused for maintenance."),
+        "work_pilot_reserved" => Some("Review and stop the active plan before manual admission."),
         "work_manual_state" => Some("Request a manual run for a paused or queued ticket."),
         "work_manual_prerequisites" => {
             Some("Review prerequisites, parent state, and external handoffs before retrying.")

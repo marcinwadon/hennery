@@ -487,6 +487,18 @@ async fn endpoint(
                         | "edit_unavailable"
                         | "work_decision_conflict"
                         | "work_decision_expired"
+                        | "work_manual_gate"
+                        | "work_manual_state"
+                        | "work_manual_prerequisites"
+                        | "work_manual_pending"
+                        | "work_manual_runner"
+                        | "work_outcome_budget"
+                        | "work_draining"
+                        | "work_pilot_reserved"
+                        | "work_linked_run_requires_operator"
+                        | "work_run_unavailable"
+                        | "ticket_active"
+                        | "effect_uncertain"
                         | "ticket_request_conflict"
                         | "stale_version"
                         | "stale_revision") => code,
@@ -525,7 +537,7 @@ async fn endpoint(
                             "stale_revision" => "work_capabilities",
                             "work_decision_conflict" | "work_decision_expired" => "work_get_question",
                             "request_key_conflict" | "ticket_request_conflict" => "check_original_request",
-                            "busy" => "retry_same_request",
+                            "busy" | "work_run_unavailable" | "host_offline" => "retry_same_request",
                             _ => "review_request",
                         };
                         failure["structuredContent"] =

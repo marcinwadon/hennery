@@ -136,6 +136,11 @@ const SOURCES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
+        "hennery-sessions/src/work_runner/tools/finish.rs",
+        include_str!("../../hennery-sessions/src/work_runner/tools/finish.rs"),
+        1,
+    ),
+    (
         "hennery-sessions/src/work_runner/api.rs",
         include_str!("../../hennery-sessions/src/work_runner/api.rs"),
         1,
@@ -149,6 +154,31 @@ const SOURCES: &[(&str, &str, usize)] = &[
         "hennery-sessions/src/work_runner/daily.rs",
         include_str!("../../hennery-sessions/src/work_runner/daily.rs"),
         3,
+    ),
+    (
+        "hennery-sessions/src/work_runner/maintenance.rs",
+        include_str!("../../hennery-sessions/src/work_runner/maintenance.rs"),
+        6,
+    ),
+    (
+        "hennery-sessions/src/work_runner/autopilot.rs",
+        include_str!("../../hennery-sessions/src/work_runner/autopilot.rs"),
+        11,
+    ),
+    (
+        "hennery-sessions/src/work_runner/autopilot/admission.rs",
+        include_str!("../../hennery-sessions/src/work_runner/autopilot/admission.rs"),
+        10,
+    ),
+    (
+        "hennery-sessions/src/work_runner/plans.rs",
+        include_str!("../../hennery-sessions/src/work_runner/plans.rs"),
+        1,
+    ),
+    (
+        "hennery-sessions/src/work_runner/plans/graph.rs",
+        include_str!("../../hennery-sessions/src/work_runner/plans/graph.rs"),
+        1,
     ),
     (
         "hennery-sessions/src/work_runner/decisions.rs",
@@ -816,6 +846,11 @@ fn audit_connection(db: &Path) -> rusqlite::Connection {
             "CREATE TEMP TABLE work_manual_runs(owner_id,hat_id,project,ticket_id,generation,queued_version,cancelled)",
         )
         .unwrap();
+    }
+    // Audit the linked-intake fence even when the optional origin component is absent.
+    if !conn.table_exists(None, "work_origins").unwrap() {
+        conn.execute_batch("CREATE TEMP TABLE work_origins(owner_id,hat_id,project,ticket_id)")
+            .unwrap();
     }
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false).unwrap();
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false).unwrap();

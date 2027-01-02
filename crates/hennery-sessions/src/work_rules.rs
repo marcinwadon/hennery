@@ -218,7 +218,7 @@ impl Rule {
     }
 }
 
-fn observer_access(conn: &rusqlite::Connection, owner: &str, hat: &str, host: Option<&str>) -> Result<()> {
+pub(crate) fn observer_access(conn: &rusqlite::Connection, owner: &str, hat: &str, host: Option<&str>) -> Result<()> {
     if let Some(host) = host {
         ensure!(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM hosts WHERE owner_id=?1 AND default_hat_id=?2 AND id=?3 AND revoked_at IS NULL AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=?1 AND hat_id=?2))",
@@ -834,6 +834,12 @@ pub(crate) fn observe_only(steward: &str) -> String {
     format!("Observe only. {steward} owns changes to a linked object.")
 }
 
+pub(crate) fn is_github_pull(raw: &str) -> bool {
+    https(raw)
+        .ok()
+        .and_then(|u| provider::object_url(&u))
+        .is_some_and(|(_, _, kind)| kind == "pull")
+}
 pub(crate) fn normalized(raw: &str) -> Result<String> {
     let mut url = https(raw)?;
     url.set_fragment(None);

@@ -104,10 +104,10 @@ impl Store {
         // peer ledger identify the sender and the accepted policy separately.
         Ok(())
     }
-    pub(crate) fn prune_peer_prompts(&self, target: &str) -> Result<()> {
+    pub(crate) fn prune_independent_prompts(&self, target: &str) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut statement=tx.prepare("SELECT operation_id FROM session_dispatch_queue WHERE owner_id = ?1 AND target_id=?2 AND origin='operator' AND state IN ('queued','waiting_config') AND json_extract(input_origin,'$.kind')='peer' ORDER BY position LIMIT 32")?;
+        let mut statement=tx.prepare("SELECT operation_id FROM session_dispatch_queue WHERE owner_id = ?1 AND target_id=?2 AND origin='operator' AND state IN ('queued','waiting_config') AND json_extract(input_origin,'$.kind') IN ('peer','work') ORDER BY position LIMIT 32")?;
         let ids = statement
             .query_map(params![self.owner_id(), target], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -133,6 +133,16 @@ impl Store {
         if let InputOrigin::Work { ticket_id, generation } = &origin && !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_current_assignments WHERE owner_id=?1 AND session_id=?2 AND ticket_id=?3 AND generation=?4)", params![self.owner_id(),target,ticket_id,generation], |row| row.get::<_,bool>(0))? {
                 self.fail_operator_item_in(tx, id, "work_assignment_changed")?;
                 return Ok(None);
+        }
+        if let InputOrigin::Work { ticket_id, generation } = &origin
+            && !crate::external_work::run_handoff_allowed_in(tx, self.owner_id(), ticket_id, *generation)?
+        {
+            self.fail_operator_item_in(tx, id, "work_run_consent_changed")?;
+            return Ok(None);
+        }
+        if matches!(origin, InputOrigin::Work { .. }) && crate::work_runner::maintenance::draining(tx, self.owner_id())?
+        {
+            return Ok(None);
         }
         // Turned off between the release and the handoff.
         if let InputOrigin::Scheduled { .. } = &origin

@@ -1245,10 +1245,13 @@ async fn native_work_capture_uses_delivered_project_and_current_operator_turn() 
         assert_eq!(
             names,
             [
+                "work_answer",
                 "work_capture",
                 "work_config_propose",
                 "work_config_read",
                 "work_config_status",
+                "work_decision_projects",
+                "work_get_question",
                 "work_import",
                 "work_list_attempts",
                 "work_list_tickets",
@@ -1825,6 +1828,15 @@ async fn native_work_imports_and_verifies_a_local_backlog() {
     );
     assert_eq!(conn.execute("UPDATE turns SET input_origin=?1 WHERE session_id='external-intake' AND turn_id='external-turn' AND owner_id=?2",
         rusqlite::params![json!({"kind":"external_client","client_id":"fixture","operation_id":"import"}).to_string(),owner]).unwrap(),1);
+    assert_eq!(
+        rpc(&external, "work_import", manifest.clone()).await["structuredContent"]["code"],
+        "operator_required"
+    );
+    // Simulate the durable delivery facts for a direct turn that an external
+    // client subsequently steers. The native MCP binding must confer no write authority.
+    conn.execute("UPDATE turns SET input_origin='{\"kind\":\"operator\"}' WHERE session_id='external-intake' AND turn_id='external-turn' AND owner_id=?1",[owner]).unwrap();
+    conn.execute("INSERT INTO events(session_id,kind,body,ts,owner_id) VALUES('external-intake','steering_attempt',?1,'2026-01-01T00:00:00Z',?2)",
+        rusqlite::params![json!({"turn_id":"external-turn","origin":{"kind":"external_client","client_id":"fixture","operation_id":"steer"}}).to_string(),owner]).unwrap();
     assert_eq!(
         rpc(&external, "work_import", manifest.clone()).await["structuredContent"]["code"],
         "operator_required"
@@ -2448,7 +2460,7 @@ async fn native_work_manual_run_uses_confirmed_full_access_with_autostart_off() 
 async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
     use hennery_proto::{
         delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
-        frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig},
+        frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig, TurnOutcome},
     };
     let h = Harness::new().await;
     let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
@@ -2558,12 +2570,21 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         let settings = rpc(&h.token, "work_config_read", json!({"project":project})).await;
         assert_eq!(settings["structuredContent"]["runner"]["session_config"], runtime);
         assert_eq!(settings["structuredContent"]["runner"]["enabled"], enabled);
-        let create = serde_json::from_value(json!({"project":project,"title":project,"request_key":project})).unwrap();
-        let ticket = h.state.store.create_ticket(&h.hat, "operator", &create).unwrap();
-        tickets.push((ticket.id, cwd));
+        tickets.push(cwd);
     }
-    let good = &tickets[0].0;
-    let bad = &tickets[1].0;
+    let bad = h
+        .state
+        .store
+        .create_ticket(
+            &h.hat,
+            "operator",
+            &serde_json::from_value(json!({
+                "project":"unoffered","title":"Unavailable runtime","request_key":"unoffered"
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .id;
     let verifier = h
         .state
         .store
@@ -2571,7 +2592,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
             "verifier",
             "host",
             "codex",
-            tickets[0].1.to_str().unwrap(),
+            tickets[0].to_str().unwrap(),
             &h.hat,
             None,
             McpContext {
@@ -2597,6 +2618,47 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         .store
         .ingest("verifier", 1, &SessionBody::session_started("r", "verify-work"))
         .unwrap();
+    let historical =
+        "Import both tickets paused. Keep them paused until individually selected. Do not write to the provider.";
+    assert!(
+        h.state
+            .store
+            .open_turn("verifier", "import-paused", &[json!({"type":"text","text":historical})])
+            .unwrap()
+    );
+    let imported = rpc(
+        &verifier,
+        "work_import",
+        json!({
+            "project":"explicit","expected_runner_revision":1,"request_key":"import-paused",
+            "tickets":[{"external_key":"SELECTED","title":"Implement the selected local task"},
+                       {"external_key":"SIBLING","title":"Keep this sibling paused"}]
+        }),
+    )
+    .await;
+    assert_eq!(imported["isError"], false, "{imported}");
+    let good = imported["structuredContent"]["ticket_ids"]["SELECTED"]
+        .as_str()
+        .unwrap();
+    let sibling = imported["structuredContent"]["ticket_ids"]["SIBLING"].as_str().unwrap();
+    for (offset, body) in [
+        SessionBody::TurnStarted {
+            turn_id: "import-paused".into(),
+            request_id: "import-paused".into(),
+        },
+        SessionBody::TurnEnded {
+            turn_id: "import-paused".into(),
+            outcome: TurnOutcome::Failed,
+            error: None,
+            usage: None,
+            stop_reason: None,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.state.store.ingest("verifier", offset as u64 + 2, body).unwrap();
+    }
     if manual {
         assert!(
             h.state
@@ -2618,6 +2680,19 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         )
         .await;
         assert_eq!(requested["isError"], false, "{requested}");
+    } else {
+        let resume = browser
+            .patch(
+                h.url
+                    .replace("/mcp/builtin/hennery", &format!("/api/hats/{}/tickets/{good}", h.hat)),
+            )
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+            .json(&json!({"expected_version":1,"request_key":"resume-selected","status":"queued"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resume.status(), StatusCode::OK, "{}", resume.text().await.unwrap());
     }
     let options = vec![
         json!({"type":"select","id":"model","category":"model","currentValue":"other-model","options":[{"value":"test-model"},{"value":"other-model"}]}),
@@ -2676,11 +2751,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
                 {
                     assert!(!operator_initiated, "Work keeps the workspace root fence");
                     assert_eq!(agent, "codex");
-                    assert_eq!(
-                        cwd,
-                        tickets[0].1.to_str().unwrap(),
-                        "Unconfirmed modes must never attach"
-                    );
+                    assert_eq!(cwd, tickets[0].to_str().unwrap(), "Unconfirmed modes must never attach");
                     let worker_token = mcp
                         .mcp_servers
                         .into_iter()
@@ -2705,7 +2776,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(&attempt, good);
+    assert_eq!(attempt, good);
     assert_eq!(config.model.as_deref(), Some("test-model"));
     assert_eq!(config.mode.as_deref(), Some("agent-full-access"));
     assert_eq!(config.axes["reasoning_effort"], ConfigValue::Id("high".into()));
@@ -2762,12 +2833,32 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         loop {
             let frame = frames.recv().await.unwrap();
             if let CollectorFrame::DelegatedPrompt {
-                session_id, expected, ..
+                session_id,
+                content,
+                expected,
+                ..
             } = frame
             {
                 assert_eq!(session_id, session);
                 assert_eq!(expected.attach_generation, generation);
                 assert_eq!(expected.config_revision, 2);
+                let prompt = content[0]["text"].as_str().unwrap();
+                assert!(
+                    prompt.contains(&format!("Hennery admitted ticket {good} for attempt generation 1")),
+                    "{prompt}"
+                );
+                assert!(prompt.contains("governs initial admission"), "{prompt}");
+                assert!(
+                    prompt.contains("across repositories within the ticket scope"),
+                    "{prompt}"
+                );
+                assert!(prompt.contains("Full Access does not grant manual GO"), "{prompt}");
+                assert!(prompt.contains("wait_reason"), "{prompt}");
+                assert!(
+                    !prompt.contains(historical),
+                    "The historical batch text stays outside the launch prompt"
+                );
+                assert!(!prompt.contains(sibling), "No other ticket is admitted");
                 break;
             }
             assert!(!matches!(frame, CollectorFrame::DelegatedAttach { .. }));
@@ -2799,7 +2890,24 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
     );
     let current = rpc(&worker_token, "work_current", json!({})).await;
     assert_eq!(current["isError"], false, "{current}");
-    assert_eq!(current["structuredContent"]["ticket"]["id"], *good);
+    assert_eq!(current["structuredContent"]["ticket"]["id"], good);
+    assert_eq!(current["structuredContent"]["ticket"]["original_request"], historical);
+    assert_eq!(
+        current["structuredContent"]["admission"],
+        json!({
+            "ticket_id":good,"generation":1,"kind":if manual {"manual_run"} else {"project_queue"},
+            "host_id":"host","agent":"codex","cwd":tickets[0]
+        })
+    );
+    let sibling_attempts = rpc(
+        &verifier,
+        "work_list_attempts",
+        json!({
+            "project":"explicit","expected_runner_revision":1,"ticket_id":sibling
+        }),
+    )
+    .await;
+    assert_eq!(sibling_attempts["structuredContent"]["total"], 0, "{sibling_attempts}");
     if manual {
         assert_eq!(succeeded["enabled"], false);
         assert_eq!(succeeded["manual_run"]["state"], "running");
@@ -2819,12 +2927,57 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         attempts["structuredContent"]["attempts"][0]["launch"]["confirmed"],
         true
     );
-    let rejected = execution(bad).await;
+    let rejected = execution(&bad).await;
     assert_eq!(rejected["attempts"][0]["launch"]["confirmed"], false, "{rejected}");
     assert_eq!(
         rejected["attempts"][0]["launch"]["error"], "configuration_unavailable",
         "{rejected}"
     );
+    let runtime = &current["structuredContent"]["checkpoints"][0]["runtime"];
+    assert_eq!(runtime["confirmed"], true, "{current}");
+    assert_eq!(runtime["mode"], "agent-full-access");
+    let version = &current["structuredContent"]["ticket"]["version"];
+    let head = "a".repeat(40);
+    let pr = "https://github.com/fake/widget/pull/42";
+    let args = json!({"outcome":"wait","note":"Recheck the failed build before patching.",
+        "wait_source":pr,"observed_head":head,"wait_reason":"ci","request_key":"ci-1","expected_version":version});
+    let unlinked = rpc(&worker_token, "work_report", args.clone()).await;
+    assert_eq!(unlinked["isError"], true, "{unlinked}");
+    let (report, reason) = if manual {
+        (
+            json!({"outcome":"wait","note":"Connection lost before reading the build. Retry the read.",
+            "wait_reason":"network","request_key":"retry-1","expected_version":version}),
+            "network",
+        )
+    } else {
+        let linked = rpc(
+            &worker_token,
+            "work_link_source",
+            json!({"url":pr,"request_key":"bind-pr","expected_version":version}),
+        )
+        .await;
+        assert_eq!(linked["isError"], false, "{linked}");
+        (args, "ci")
+    };
+    let waiting = rpc(&worker_token, "work_report", report.clone()).await;
+    assert_eq!(waiting["isError"], false, "{waiting}");
+    assert_eq!(waiting["structuredContent"]["status"], "waiting");
+    let feedback = &waiting["structuredContent"]["feedback"];
+    assert_eq!(feedback["reason"], reason);
+    assert_eq!(feedback["round"], 1);
+    assert!(feedback["scheduled_at"].as_i64().unwrap() > unix_now());
+    assert_eq!(
+        rpc(&worker_token, "work_report", report).await["structuredContent"],
+        waiting["structuredContent"]
+    );
+    let after = execution(good).await;
+    assert_eq!(after["attempts"][0]["feedback"], *feedback);
+    assert_eq!(after["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(after["enabled"], !manual);
+    if !manual {
+        assert_eq!(feedback["observed_head"], head);
+        assert_eq!(feedback["source"], pr);
+    }
     h.state.shutdown.cancel();
 }
 
@@ -2832,8 +2985,9 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
 async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session() {
     use hennery_proto::{
         delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
-        frames::{CollectorFrame, HostFrame, Indexed, SessionBody, SessionConfig},
+        frames::{CollectorFrame, HostFrame, Indexed, ParkReason, SessionBody, SessionConfig},
     };
+    use hennery_sessions::store::ResumeRequest;
 
     let h = Harness::new().await;
     let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
@@ -2844,33 +2998,15 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
         [owner, &h.hat],
     )
     .unwrap();
-    let attach = |id: &str, cwd: &str| {
-        let session = h
-            .state
-            .store
-            .create_session_with_mcp(
-                id,
-                "host",
-                "claude",
-                cwd,
-                &h.hat,
-                None,
-                McpContext {
-                    source_policy: false,
-                    native_sources: false,
-                    capable: true,
-                    isolation: McpIsolation::ClaudeStrict,
-                    rules_name_other_hats: false,
-                },
-            )
-            .unwrap()
-            .unwrap();
-        h.state
-            .store
-            .ingest(id, 1, &SessionBody::session_started("r", id))
-            .unwrap();
-        session
-            .servers
+    let mcp_context = |isolation| McpContext {
+        source_policy: false,
+        native_sources: false,
+        capable: true,
+        isolation,
+        rules_name_other_hats: false,
+    };
+    let work_token = |servers: Vec<McpServer>| {
+        servers
             .into_iter()
             .find_map(|s| match s {
                 McpServer::Http { name, headers, .. } if name == "hennery_work" => {
@@ -2880,9 +3016,22 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
             })
             .unwrap()
     };
-    let worker = attach("worker", "/project");
-    let peer = attach("peer", "/other-folder");
-    let neighbor = attach("neighbor", "/other-folder");
+    let attach = |id: &str, agent: &str, cwd: &str, isolation| {
+        let session = h
+            .state
+            .store
+            .create_session_with_mcp(id, "host", agent, cwd, &h.hat, None, mcp_context(isolation))
+            .unwrap()
+            .unwrap();
+        h.state
+            .store
+            .ingest(id, 1, &SessionBody::session_started("r", id))
+            .unwrap();
+        work_token(session.servers)
+    };
+    let worker = attach("worker", "claude", "/project", McpIsolation::ClaudeStrict);
+    let peer = attach("peer", "codex", "/other-folder", McpIsolation::None);
+    let neighbor = attach("neighbor", "codex", "/other-folder", McpIsolation::None);
     let input =
         serde_json::from_value(json!({"project":"alpha","title":"Synthetic Work","request_key":"create"})).unwrap();
     let ticket = h.state.store.create_ticket(&h.hat, "operator", &input).unwrap();
@@ -2904,20 +3053,48 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
 
     let browser = Client::new();
     let endpoint = h.url.replace("/mcp/builtin/hennery", "/mcp/builtin/work");
-    let call = async |token: &str, name: &str, arguments: Value| {
+    let rpc = async |token: &str, body: Value| {
         browser
             .post(&endpoint)
             .bearer_auth(token)
             .header("accept", "application/json, text/event-stream")
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}))
+            .json(&body)
             .send()
             .await
             .unwrap()
+    };
+    let list = async |token: &str| rpc(token, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).await;
+    let decision_tools = async |token: &str| {
+        list(token)
+            .await
             .error_for_status()
             .unwrap()
             .json::<Value>()
             .await
-            .unwrap()["result"]
+            .unwrap()["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| {
+                matches!(
+                    tool["name"].as_str(),
+                    Some("work_decision_projects" | "work_get_question" | "work_answer")
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let call = async |token: &str, name: &str, arguments: Value| {
+        rpc(
+            token,
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}),
+        )
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["result"]
             .clone()
     };
     let asked = call(
@@ -2931,6 +3108,12 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
     .await;
     assert_eq!(asked["isError"], false, "{asked}");
     assert_eq!(asked["structuredContent"]["status"], "blocked");
+    // An adapter may cache its initial MCP catalog for the lifetime of the attachment.
+    let cached = decision_tools(&peer).await;
+    assert!(
+        decision_tools(&worker).await.is_empty(),
+        "worker catalog must stay separate"
+    );
     for index in 0..41 {
         let input = serde_json::from_value(json!({
             "project":"alpha","title":format!("Other synthetic ticket {index}"),"request_key":format!("other-{index}")
@@ -3008,6 +3191,17 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
             .iter()
             .any(|row| row["id"] == "worker")
     );
+    h.state
+        .store
+        .ingest(
+            "peer",
+            2,
+            &SessionBody::SessionParked {
+                reason: ParkReason::Idle,
+            },
+        )
+        .unwrap();
+    assert_eq!(list(&peer).await.status(), StatusCode::NOT_FOUND);
     let grant = |prior: Value| {
         json!({"project_id":project,"binding":initial["binding"],
         "session_id":"peer","expected_consent_id":prior,"action":"grant","ttl_seconds":900})
@@ -3030,8 +3224,49 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
         .await
         .unwrap();
     assert_eq!(first["grants"][0]["status"], "active");
+    assert!(
+        first["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|session| session["id"] == "peer" && session["lifecycle"] == "parked")
+    );
     let first_id = first["grants"][0]["id"].clone();
     assert_eq!(consent(grant(Value::Null)).await.status(), StatusCode::CONFLICT);
+    let ResumeRequest::Starting {
+        mcp,
+        committed_seq,
+        agent_session_id,
+        ..
+    } = h
+        .state
+        .store
+        .request_resume_with_mcp("peer", &h.hat, mcp_context(McpIsolation::None))
+        .unwrap()
+    else {
+        panic!("same granted session should resume");
+    };
+    let resumed = work_token(mcp.servers);
+    assert_ne!(peer, resumed);
+    assert_eq!(list(&peer).await.status(), StatusCode::NOT_FOUND);
+    // ACP initializes its MCP servers before the resumed operator turn starts.
+    let refreshed = decision_tools(&resumed).await;
+    assert_eq!(refreshed.len(), 3, "the resumed peer should discover the answer tools");
+    assert_eq!(
+        cached.len(),
+        refreshed.len(),
+        "a catalog cached before consent must still work"
+    );
+    assert_eq!(refreshed, cached);
+    h.state
+        .store
+        .ingest(
+            "peer",
+            committed_seq + 1,
+            &SessionBody::session_started("resume", &agent_session_id),
+        )
+        .unwrap();
+    let peer = resumed;
     assert_eq!(
         call(&neighbor, "work_get_question", question_input.clone()).await["structuredContent"]["code"],
         "not_found"
@@ -3121,6 +3356,7 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
     .await
     .unwrap();
     assert_eq!(revoked["grants"][0]["status"], "revoked");
+    assert_eq!(decision_tools(&peer).await, cached);
     assert_ne!(revoked["grants"][0]["id"], *consent_id);
     assert_eq!(
         call(&peer, "work_answer", answer).await["structuredContent"]["code"],
@@ -3155,7 +3391,7 @@ async fn operator_can_delegate_an_ordinary_question_to_one_native_peer_session()
     let outside_project = call(&peer, "work_run_ticket", run.clone()).await;
     assert_eq!(outside_project["isError"], true, "{outside_project}");
 
-    let operator = attach("run-operator", "/project");
+    let operator = attach("run-operator", "claude", "/project", McpIsolation::ClaudeStrict);
     assert!(
         h.state
             .store

@@ -43,6 +43,7 @@ export default function PeerAnswerAccess({ hat, project }: { hat: string; projec
       <div className="ui-group-head">
         <h2>Work answers from sessions</h2>
         <p>Let a specific session read and answer ordinary ticket questions in this project for a limited time.</p>
+        <p>Send your request directly in that session. Connected apps use their own Work project permissions.</p>
         <Button small aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide session access' : 'Manage session access'}</Button>
       </div>
       {open && <PeerGrants key={hat + '/' + project} hat={hat} project={project} />}

@@ -132,6 +132,7 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
         scroll.current = { node: pane, top: pane.scrollTop }
       }}
       reload={reload}
+      refreshHat={id => void list.refresh(id)}
       rules={rules.data?.rules ?? []}
       rulesError={rules.error}
       selected={id}

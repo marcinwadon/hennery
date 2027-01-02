@@ -19,11 +19,13 @@ export interface TicketFields {
   steps: Step[]
   priority: number
   milestone: string | null
+  plan_resources?: string[]
   labels: string[]
   dependencies: string[]
   parent_id: string | null
 }
 export interface WorkProjection {
+  outcome_limit?: number
   last_progress_at?: number | null
   worker_question?: boolean
   next_check?: number | null
@@ -40,7 +42,16 @@ export interface WorkProjection {
   ticket_version: number
 }
 
+interface HeadEvidence {
+  revision?: string
+  observed_head?: string
+  state: string
+  ci?: string
+  review?: string
+  head?: string
+}
 interface SourceFacts {
+  head_evidence?: HeadEvidence
   provider: 'github' | 'jira'
   kind: 'link' | 'issue' | 'pull'
   revision?: string
@@ -49,6 +60,8 @@ interface SourceFacts {
   checks?: string | null
 }
 export interface OriginSummary {
+  provider_state?: 'jira.link_only' | 'github.stale' | 'github.head_passed' | 'github.unverified'
+  finish_check?: { expires: number; revoked: boolean }
   latest: SourceFacts
   epoch: number
   checked: number | null
@@ -114,6 +127,8 @@ export interface Ticket extends TicketFields {
   history?: { version: number; actor: string; at: number; summary: string }[]
 }
 export interface Attempt {
+  outcome_check?: HeadEvidence & { at: number; version: number; epoch: number }
+  feedback?: { reason: 'ci' | 'review' | 'network' | 'provider_limit'; round: number; source: string; observed_head: string | null; scheduled_at: number | null; exhausted: boolean }
   host_id?: string
   agent?: string
   generation: number

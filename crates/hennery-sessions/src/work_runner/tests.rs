@@ -107,6 +107,31 @@ fn reconciliation_reuses_a_committed_launch_and_recovers_only_a_confirmed_park()
 }
 
 #[test]
+fn reconnect_before_attach_preserves_the_original_unsent_work_reservation() {
+    for sent in [false, true] {
+        let f = Fixture::new();
+        f.assign();
+        let id = f.session();
+        if sent {
+            f.store
+                .conn()
+                .execute("UPDATE session_attach_evidence SET launch_sent=1", [])
+                .unwrap();
+        }
+        f.store.reconcile_host("host", &[]).unwrap();
+        assert_eq!(
+            f.store.find_session(&id).unwrap().unwrap().lifecycle,
+            if sent { "failed" } else { "starting" }
+        );
+        if !sent {
+            f.store.reconcile_work(|_| true).unwrap();
+            assert_eq!(f.ticket().status, "working");
+            assert_eq!(f.count(), 1);
+        }
+    }
+}
+
+#[test]
 fn interrupted_external_effect_blocks_and_old_session_loses_authority() {
     let f = Fixture::new();
     f.assign();
@@ -1252,4 +1277,394 @@ fn changing_the_runner_binding_voids_a_queued_manual_request() {
     request_manual(&f, &f.ticket(), 3, "reviewed-new-folder").unwrap();
     f.assign();
     assert_eq!(f.count(), 1);
+}
+
+#[test]
+fn feedback_recheck_survives_restart_and_respects_pause_and_disabled_runner() {
+    for mode in ["enabled", "disabled", "paused"] {
+        let f = Fixture::new();
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_runners SET session_config=?1",
+                [json!({"mode":"agent-full-access","model":"test-model"}).to_string()],
+            )
+            .unwrap();
+        f.assign();
+        let t = f.ticket();
+        let waiting = f
+            .store
+            .update_ticket(
+                &f.hat,
+                &t.id,
+                "session:test",
+                &UpdateTicket {
+                    expected_version: t.version,
+                    request_key: "wait".into(),
+                    status: Some("waiting".into()),
+                    next_action: Some("Verify CI".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let feedback = json!({"reason":"ci","observed_head":"a".repeat(40),"round":2,
+            "source":"https://github.com/fake/widget/pull/42","exhausted":false});
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_attempts SET next_check=unixepoch()+600,checkpoint='Build queued',feedback=?1",
+                [feedback.to_string()],
+            )
+            .unwrap();
+        f.store.reconcile_work(|_| true).unwrap();
+        {
+            let mut c = f.store.conn();
+            let tx = c.transaction().unwrap();
+            let p = projection::page(&tx, f.store.owner_id(), &f.hat, &[&t.id], |_| true).unwrap();
+            assert_eq!(p[&t.id].primary_reason, "wait.ci");
+        }
+        if mode == "paused" {
+            f.store
+                .update_ticket(
+                    &f.hat,
+                    &t.id,
+                    "operator",
+                    &UpdateTicket {
+                        expected_version: waiting.version,
+                        request_key: "pause".into(),
+                        status: Some("paused".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        if mode == "disabled" {
+            f.store.conn().execute("UPDATE work_runners SET enabled=0", []).unwrap();
+        }
+        f.store
+            .conn()
+            .execute("UPDATE work_attempts SET next_check=unixepoch()-1", [])
+            .unwrap();
+        let reopened = Store::open(&f.dir.path().join("hennery.db")).unwrap();
+        for _ in 0..2 {
+            reopened.reconcile_work(|_| true).unwrap();
+            reopened.assign_work(&f.hat, "alpha", &t.id, "host").unwrap();
+        }
+        let current = f.ticket();
+        if mode == "enabled" {
+            assert_eq!(current.status, "working");
+            assert!(current.next_action.contains("live PR head"));
+            assert_eq!(f.count(), 2);
+            let config: String = f
+                .store
+                .conn()
+                .query_row(
+                    "SELECT launch_config FROM work_attempts WHERE generation=2",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&config).unwrap()["mode"],
+                "agent-full-access"
+            );
+            let mut c = f.store.conn();
+            let tx = c.transaction().unwrap();
+            let attempts = runner_session::attempts_in(&tx, f.store.owner_id(), &t.id, i64::MAX, 8).unwrap();
+            assert_eq!(attempts[1].feedback.as_ref(), Some(&feedback));
+            assert_eq!(attempts[1].checkpoint, "Build queued");
+        } else {
+            assert_eq!(current.status, if mode == "paused" { "paused" } else { "queued" });
+            assert_eq!(f.count(), 1);
+        }
+    }
+}
+
+#[test]
+fn outcome_budget_survives_reason_changes_restarts_and_operator_one_shots() {
+    let f = Fixture::new();
+    for generation in 1..=OUTCOME_LIMIT + 1 {
+        if generation > OUTCOME_LIMIT {
+            f.assign();
+            assert_eq!(f.ticket().status, "paused");
+            assert_eq!(f.count(), OUTCOME_LIMIT);
+            {
+                let mut conn = f.store.conn();
+                let tx = conn.transaction().unwrap();
+                let p = projection::page(&tx, f.store.owner_id(), &f.hat, &[&f.ticket.id], |_| true).unwrap();
+                assert_eq!(p[&f.ticket.id].primary_reason, "budget.exhausted");
+                let t = f.ticket.clone();
+                let current = f.store.get_ticket_in(&tx, &f.hat, &t.id).unwrap();
+                manual_run::request_in(
+                    &tx,
+                    &f.store,
+                    &f.hat,
+                    Some("alpha"),
+                    &t.id,
+                    current.version,
+                    1,
+                    "external",
+                    "external:test:op",
+                )
+                .unwrap();
+                let error = f.store.assign_work_in(&tx, &f.hat, "alpha", &t.id, "host").unwrap_err();
+                assert_eq!(error.to_string(), "work_outcome_budget");
+            }
+            request_manual(&f, &f.ticket(), 1, "one-more").unwrap();
+        }
+        f.assign();
+        let t = f.ticket();
+        assert_eq!(t.status, "working");
+        let reason = if generation % 2 == 0 {
+            "network"
+        } else {
+            "provider_limit"
+        };
+        f.store
+            .update_ticket(
+                &f.hat,
+                &t.id,
+                "session:test",
+                &UpdateTicket {
+                    expected_version: t.version,
+                    request_key: format!("wait-{generation}"),
+                    status: Some("waiting".into()),
+                    next_action: Some(reason.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_attempts SET next_check=unixepoch()-1,feedback=?1 WHERE generation=?2",
+                params![json!({"reason":reason,"round":1}).to_string(), generation],
+            )
+            .unwrap();
+        let reopened = Store::open(&f.dir.path().join("hennery.db")).unwrap();
+        reopened.reconcile_work(|_| true).unwrap();
+        assert_eq!(f.ticket().status, "queued");
+    }
+    f.assign();
+    assert_eq!(f.ticket().status, "paused");
+    assert_eq!(f.count(), OUTCOME_LIMIT + 1);
+}
+
+mod autopilot_admission {
+    use super::*;
+    fn enroll(f: &Fixture, p: &str, host: &str, cwd: &str, simulator: bool) -> Ticket {
+        let o = f.store.owner_id();
+        let mut c = f.store.conn();
+        let tx = c.transaction().unwrap();
+        tx.execute(
+            "INSERT OR IGNORE INTO hosts(id,owner_id,name,public_key,platform,host_version,default_hat_id,created_at)
+            VALUES(?1,?2,?1,?1,'linux','test',?3,0)",
+            params![host, o, f.hat],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency)
+            VALUES(?1,?2,?3,?4,'codex',?5,1,2)",
+            params![o, f.hat, p, host, cwd],
+        )
+        .unwrap();
+        let mut input: crate::tickets::CreateTicket =
+            serde_json::from_value(json!({"title":p,"request_key":p,"project":p,
+            "criteria":[{"text":"Proof"}]}))
+            .unwrap();
+        input.plan_resources = vec![if simulator { "simulator" } else { "offline" }.into()];
+        let t = f
+            .store
+            .create_paused_ticket_in(&tx, &f.hat, "operator", &input, false)
+            .unwrap();
+        tx.execute("INSERT INTO work_plan_reviews(owner_id,hat_id,project_id,principal,id,digest,expires,receipt,revision)
+            SELECT ?1,?2,id,'test',?3,'digest',0,'{}',1 FROM work_project_ids WHERE owner_id=?1 AND hat_id=?2 AND project=?3",params![o,f.hat,p]).unwrap();
+        tx.execute("INSERT INTO work_pilot_runs(owner_id,hat_id,project_id,project,id,revision,policy,principal,request_key,digest,starts,expires,budget)
+            SELECT ?1,?2,project_id,?3,?3,1,policy,'test',?3,'digest',unixepoch(),unixepoch()+600,5 FROM work_pilot_policy
+            WHERE owner_id=?1 AND hat_id=?2 AND project=?3",params![o,f.hat,p]).unwrap();
+        tx.execute(
+            "INSERT INTO work_pilot_members VALUES(?1,?2,?3,?2,1,?4)",
+            params![o, p, t.id, simulator],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        t
+    }
+    fn claim(store: &Store, t: &Ticket, host: &str) {
+        store.assign_work(&t.hat_id, &t.project, &t.id, host).unwrap();
+    }
+    #[test]
+    fn concurrent_collectors_share_slots_and_restart_preserves_the_claim() {
+        let f = Fixture::new();
+        let a = enroll(&f, "A", "host", "/a", true);
+        let b = enroll(&f, "B", "host", "/b", true);
+        let path = f.dir.path().join("hennery.db");
+        let other = Store::open(&path).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                barrier.wait();
+                claim(&f.store, &a, "host")
+            });
+            barrier.wait();
+            claim(&other, &b, "host")
+        });
+        assert_eq!(f.count(), 1);
+        let first = f.session();
+        drop(other);
+        let reopened = Store::open(&path).unwrap();
+        reopened.reconcile_work(|_| false).unwrap();
+        for t in [&a, &b] {
+            claim(&reopened, t, "host");
+        }
+        assert_eq!(f.count(), 1);
+        assert_eq!(f.session(), first);
+        let winner: String = reopened
+            .conn()
+            .query_row("SELECT ticket_id FROM work_attempts", [], |r| r.get(0))
+            .unwrap();
+        let loser = if winner == a.id { b } else { a };
+        assert_eq!(reopened.get_ticket(&loser.hat_id, &loser.id).unwrap().version, 1);
+        // A redacted, unconfirmed stop still owns the original simulator.
+        reopened
+            .conn()
+            .execute(
+                "UPDATE work_attempts SET phase='stopping',host_id='',cwd='',session_id=NULL",
+                [],
+            )
+            .unwrap();
+        claim(&reopened, &loser, "host");
+        assert_eq!(f.count(), 1);
+        reopened
+            .conn()
+            .execute("UPDATE work_attempts SET phase='stopped'", [])
+            .unwrap();
+        claim(&reopened, &loser, "host");
+        assert_eq!(f.count(), 2);
+    }
+
+    #[test]
+    fn host_global_and_overlapping_checkout_caps_include_in_flight_work() {
+        let f = Fixture::new();
+        for (p, host, cwd, expected) in [
+            ("A", "host", "/a", 1),
+            ("nested", "host", "/a/sub", 1),
+            ("B", "host", "/b", 2),
+            ("C", "host", "/c", 2),
+            ("D", "other", "/a", 3),
+            ("E", "other", "/e", 4),
+            ("F", "third", "/f", 4),
+        ] {
+            let t = enroll(&f, p, host, cwd, false);
+            claim(&f.store, &t, host);
+            assert_eq!(f.count(), expected, "{p}");
+        }
+        f.assign();
+        assert_eq!(f.count(), 4);
+    }
+
+    #[test]
+    fn admission_is_rechecked_before_prompt_and_answer_and_cannot_recover_into_the_queue() {
+        for invalidate in [
+            "UPDATE work_pilot_runs SET expires=unixepoch()-1",
+            "UPDATE work_pilot_runs SET stopped='operator'",
+            "UPDATE work_runners SET enabled=0,revision=revision+1",
+            "UPDATE work_runners SET revision=revision+1",
+            "UPDATE work_project_ids SET binding='different'",
+            "UPDATE hosts SET revoked_at=unixepoch()",
+            "INSERT INTO native_work_links(owner_id,hat_id,url,ticket_id,owns_object) SELECT owner_id,hat_id,'https://github.com/acme/demo/pull/9',id,1 FROM work_tickets WHERE project='test'",
+            "UPDATE work_plan_reviews SET revision=2",
+        ] {
+            let f = Fixture::new();
+            let t = enroll(&f, "test", "host", "/test", false);
+            claim(&f.store, &t, "host");
+            let session = f.session();
+            {
+                let mut c = f.store.conn();
+                let tx = c.transaction().unwrap();
+                assert!(
+                    f.store
+                        .independent_origin_in(&tx, &session, &session)
+                        .unwrap()
+                        .is_some()
+                );
+                tx.execute(invalidate, []).unwrap();
+                assert!(
+                    f.store
+                        .independent_origin_in(&tx, &session, &session)
+                        .unwrap()
+                        .is_none(),
+                    "{invalidate}"
+                );
+                assert!(!f.store.work_answer_allowed_in(&tx, &session, "p").unwrap());
+                tx.commit().unwrap();
+            }
+            f.store.reconcile_work(|_| true).unwrap();
+            claim(&f.store, &t, "host");
+            assert_eq!(f.count(), 1);
+            assert_eq!(f.store.get_ticket(&f.hat, &t.id).unwrap().status, "paused");
+        }
+    }
+
+    #[test]
+    fn an_operator_pause_cancels_the_run_without_blocking_a_later_manual_start() {
+        let f = Fixture::new();
+        let t = enroll(&f, "A", "host", "/plan", false);
+        claim(&f.store, &t, "host");
+        let working = f.store.get_ticket(&f.hat, &t.id).unwrap();
+        let paused = f
+            .store
+            .update_ticket(
+                &f.hat,
+                &t.id,
+                "operator",
+                &UpdateTicket {
+                    expected_version: working.version,
+                    request_key: "pause".into(),
+                    status: Some("paused".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        f.store.reconcile_work(|_| true).unwrap();
+        claim(&f.store, &t, "host");
+        assert_eq!(f.count(), 1);
+        let mut c = f.store.conn();
+        let tx = c.transaction().unwrap();
+        assert_eq!(
+            tx.query_row("SELECT stopped FROM work_pilot_runs", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ticket_changed"
+        );
+        assert!(
+            manual_run::request_in(
+                &tx,
+                &f.store,
+                &f.hat,
+                None,
+                &t.id,
+                paused.version,
+                1,
+                "external",
+                "external:client"
+            )
+            .is_err()
+        );
+        manual_run::request_in(
+            &tx,
+            &f.store,
+            &f.hat,
+            None,
+            &t.id,
+            paused.version,
+            1,
+            "operator",
+            "operator:manual-run",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(c);
+        claim(&f.store, &t, "host");
+        assert_eq!(f.count(), 2);
+    }
 }

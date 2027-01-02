@@ -91,7 +91,7 @@ pub(super) fn state_in(tx: &Transaction<'_>, owner: &str, ticket: &Ticket) -> Re
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn request_in(
+pub(crate) fn request_in(
     tx: &Transaction<'_>,
     store: &Store,
     hat: &str,
@@ -129,6 +129,8 @@ pub(super) fn request_in(
         return Ok(serde_json::from_str(&response)?);
     }
     ensure!(ticket.version == expected_version, "version_conflict");
+    ensure!(!super::maintenance::draining(tx, owner)?, "work_draining");
+    super::autopilot::manual(tx, owner, id, actor)?;
     let runner = runner_in(tx, owner, hat, &ticket.project)?;
     if let Some(code) = blocker(tx, store, &ticket, runner.as_ref())? {
         anyhow::bail!(code);
