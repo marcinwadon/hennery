@@ -379,11 +379,14 @@ async fn paused_import_after_operator_start_has_a_reviewable_v4_question_even_af
         .await,
     );
     assert!(!external.to_string().contains(question));
-    assert!(
-        !catalogue(&f, &r.token)
-            .await
-            .iter()
-            .any(|name| name.contains("work_answer"))
+    denied(
+        f.rpc(
+            &r.token,
+            "work_get_question",
+            json!({"project_id":project["project_id"],"ticket_id":id}),
+        )
+        .await,
+        "not_found",
     );
     let mut answer = choice(&review, "answer");
     answer["note"] = "Implement only the simulator under the current scope.".into();

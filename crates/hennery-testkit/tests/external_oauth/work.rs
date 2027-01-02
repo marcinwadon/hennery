@@ -109,7 +109,8 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
     let command = |current: &Value, allow: bool| json!({"project_id":current["project_id"],"binding":current["binding"],"revision":current["revision"],"consent_id":current["consent_id"],"allow":allow});
     let allow = command(&rows[0], true);
     let list = json!({"project_id":id});
-    assert!(!catalogue(&f, bearer).await.iter().any(|n| n.starts_with("work_")));
+    let before = catalogue(&f, bearer).await;
+    denied(f.rpc(bearer, "work_capabilities", json!({})).await, "not_found");
     denied(f.rpc(bearer, "work_list_tickets", list.clone()).await, "not_found");
     assert!(
         !f.http
@@ -135,8 +136,9 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
     assert!(consent[0]["consent_id"].is_string());
     assert_eq!(f.operator.post(&path).json(&allow).send().await.unwrap().status(), 409);
     let names = catalogue(&f, bearer).await;
-    assert_eq!(names.iter().filter(|n| n.starts_with("work_")).count(), 6);
-    assert!(!names.iter().any(|n| n == "session_list" || n == "work_import"));
+    assert_eq!(names.iter().filter(|n| n.starts_with("work_")).count(), 14);
+    assert_eq!(names, before);
+    assert!(!names.iter().any(|n| n == "session_list"));
     let caps = data(f.rpc(bearer, "work_capabilities", json!({})).await);
     assert_eq!(
         caps["projects"],
@@ -364,5 +366,6 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
 }
 
 mod answers;
+mod discovery;
 mod intake;
 mod runs;

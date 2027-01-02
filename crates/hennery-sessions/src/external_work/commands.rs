@@ -1,6 +1,6 @@
 //! Synchronous commands only. Admission, durable result and the Work facts
 //! they caused share one SQLite write transaction.
-use super::{Access, Scope, changes};
+use super::{Scope, changes};
 use crate::{
     AppState,
     external_clients::{self, ExternalIdentity},
@@ -19,45 +19,37 @@ pub(super) fn handles(name: &str) -> bool {
     )
 }
 
-pub(super) fn tools(access: &Access) -> Vec<Value> {
+pub(super) fn tools() -> Vec<Value> {
     let id = json!({"type":"string","minLength":1,"maxLength":160});
     let tickets = project_tools::manifest_schema();
     let mut out = vec![];
-    for (enabled, name, description, mut fields) in [
+    for (name, description, mut fields) in [
         (
-            access.intake,
             "work_import",
             "Create paused tickets atomically. Use the intake permission ID, binding and runner revision from work_capabilities. Whole request at most 65536 bytes.",
             json!({"tickets":tickets}),
         ),
         (
-            access.intake,
             "work_create_ticket",
             "Create one paused ticket with an import key. Requires intake permission.",
             json!({"fields":tickets["items"]}),
         ),
         (
-            access.edit,
             "work_edit_ticket",
             "Edit next_action on an unattempted paused non-gate only. Requires edit permission.",
             json!({"ticket_id":id,"expected_version":{"type":"integer","minimum":1},"patch":{"type":"object","properties":{"next_action":{"type":"string","minLength":1,"maxLength":2048}},"required":["next_action"],"additionalProperties":false}}),
         ),
         (
-            access.run,
             "work_run_ticket",
             "Start exactly one eligible paused or queued ticket on its configured runner. Requires manual run permission. If the host is offline or the runner cannot admit the attempt now, no request is queued.",
             json!({"ticket_id":id,"expected_version":{"type":"integer","minimum":1}}),
         ),
         (
-            access.intake || access.edit || access.run,
             "work_operation_get",
             "Read your committed intake, edit or manual run receipt under the same permission.",
             json!({"operation_id":id}),
         ),
     ] {
-        if !enabled {
-            continue;
-        }
         fields["project_id"] = id.clone();
         if name != "work_operation_get" {
             fields["request_key"] = id.clone();
@@ -84,9 +76,10 @@ fn hash(bytes: impl AsRef<[u8]>) -> String {
 }
 
 pub(super) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, mut args: Value) -> Result<Value> {
-    // Do not advertise a new command to existing read-only clients.
-    let available = super::granted(state, identity)?;
-    let tool = tools(&available)
+    // Preserve the existing denial before argument validation. An available
+    // command still requires the exact project capability inside the transaction.
+    ensure!(super::command_granted(state, identity, name)?, "unknown_tool");
+    let tool = tools()
         .into_iter()
         .find(|t| t["name"] == name)
         .context("unknown_tool")?;

@@ -74,7 +74,7 @@ async fn external_work_answer_requires_exact_consent_and_commits_one_audited_res
     let client = Reader::new(&f).await;
     let project = client.grant(&f, 0, &[]).await;
     for tool in ["work_get_question", "work_answer"] {
-        assert!(!catalogue(&f, &client.token).await.contains(&tool.to_owned()));
+        assert!(catalogue(&f, &client.token).await.contains(&tool.to_owned()));
     }
     denied(
         f.rpc(&client.token, "work_get_question", lookup(&project, &ticket))
@@ -92,9 +92,10 @@ async fn external_work_answer_requires_exact_consent_and_commits_one_audited_res
     assert!(
         names
             .iter()
-            .all(|name| !matches!(name.as_str(), "session_answer" | "work_go" | "work_run_ticket"))
+            .all(|name| !matches!(name.as_str(), "session_answer" | "work_go" | "work_stop_ticket"))
     );
     let capabilities = data(f.rpc(&client.token, "work_capabilities", json!({})).await);
+    assert!(capabilities["projects"][0]["permissions"]["run"].is_null());
     assert_eq!(
         capabilities["projects"][0]["permissions"]["answer"],
         project["permissions"]["answer"]

@@ -29,16 +29,6 @@ const PROJECTS: &str = "SELECT p.id,p.hat_id,p.project,p.binding,c.revision,g.co
  AND (c.all_hats OR EXISTS(SELECT 1 FROM external_client_hats ch WHERE ch.owner_id=c.owner_id AND ch.client_id=c.id AND ch.hat_id=p.hat_id))
  AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=p.owner_id AND hat_id=p.hat_id)";
 
-#[derive(Default, Debug)]
-pub(crate) struct Access {
-    read: bool,
-    intake: bool,
-    edit: bool,
-    events: bool,
-    answer: bool,
-    run: bool,
-}
-
 struct Scope {
     id: String,
     hat: String,
@@ -222,7 +212,7 @@ pub(crate) async fn consent(
     manage(&state, &id, Some((input, actor)))
 }
 
-pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<Access> {
+fn command_granted(state: &AppState, identity: &ExternalIdentity, name: &str) -> Result<bool> {
     let mut c = state.store.conn();
     let tx = c.transaction()?;
     let owner = state.store.owner_id();
@@ -232,13 +222,12 @@ pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<A
     );
     let rows = projects(&tx, owner, &identity.client.client_id, false)?;
     let any = |cap: &str| rows.iter().any(|row| row["permissions"][cap].is_string());
-    Ok(Access {
-        read: !rows.is_empty(),
-        intake: any("intake"),
-        edit: any("edit"),
-        events: any("events"),
-        answer: any("answer"),
-        run: any("run"),
+    Ok(match name {
+        "work_import" | "work_create_ticket" => any("intake"),
+        "work_edit_ticket" => any("edit"),
+        "work_run_ticket" => any("run"),
+        "work_operation_get" => any("intake") || any("edit") || any("run"),
+        _ => false,
     })
 }
 
@@ -270,10 +259,16 @@ pub(crate) fn run_handoff_allowed_in(tx: &Transaction<'_>, owner: &str, ticket: 
     )?)
 }
 
-pub(crate) fn tools(access: Access) -> Vec<Value> {
-    if !access.read {
-        return vec![];
-    }
+/// Clients can snapshot tools before the first project consent. Publish only
+/// static schemas here. Every invocation resolves the live client and grant.
+pub(crate) fn tools() -> Vec<Value> {
+    let mut tools = read_tools();
+    tools.extend(commands::tools());
+    tools.extend(decisions::tools());
+    tools
+}
+
+fn read_tools() -> Vec<Value> {
     let string = json!({"type":"string","minLength":1,"maxLength":160});
     let cursor = json!({"type":"string","minLength":1,"maxLength":512});
     let limit = json!({"type":"integer","minimum":1,"maximum":50});
@@ -281,7 +276,7 @@ pub(crate) fn tools(access: Access) -> Vec<Value> {
     for (name, description, mut properties, mut required) in [
         (
             "work_capabilities",
-            "List Work projects, permissions and command fences. Only granted permissions apply.",
+            "Check current Work projects, permissions and command fences before using Work. No project read grant returns not_found.",
             json!({}),
             vec![],
         ),
@@ -322,13 +317,7 @@ pub(crate) fn tools(access: Access) -> Vec<Value> {
         }
         tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}));
     }
-    if access.events {
-        tools.push(json!({"name":"work_changes","description":"Poll project changes from the first ticket page snapshot_cursor. Advance with next_cursor even at the tail. On resync_required restart the snapshot.","inputSchema":{"type":"object","properties":{"project_id":string,"after":cursor,"limit":limit},"required":["project_id","after"],"additionalProperties":false}}));
-    }
-    tools.extend(commands::tools(&access));
-    if access.answer {
-        tools.extend(decisions::tools());
-    }
+    tools.push(json!({"name":"work_changes","description":"Poll project changes from the first ticket page snapshot_cursor. Advance with next_cursor even at the tail. On resync_required restart the snapshot.","inputSchema":{"type":"object","properties":{"project_id":string,"after":cursor,"limit":limit},"required":["project_id","after"],"additionalProperties":false}}));
     tools
 }
 
@@ -380,14 +369,10 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
     if commands::handles(name) {
         return commands::invoke(state, identity, name, args);
     }
-    let tool = tools(Access {
-        read: true,
-        events: true,
-        ..Access::default()
-    })
-    .into_iter()
-    .find(|t| t["name"] == name)
-    .context("unknown_tool")?;
+    let tool = read_tools()
+        .into_iter()
+        .find(|t| t["name"] == name)
+        .context("unknown_tool")?;
     let schema = &tool["inputSchema"];
     let input = args.as_object().context("invalid_arguments")?;
     for (key, value) in input {
@@ -580,7 +565,9 @@ mod tests {
         let (_second, other, _) = crate::external_fixture::world();
         assert_ne!(state.store.owner_id(), other.store.owner_id());
         assert_eq!(
-            granted(&other, &identity).unwrap_err().to_string(),
+            command_granted(&other, &identity, "work_run_ticket")
+                .unwrap_err()
+                .to_string(),
             "external_unauthenticated"
         );
         state.store.revoke_external_client(&identity.client.client_id).unwrap();

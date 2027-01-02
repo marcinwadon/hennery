@@ -330,13 +330,17 @@ async fn oauth_work_run_and_answer_follow_one_real_worker_with_autostart_off_or_
         seed(&f, &client, &project).await;
         let selected = ticket(&f, &client, &project, "T0").await;
         assert_eq!(selected["status"], "paused");
-        assert!(
-            !catalogue(&f, &client.token)
-                .await
-                .contains(&"work_run_ticket".to_string())
+        let before = catalogue(&f, &client.token).await;
+        assert!(project["permissions"]["run"].is_null());
+        let mut denied_run = request(&project, &selected, "denied");
+        denied_run["capability_id"] = json!("unissued");
+        assert_eq!(
+            f.rpc(&client.token, "work_run_ticket", denied_run).await["error"]["message"],
+            "unknown_tool"
         );
         let project = client.change(&f, 0, "run", true).await;
         let names = catalogue(&f, &client.token).await;
+        assert_eq!(names, before);
         assert!(names.iter().any(|name| name == "work_run_ticket"));
         assert!(
             names
