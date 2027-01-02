@@ -59,7 +59,7 @@ for (const width of [390, 1440]) {
     })
 
     await page.goto(origin + '/work?hat=demo&view=rules&project=Lab')
-    await expect(page.getByText('Send your request directly in that session. Connected apps use their own Work project permissions.')).toBeVisible()
+    await expect(page.getByText('Send your request directly in that session. Connected apps use their own Work project permissions.', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Manage session access' }).click()
     const form = page.getByRole('form', { name: 'Grant Work answer access' })
     await expect(form.getByRole('button', { name: 'Grant answer access' })).toBeDisabled()
