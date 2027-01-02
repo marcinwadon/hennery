@@ -5,7 +5,7 @@ mod api;
 mod approval;
 pub(crate) mod config;
 mod config_batch;
-mod manual_run;
+pub(crate) mod manual_run;
 pub(crate) mod project_tools;
 pub(crate) mod projection;
 mod runner_session;
@@ -44,17 +44,17 @@ pub(crate) const MANUAL_MIGRATIONS: &[&str] = &[include_str!("work_manual_runs.s
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Runner {
-    host_id: String,
+pub(crate) struct Runner {
+    pub(crate) host_id: String,
     agent: String,
-    cwd: String,
+    pub(crate) cwd: String,
     enabled: bool,
     concurrency: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quick_request_authority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_config: Option<runner_session::Overrides>,
-    revision: i64,
+    pub(crate) revision: i64,
 }
 
 #[derive(Serialize)]
@@ -99,7 +99,7 @@ fn projects_in(tx: &Transaction<'_>, owner: &str, hat: &str) -> Result<Vec<Strin
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-fn runner_in(tx: &Transaction<'_>, owner: &str, hat: &str, project: &str) -> Result<Option<Runner>> {
+pub(crate) fn runner_in(tx: &Transaction<'_>, owner: &str, hat: &str, project: &str) -> Result<Option<Runner>> {
     let record = tx.query_row("SELECT host_id,agent,cwd,enabled,concurrency,revision,quick_request_authority,session_config FROM work_runners
         WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=?1 AND hat_id=?2)",
         params![owner,hat,project],|r|Ok((Runner{host_id:r.get(0)?,agent:r.get(1)?,cwd:r.get(2)?,enabled:r.get(3)?,concurrency:r.get(4)?,revision:r.get(5)?,quick_request_authority:r.get(6)?,session_config:None},
@@ -321,13 +321,26 @@ impl Store {
     fn assign_work(&self, hat: &str, project: &str, id: &str, host: &str) -> Result<()> {
         let mut c = self.conn();
         let tx = c.transaction()?;
+        self.assign_work_in(&tx, hat, project, id, host)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn assign_work_in(
+        &self,
+        tx: &Transaction<'_>,
+        hat: &str,
+        project: &str,
+        id: &str,
+        host: &str,
+    ) -> Result<Option<i64>> {
         let owner = self.owner_id();
-        let Some(r) = runner_in(&tx, owner, hat, project)? else {
-            return Ok(());
+        let Some(r) = runner_in(tx, owner, hat, project)? else {
+            return Ok(None);
         };
-        let ticket = self.get_ticket_in(&tx, hat, id)?;
+        let ticket = self.get_ticket_in(tx, hat, id)?;
         if r.host_id != host || ticket.project != project || ticket.status != "queued" || ticket.manual_gate {
-            return Ok(());
+            return Ok(None);
         }
         let manual: Option<i64> = tx
             .query_row(
@@ -338,37 +351,35 @@ impl Store {
             )
             .optional()?;
         if !r.enabled && manual.is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let can:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_unpaused_tickets WHERE id=?1 AND owner_id=?4)
            AND NOT EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?4 AND ticket_id=?1 AND (phase IN ('starting','running','stopping') OR retry_after>unixepoch()))
            AND (SELECT count(*) FROM work_attempts a JOIN work_tickets t ON t.id=a.ticket_id AND t.owner_id=a.owner_id WHERE t.hat_id=?2 AND t.project=?3 AND t.owner_id=?4 AND a.phase IN ('starting','running','stopping'))<?5",
            params![id,hat,project,owner,r.concurrency],|r|r.get(0))?;
         if !can {
-            return Ok(());
+            return Ok(None);
         }
-        if !crate::delegation_runtime::same_hat_in(&tx, owner, host, hat, &r.cwd)? {
+        if !crate::delegation_runtime::same_hat_in(tx, owner, host, hat, &r.cwd)? {
             change(
                 self,
-                &tx,
+                tx,
                 &ticket,
                 "blocked",
                 "The configured project no longer resolves to this hat. Review the runner configuration.",
             )?;
-            tx.commit()?;
-            return Ok(());
+            return Ok(None);
         }
         let (generation,budget):(i64,i64)=tx.query_row("SELECT coalesce(max(generation),0)+1,coalesce((SELECT budget FROM work_attempts WHERE ticket_id=?1 AND owner_id=?2 ORDER BY generation DESC LIMIT 1),0)+1 FROM work_attempts WHERE ticket_id=?1 AND owner_id=?2",params![id,owner],|r|Ok((r.get(0)?,r.get(1)?)))?;
         if budget > 8 {
             change(
                 self,
-                &tx,
+                tx,
                 &ticket,
                 "blocked",
                 "Automatic attempt budget exhausted. Review the checkpoints and answer to authorize more attempts.",
             )?;
-            tx.commit()?;
-            return Ok(());
+            return Ok(None);
         }
         let changed_location: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2
@@ -379,15 +390,14 @@ impl Store {
         if changed_location {
             change(
                 self,
-                &tx,
+                tx,
                 &ticket,
                 "blocked",
                 "The runner moved to another host or directory. Verify that the previous session's local work is accessible, or describe the handoff before authorizing a new attempt.",
             )?;
-            tx.commit()?;
-            return Ok(());
+            return Ok(None);
         }
-        let mut config = hennery_kernel::session_defaults::effective_defaults_in(&tx, owner, hat, &r.agent)?;
+        let mut config = hennery_kernel::session_defaults::effective_defaults_in(tx, owner, hat, &r.agent)?;
         if let Some(overrides) = &r.session_config {
             overrides.apply(&mut config);
         }
@@ -453,7 +463,7 @@ impl Store {
         tx.execute("INSERT INTO session_attach_evidence(owner_id,session_id,attach_generation,requested_config) VALUES(?1,?2,1,?3)",params![owner,session,config])?;
         change(
             self,
-            &tx,
+            tx,
             &ticket,
             "working",
             if !ticket.next_action.is_empty() {
@@ -464,8 +474,7 @@ impl Store {
                 "Assigned session will read the current ticket"
             },
         )?;
-        tx.commit()?;
-        Ok(())
+        Ok(Some(generation))
     }
 
     fn reconcile_work(&self, ready: impl Fn(&str) -> bool) -> Result<Vec<String>> {

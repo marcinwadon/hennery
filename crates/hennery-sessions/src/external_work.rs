@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 const PROJECTS: &str = "SELECT p.id,p.hat_id,p.project,p.binding,c.revision,g.consent_id,g.cursor_key,g.intake_id,g.edit_id,g.events_id,g.events_from,
- coalesce((SELECT revision FROM work_runners r WHERE r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project),0),g.answer_id
+ coalesce((SELECT revision FROM work_runners r WHERE r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project),0),g.answer_id,g.run_id
  FROM work_project_ids p JOIN external_clients c ON c.owner_id=p.owner_id
  LEFT JOIN external_work_reads g ON g.owner_id=p.owner_id AND g.project_id=p.id AND g.client_id=c.id AND g.client_revision=c.revision
  WHERE p.owner_id=?1 AND c.id=?2 AND c.revoked_at IS NULL AND c.expires_at>unixepoch()
@@ -36,6 +36,7 @@ pub(crate) struct Access {
     edit: bool,
     events: bool,
     answer: bool,
+    run: bool,
 }
 
 struct Scope {
@@ -50,6 +51,7 @@ struct Scope {
     events_from: i64,
     runner: i64,
     answer: Option<String>,
+    run: Option<String>,
 }
 
 impl Scope {
@@ -70,6 +72,7 @@ impl Scope {
                     events_from: r.get(10)?,
                     runner: r.get(11)?,
                     answer: r.get(12)?,
+                    run: r.get(13)?,
                 })
             },
         )
@@ -88,7 +91,7 @@ fn projects(tx: &Transaction<'_>, owner: &str, id: &str, operator: bool) -> Resu
             "project": row.get::<_, String>(2)?,
         });
         let mut permissions = serde_json::Map::new();
-        for (index, cap) in [(7, "intake"), (8, "edit"), (9, "events"), (12, "answer")] {
+        for (index, cap) in [(7, "intake"), (8, "edit"), (9, "events"), (12, "answer"), (13, "run")] {
             if let Some(grant) = row.get::<_, Option<String>>(index)? {
                 permissions.insert(cap.into(), grant.into());
             }
@@ -147,11 +150,13 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                 let mut edit = scope.edit.clone();
                 let mut events = scope.events.clone();
                 let mut answer = scope.answer.clone();
+                let mut run = scope.run.clone();
                 let mut start = scope.events_from;
                 let slot = match cap.as_str() {
                     "intake" => &mut intake,
                     "edit" => &mut edit,
                     "answer" => &mut answer,
+                    "run" => &mut run,
                     "events" => {
                         start = changes::watermark(&tx, owner, &scope)?;
                         &mut events
@@ -161,7 +166,7 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                 ensure!(slot.is_none() == input.allow, "stale_consent");
                 *slot = input.allow.then(|| uuid::Uuid::now_v7().to_string());
                 tx.execute(
-                    "UPDATE external_work_reads SET intake_id=?4,edit_id=?5,events_id=?6,events_from=?7,consent_id=?8,answer_id=?9
+                    "UPDATE external_work_reads SET intake_id=?4,edit_id=?5,events_id=?6,events_from=?7,consent_id=?8,answer_id=?9,run_id=?10
                     WHERE owner_id=?1 AND client_id=?2 AND project_id=?3",
                     params![
                         owner,
@@ -173,6 +178,7 @@ fn manage(state: &AppState, id: &str, change: Option<(Consent, Authenticated)>) 
                         start,
                         uuid::Uuid::now_v7().to_string(),
                         answer,
+                        run,
                     ],
                 )?;
             } else if input.allow {
@@ -232,7 +238,36 @@ pub(crate) fn granted(state: &AppState, identity: &ExternalIdentity) -> Result<A
         edit: any("edit"),
         events: any("events"),
         answer: any("answer"),
+        run: any("run"),
     })
+}
+
+/// A durable Work reservation can wait for asynchronous host probes. Recheck
+/// the originating connection and project permission at the attach and prompt
+/// handoff, before the worker can act. An already delivered turn is unaffected.
+pub(crate) fn run_handoff_allowed_in(tx: &Transaction<'_>, owner: &str, ticket: &str, generation: i64) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT NOT EXISTS(
+            SELECT 1 FROM work_manual_runs m
+            WHERE m.owner_id=?1 AND m.ticket_id=?2 AND m.generation=?3 AND m.actor LIKE 'external:%'
+            AND NOT EXISTS(
+                SELECT 1 FROM external_work_commands o
+                JOIN external_clients c ON c.owner_id=o.owner_id AND c.id=o.client_id
+                JOIN work_project_ids p ON p.owner_id=o.owner_id AND p.id=o.project_id
+                JOIN external_work_reads g ON g.owner_id=o.owner_id AND g.client_id=o.client_id
+                    AND g.project_id=o.project_id AND g.client_revision=c.revision AND g.run_id=o.capability_id
+                JOIN work_runners r ON r.owner_id=p.owner_id AND r.hat_id=p.hat_id AND r.project=p.project
+                WHERE o.owner_id=m.owner_id AND o.operation_id=m.request_key AND o.tool='work_run_ticket'
+                  AND m.actor='external:'||o.client_id||':'||o.operation_id
+                  AND p.hat_id=m.hat_id AND p.project=m.project AND m.runner_revision=r.revision
+                  AND c.revoked_at IS NULL AND c.expires_at>unixepoch()
+                  AND (c.all_hats OR EXISTS(SELECT 1 FROM external_client_hats ch
+                      WHERE ch.owner_id=c.owner_id AND ch.client_id=c.id AND ch.hat_id=p.hat_id))
+            )
+        )",
+        params![owner, ticket, generation],
+        |r| r.get(0),
+    )?)
 }
 
 pub(crate) fn tools(access: Access) -> Vec<Value> {
@@ -258,7 +293,7 @@ pub(crate) fn tools(access: Access) -> Vec<Value> {
         ),
         (
             "work_get_ticket",
-            "Read execution and a page of acceptance criteria with their reported evidence.",
+            "Read execution, in-project prerequisites and a page of acceptance criteria with their reported evidence.",
             json!({"ticket_id":string,"after":cursor,"limit":limit}),
             vec!["ticket_id"],
         ),
@@ -407,7 +442,10 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
         );
         let current = Scope::load(&fresh, owner, &client.client_id, &scope.id)?;
         ensure!(
-            current.events == scope.events && current.intake == scope.intake && current.edit == scope.edit,
+            current.events == scope.events
+                && current.intake == scope.intake
+                && current.edit == scope.edit
+                && current.run == scope.run,
             "not_found"
         );
         return Ok(json!({"data":data}));
@@ -462,7 +500,18 @@ pub(crate) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
                 let t = state.store.get_ticket_in(&tx, hat, ticket)?;
                 let end = (start + page.limit).min(t.criteria.len());
                 let facts = read(&[ticket])?;
-                json!({"ticket_id":ticket,"title":t.title,"status":t.status,"manual_gate":t.manual_gate,"projection":facts[ticket],"criteria":t.criteria[start..end],"next_cursor":page.cursor(end<t.criteria.len(),end.to_string())?})
+                let mut dependencies = tx.prepare(
+                    "SELECT p.id,p.status,k.external_key FROM work_ticket_dependencies d
+                     JOIN work_tickets p ON p.owner_id=d.owner_id AND p.hat_id=d.hat_id AND p.id=d.dependency_id
+                     LEFT JOIN work_import_keys k ON k.owner_id=p.owner_id AND k.hat_id=p.hat_id
+                       AND k.project=p.project AND k.ticket_id=p.id
+                     WHERE d.owner_id=?1 AND d.hat_id=?2 AND d.ticket_id=?3 AND p.project=?4
+                     ORDER BY p.id LIMIT 128",
+                )?;
+                let dependencies = dependencies.query_map(params![owner, hat, ticket, project], |r| {
+                    Ok(json!({"ticket_id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"external_key":r.get::<_,Option<String>>(2)?}))
+                })?.collect::<rusqlite::Result<Vec<_>>>()?;
+                json!({"ticket_id":ticket,"title":t.title,"status":t.status,"manual_gate":t.manual_gate,"projection":facts[ticket],"criteria":t.criteria[start..end],"dependencies":dependencies,"next_cursor":page.cursor(end<t.criteria.len(),end.to_string())?})
             } else {
                 let anchor = page.anchor(&args)?;
                 let before = if anchor.is_empty() { i64::MAX } else { anchor.parse()? };
