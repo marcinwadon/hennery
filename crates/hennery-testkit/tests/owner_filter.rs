@@ -807,6 +807,11 @@ fn audit_connection(db: &Path) -> rusqlite::Connection {
         )
         .unwrap();
     }
+    // Audit the linked-intake fence even when the optional origin component is absent.
+    if !conn.table_exists(None, "work_origins").unwrap() {
+        conn.execute_batch("CREATE TEMP TABLE work_origins(owner_id,hat_id,project,ticket_id)")
+            .unwrap();
+    }
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false).unwrap();
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false).unwrap();
     conn
