@@ -179,7 +179,11 @@ fn capture(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, project:
         ensure!(proposals < 128, "work_proposal_limit");
     }
     if worker {
-        let t = bound(tx, store, c)?;
+        let (t, generation) = assigned(tx, store, c)?;
+        ensure!(
+            a.proposal || super::autopilot::current(tx, store.owner_id(), &t.id, generation)?.is_none(),
+            "operator_required"
+        );
         let children:i64=tx.query_row("WITH RECURSIVE tree(id,parent_id) AS (SELECT id,parent_id FROM work_tickets WHERE owner_id=?2 AND id=?1 UNION ALL SELECT t.id,t.parent_id FROM work_tickets t JOIN tree p ON p.parent_id=t.id WHERE t.owner_id=?2),
             family(id,owner_id) AS (SELECT id,?2 FROM tree WHERE parent_id IS NULL UNION ALL SELECT t.id,?2 FROM work_tickets t JOIN family f ON t.parent_id=f.id AND f.owner_id=t.owner_id WHERE t.owner_id=?2) SELECT count(*) FROM family WHERE owner_id=?2",params![t.id,store.owner_id()],|r|r.get(0))?;
         ensure!(children < 128, "work_proposal_limit");
@@ -606,8 +610,12 @@ fn execute_local(
             params![store.owner_id(), c.hat_id(), t.project, t.id, generation],
             |r| r.get(0),
         )?;
-        let admission = json!({"ticket_id":t.id,"generation":generation,
+        let mut admission = json!({"ticket_id":t.id,"generation":generation,
             "kind":super::AdmissionKind::for_attempt(manual),"host_id":c.host_id(),"agent":c.agent(),"cwd":c.canonical_cwd()});
+        if let Some(plan) = super::autopilot::current(&tx, store.owner_id(), &t.id, generation)? {
+            admission["kind"] = json!(super::AdmissionKind::PlanAutopilot);
+            admission["plan"] = plan;
+        }
         let links = crate::work_rules::ticket_links_in(&tx, store, c.hat_id(), &t.id)?;
         // Only the active worker gets handoff context. The launch record is
         // evidence of runtime configuration, never an effects grant.
@@ -705,7 +713,11 @@ fn execute_local(
         "work_link_source" => {
             let input: Link = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
             ensure!(input.request_key == key, "invalid_arguments");
-            let t = bound(&tx, store, &c)?;
+            let (t, generation) = assigned(&tx, store, &c)?;
+            ensure!(
+                super::autopilot::current(&tx, store.owner_id(), &t.id, generation)?.is_none(),
+                "operator_required"
+            );
             ensure!(input.expected_version == t.version, "ticket_conflict");
             crate::work_rules::link_ticket(&tx, store, c.hat_id(), &t.id, &input.url)?;
             // Another active steward makes this ticket observe-only: the

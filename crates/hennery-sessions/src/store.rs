@@ -2230,6 +2230,7 @@ impl Store {
              ALTER TABLE work_origins ADD COLUMN checks_revoked INTEGER NOT NULL DEFAULT 0 CHECK(checks_revoked IN(0,1));"
         ])?;
         hennery_kernel::db::migrate_component(&mut conn, "work_plans", &[include_str!("work_plans.sql")])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_autopilot", &[include_str!("work_autopilot.sql")])?;
         hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,

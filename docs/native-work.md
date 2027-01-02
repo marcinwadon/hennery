@@ -47,7 +47,19 @@ Open **Work → Projects**, choose the exact hat and project and select **Review
 
 Check the destination, prerequisites and milestones. To edit an existing paused task, include its displayed `expected_version` and **all** desired fields for that key. Missing optional fields revert to defaults. Omitting an entire key preserves that ticket. Edited criteria lose their prior evidence. Review the changes, confirm edits and choose **Apply N paused**. Changes apply together. Every affected task stays paused even with automatic start enabled. Review again after ten minutes or if the project changed.
 
-Resource labels describe intended use only. Choose **Run now** separately for eligible tasks. Approve a manual GO in the inbox only after checking its requirements. See [plan review limits and version checks](plans/2027-01-02-work-plan-review.md).
+For manual work choose **Run now** on an eligible ticket. Approve a manual GO in the inbox only after checking its requirements. See [plan review limits and version checks](plans/2027-01-02-work-plan-review.md).
+
+### Run a bounded software plan
+
+**Autopilot starts off in every project.** Applying the example above creates three paused tasks. Only SIM can enter a separate autopilot review. GO and DEVICE stay outside the run, even after you approve GO.
+
+1. In **Projects** open the same hat and project and choose **Autopilot · Off**. This requires an enabled runner. Review the existing queue before enabling a runner because that setting can start other queued work.
+2. Check the host, folder, agent, scope, criteria and dependencies. Only untouched additions from the latest applied revision with criteria and explicit `offline`, `checkout` or `simulator` labels qualify. Every prerequisite must be in the same selection. Existing imports, edits, linked tasks, hardware and gate descendants stay out. Use manual starts for other work.
+3. Choose 1–64 total attempts, a delay of 0–60 minutes and a window of 1–240 minutes. Confirm the displayed selection and choose **Enable autopilot for this plan** within five minutes. This authorizes one run for that revision. Retries and resumed workers each consume another attempt. The last admitted attempt can finish within the window.
+4. Check the reservation count and reason on the project. Open **Inbox** for decisions. A blocked member holds further starts until resolved within the remaining budget. Offline hosts can reconnect within the window. Missed windows expire.
+5. **Stop autopilot** closes admission and withdraws active assignments. Wait for the reservation count to reach zero before reusing a folder. Expiry, runner disablement, policy changes, a newer applied plan or changing the approved scope also end the run. Review remaining tasks for a one-off operator **Run now**. An external run grant cannot restart a former plan member.
+
+One project uses its configured checkout serially. Different folders can run together within Work limits. Sessions retain configured permissions, including Full Access and cross-repository access. Resource labels guide the scheduler. They provide no runtime isolation or additional authority for hardware, external changes, merge or deployment. See [reservation and recovery details](plans/2027-01-02-work-autopilot.md).
 
 ## My Work and Inbox
 

@@ -284,7 +284,10 @@ fn review(tx: &Transaction<'_>, o: &str, hat: &str, pid: &str, plan: &Plan) -> R
 
 fn commit(tx: &Transaction<'_>, store: &Store, hat: &str, plan: Plan, mut diff: ChangeSet) -> Result<Value> {
     use project_tools::Reference;
-    let count = diff.additions.len();
+    // Older receipts cannot identify fresh additions separately from edits.
+    // They remain valid receipts but never confer plan admission.
+    let additions: Vec<_> = diff.additions.iter().map(|t| t.external_key.clone()).collect();
+    let count = additions.len();
     if count > 0 {
         let result = project_tools::import_plan(
             tx,
@@ -353,5 +356,5 @@ fn commit(tx: &Transaction<'_>, store: &Store, hat: &str, plan: Plan, mut diff: 
         )?;
     }
     diff.ids.retain(|key, _| diff.metadata.contains_key(key));
-    Ok(json!({"ticket_ids":diff.ids,"created":count,"edited":edited,"revision":diff.revision+1}))
+    Ok(json!({"ticket_ids":diff.ids,"additions":additions,"created":count,"edited":edited,"revision":diff.revision+1}))
 }
