@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.25.0
+
+- Delegate an exact GitHub issue or pull request as paused Work and read its observed state. Jira links can carry context for a paused ticket.
+- Keep ordinary Work question tools discoverable when access changes or a native session resumes. Each call checks its current consent and turn origin.
+- Tell a worker which ticket and attempt Hennery admitted, so the historical paused-import instruction does not ask it to wait again.
+- Let a connected app with separate project consent run one eligible native Work ticket and follow its in-project prerequisites. Manual starts preserve the runner settings.
+
 ## 0.24.0
 
 - Run or stop one Work ticket from desktop and mobile Work. Manual starts preserve the project's automatic scheduling setting.

@@ -6,7 +6,10 @@ pub(super) struct Reader {
 }
 impl Reader {
     pub(super) async fn new(f: &Fixture) -> Self {
-        let (_, token) = access(f).await;
+        Self::scoped(f, "/project").await
+    }
+    pub(super) async fn scoped(f: &Fixture, root: &str) -> Self {
+        let (_, token) = access_from(f, root).await;
         let token = token["access_token"].as_str().unwrap().to_owned();
         let info = data(f.rpc(&token, "hennery_capabilities", json!({})).await);
         let path = format!(
@@ -81,7 +84,7 @@ pub(super) fn db(f: &Fixture) -> rusqlite::Connection {
 fn runner(f: &Fixture, name: &str, enabled: bool) {
     db(f).execute("INSERT INTO work_runners(owner_id,hat_id,project,host_id,agent,cwd,enabled,concurrency) VALUES(?1,?2,?3,'host','fake','/project/'||?3,?4,1)",params![f.state.store.owner_id(),f.hat,name,enabled]).unwrap();
 }
-fn command(p: &Value, permission: &str, key: &str, fields: Value) -> Value {
+pub(super) fn command(p: &Value, permission: &str, key: &str, fields: Value) -> Value {
     let mut args = json!({"project_id":p["project_id"],"binding":p["binding"],"expected_runner_revision":p["runner_revision"],"capability_id":p["permissions"][permission],"request_key":key});
     args.as_object_mut()
         .unwrap()

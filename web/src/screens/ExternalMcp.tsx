@@ -158,6 +158,7 @@ const permissions = [
   ['edit', 'next-step edits', 'Change only the next step on paused tickets with no attempts or manual gate.'],
   ['events', 'change feed', 'Follow ticket, attempt, readiness and proposal changes by polling.'],
   ['answer', 'ordinary Work answers', 'Read and answer ordinary ticket questions. Replies are attributed to this app.'],
+  ['run', 'manual Work runs', 'Start one selected eligible ticket with the project’s existing runner settings. Requests are attributed to this app.'],
 ] as const
 type Permission = typeof permissions[number][0]
 

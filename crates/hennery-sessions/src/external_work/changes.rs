@@ -47,14 +47,16 @@ pub(super) fn read(tx: &Transaction<'_>, owner: &str, client: &str, s: &Scope, a
         "SELECT e.seq,e.kind,e.reason,e.ticket_id,e.version,e.generation,e.proposal_id,e.occurred_at,c.operation_id
          FROM work_changes e LEFT JOIN external_work_commands c
            ON c.owner_id=e.owner_id AND c.client_id=?4 AND c.project_id=?5
-           AND c.capability_id IN (?6,?7) AND c.operation_id=e.operation_id
-         WHERE e.owner_id=?1 AND e.hat_id=?2 AND e.project=?3 AND e.seq>?8 ORDER BY e.seq LIMIT ?9",
+           AND c.capability_id IN (?6,?7,?8) AND c.operation_id=e.operation_id
+         WHERE e.owner_id=?1 AND e.hat_id=?2 AND e.project=?3 AND e.seq>?9 ORDER BY e.seq LIMIT ?10",
     )?;
     let mut last = after;
     let mut gap = false;
     let events = stmt
         .query_map(
-            params![owner, s.hat, s.project, client, s.id, s.intake, s.edit, after, limit],
+            params![
+                owner, s.hat, s.project, client, s.id, s.intake, s.edit, s.run, after, limit
+            ],
             |r| {
                 let seq: i64 = r.get(0)?;
                 gap |= seq != last + 1;

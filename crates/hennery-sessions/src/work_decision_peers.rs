@@ -368,10 +368,10 @@ fn active_projects_in(tx: &Transaction<'_>, owner: &str, c: &SessionToolContext,
     Ok(json!({"projects":projects,"truncated":truncated}))
 }
 
-fn require_native_turn(tx: &Transaction<'_>, owner: &str, session: &str) -> Result<()> {
+pub(crate) fn trusted_native_turn(tx: &Transaction<'_>, owner: &str, session: &str) -> Result<bool> {
     // A client or another session can steer an open turn. The durable steering
     // event precedes host delivery and survives dismissal of the operation.
-    let trusted: bool = tx.query_row(
+    Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions s JOIN turns t
            ON t.owner_id=s.owner_id AND t.session_id=s.id AND t.turn_id=s.open_turn_id
          WHERE s.owner_id=?1 AND s.id=?2 AND json_extract(t.input_origin,'$.kind')='operator'
@@ -385,8 +385,11 @@ fn require_native_turn(tx: &Transaction<'_>, owner: &str, session: &str) -> Resu
              AND json_extract(a.input_origin,'$.kind')='external_client'))",
         params![owner, session],
         |r| r.get(0),
-    )?;
-    ensure!(trusted, "operator_required");
+    )?)
+}
+
+fn require_native_turn(tx: &Transaction<'_>, owner: &str, session: &str) -> Result<()> {
+    ensure!(trusted_native_turn(tx, owner, session)?, "operator_required");
     Ok(())
 }
 
