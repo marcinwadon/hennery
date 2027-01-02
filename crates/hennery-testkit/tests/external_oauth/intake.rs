@@ -152,7 +152,11 @@ async fn paused_manifest_replay_go_edit_and_receipt_are_atomic() {
         let mut conflict = args.clone();
         conflict["tickets"][0]["title"] = "Changed".into();
         denied(f.rpc(&r.token, "work_import", conflict).await, "request_key_conflict");
-        assert!(!catalogue(&f, &r.token).await.contains(&"work_run_ticket".to_string()));
+        assert!(p["permissions"]["run"].is_null());
+        assert_eq!(
+            f.rpc(&r.token, "work_run_ticket", json!({})).await["error"]["message"],
+            "unknown_tool"
+        );
         let p = r.change(&f, index, "edit", true).await;
         let edit = |id: &Value, k: &str| {
             command(

@@ -100,7 +100,7 @@ fn rpc(id: Value, code: i32, message: &str) -> Response {
 fn result(id: Value, value: Value) -> Response {
     private(Json(json!({"jsonrpc":"2.0","id":id,"result":value})))
 }
-fn tools(identity: &ExternalIdentity, work: crate::external_work::Access) -> Vec<Value> {
+fn tools(identity: &ExternalIdentity) -> Vec<Value> {
     let mut tools = vec![
         json!({"name":"hennery_capabilities","description":"Read this external client's effective scope, session-control capability and limits.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"host_list","description":"List only hosts explicitly granted to this external client.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
@@ -110,11 +110,14 @@ fn tools(identity: &ExternalIdentity, work: crate::external_work::Access) -> Vec
         tools.push(json!({"name":"session_list","description":"Read bounded session metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations within this external client's explicit hat/host/root and session grant. Response excerpts and plans require transcript consent. Background not_reported is not an empty task inventory; queue.external covers only this client's prompts. Follow next_cursor; a page is not an all-sessions completion verdict. Never acknowledges unseen activity.","inputSchema":{"type":"object","properties":{"after":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":50},"filters":{"type":"object","properties":{"hat_id":{"type":"string"},"host_id":{"type":"string"},"agent":{"type":"string"},"cwd":{"type":"string"},"lifecycle":{"type":"string"},"activity":{"type":"string"},"query":{"type":"string"},"agent_session_id":{"type":"string"},"sidebar_pinned":{"type":"boolean"}},"additionalProperties":false}},"additionalProperties":false}}));
         tools.push(json!({"name":"session_get","description":"Read one authorized session's metadata (acp_protocol is the negotiated version, null if unknown; acp_fallback is the recorded fallback reason) and shared work observations. Response excerpts and plans require transcript consent. Missing background telemetry does not establish completion. Reading never acknowledges activity or answers permissions.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string","minLength":1,"maxLength":128}},"required":["session_id"],"additionalProperties":false}}));
     }
-    tools.extend(crate::external_work::tools(work));
+    tools.extend(crate::external_work::tools());
     for tool in &mut tools {
         let name = tool["name"].as_str().unwrap_or_default();
-        let write = matches!(name, "work_import" | "work_create_ticket" | "work_edit_ticket");
-        tool["annotations"] = json!({"readOnlyHint":!write,"destructiveHint":name=="work_edit_ticket","idempotentHint":true,"openWorldHint":false});
+        let write = matches!(
+            name,
+            "work_import" | "work_create_ticket" | "work_edit_ticket" | "work_run_ticket" | "work_answer"
+        );
+        tool["annotations"] = json!({"readOnlyHint":!write,"destructiveHint":matches!(name, "work_edit_ticket" | "work_run_ticket" | "work_answer"),"idempotentHint":true,"openWorldHint":matches!(name, "work_run_ticket" | "work_answer")});
         tool["outputSchema"] =
             json!({"type":"object","properties":{"data":{}},"required":["data"],"additionalProperties":false});
     }
@@ -337,7 +340,7 @@ async fn endpoint(
                 "Scoped external session management. Authentication and scope errors apply to this external client. ",
                 "Inside an attached Hennery session, use its built-in hennery and hennery_peers servers when available. ",
                 "Use request_key for retry-safe mutations and operation_get/session_wait for outcomes. ",
-                "For Work, consult work_capabilities per project and use work_operation_get for receipts. ",
+                "Work tool visibility grants no access. Check work_capabilities for current projects and permissions. Use work_operation_get for receipts. ",
                 "Conversation access and session control require separate consent. Permission requests stay in Hennery's operator UI."
             );
             result(
@@ -428,11 +431,7 @@ async fn endpoint(
             }
         }
         Some("ping") => result(id, json!({})),
-        Some("tools/list") => match crate::external_work::granted(&state, &identity) {
-            Ok(work) => result(id, json!({"tools":tools(&identity,work)})),
-            Err(e) if e.to_string() == "external_unauthenticated" => crate::external_oauth::challenge(&state),
-            Err(_) => rpc(id, -32603, "internal_error"),
-        },
+        Some("tools/list") => result(id, json!({"tools":tools(&identity)})),
         Some("tools/call") => {
             let call: Call = match serde_json::from_value(request.get("params").cloned().unwrap_or(Value::Null)) {
                 Ok(v) => v,

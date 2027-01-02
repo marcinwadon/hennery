@@ -1235,7 +1235,8 @@ async fn discovery_advertises_the_complete_tool_surface_and_withheld_scopes_stay
         }
     };
     let all = list(h.token.clone()).await;
-    assert_eq!(all.len(), 32);
+    assert_eq!(all.iter().filter(|name| !name.starts_with("work_")).count(), 32);
+    assert_eq!(all.len(), 46);
     for name in [
         "session_pending",
         "session_answer",

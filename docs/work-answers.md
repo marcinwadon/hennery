@@ -33,11 +33,11 @@ In a native session, use `hennery_work` (`/mcp/builtin/work`). Its
 ordinary-answer tool definitions are stable across grant changes. Call
 `work_decision_projects({})` from the composer-started turn to read the
 live project grants. An empty list means the session has no current
-in-scope grant. On `/mcp/external/hennery`, rediscover tools after a grant
-change and use the project from `work_capabilities({})` with
-`permissions.answer`.
+in-scope grant. On `/mcp/external/hennery`, call `work_capabilities({})` after a grant
+change and check the exact project for `permissions.answer`. The external
+tool definitions stay visible even when the permission is absent.
 
-If a client still has a catalog loaded from Hennery v0.24.0, use
+If a native session still has a catalog loaded from Hennery v0.24.0, use
 **Park** on the idle session, wait until it is parked, then select
 **Resume** for the same session. Resume starts a fresh MCP attachment
 and keeps the grant tied to that session ID. Check that the existing grant

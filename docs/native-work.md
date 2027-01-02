@@ -369,7 +369,9 @@ In **Settings → Connected apps**, find the connection and expand **Work projec
 
 Existing connections start with no Work projects. Even an all-hats connection needs a separate choice for each project. Project consent applies to the project's current and future tickets, including their titles, criteria and recorded evidence. Check those fields for sensitive material first. It adds no session, source, execution or editing permissions. Session permissions already granted to the app remain in effect. For a reader, leave session metadata, conversations, control and events off when connecting the app.
 
-Work uses the existing external MCP endpoint at `/mcp/external/hennery`. Refresh the tool list after changing consent. Projects appear once they have a runner or ticket. A local directory needs no Git remote. The client cannot choose a folder. A runner host, folder or agent change withdraws that project's access. A concurrency change keeps the same project ID and permission.
+Work uses the existing external MCP endpoint at `/mcp/external/hennery`. The Work tool definitions stay visible to authenticated connections across project consent changes. A tool name grants no access. Each call checks current consent. Projects appear once they have a runner or ticket. A local directory needs no Git remote. The client cannot choose a folder. A runner host, folder or agent change withdraws that project's access. A concurrency change keeps the same project ID and permission.
+
+If a connected app lists session tools but no `work_*` tools, see [Refresh a saved tool list](troubleshooting/external-oauth.md#refresh-a-saved-tool-list).
 
 | Read tool | Arguments |
 |---|---|
@@ -400,7 +402,7 @@ GO, authority changes, privileged approvals and runner configuration retain thei
 
 For `work_run_ticket`, use the `run` capability and binding from `work_capabilities`, the current runner revision, the exact ticket ID and version, and a stable request key. The runner must be online and in the connected app's authorized host and folder scope. Tickets created through operator linked intake retain their separate source contract. The request reserves one attempt and returns its generation. If the runner cannot admit it now, the request leaves the ticket unchanged. Resolve the blocker, then retry with the same key and payload. Read `work_list_attempts` for progress. Removing permission before worker handoff prevents the queued handoff. A turn that has already started retains its existing Work scope.
 
-Refresh `tools/list` after a change. A tool can be available in just one project. Use the exact row from `work_capabilities().projects` for every command. Read is common to all returned projects. Extra grants appear in that row's `permissions` object. Copy the relevant ID to `capability_id`, copy `binding` unchanged, and pass `runner_revision` as `expected_runner_revision` (zero if there is no runner). For edits use the current `projection.ticket_version`. Never supply a path, operator identity or session. For example, these arguments to `work_import` create a simulator and a dependent gate.
+After a consent change call `work_capabilities({})` again. A permission can apply to just one project. Use the exact row from `work_capabilities().projects` for every command. Read is common to all returned projects. Extra grants appear in that row's `permissions` object. Copy the relevant ID to `capability_id`, copy `binding` unchanged, and pass `runner_revision` as `expected_runner_revision` (zero if there is no runner). For edits use the current `projection.ticket_version`. Never supply a path, operator identity or session. For example, these arguments to `work_import` create a simulator and a dependent gate.
 
 ```json
 {
