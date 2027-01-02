@@ -338,6 +338,9 @@ fn report(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, t: Ticket
     };
     tx.execute("UPDATE work_attempts SET checkpoint=?3,question=?4,next_check=?5,effect_pending=?6,wait_source=?7,changed_at=unixepoch() WHERE owner_id=?1 AND session_id=?2",
       params![store.owner_id(),c.session_id(),a.note,(status=="blocked").then_some(&a.note),a.next_check,effect,wait_source])?;
+    if a.outcome == "ask" && !effect {
+        crate::work_decisions::record_in(tx, store, &updated, c.session_id())?;
+    }
     let mut response = serde_json::to_value(updated)?;
     if !preserved.is_empty() {
         response["preserved_scope_fields"] = json!(preserved);
@@ -518,6 +521,18 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
+        let delegated_answers = {
+            let mut query = tx.prepare(
+                "SELECT version,json_extract(changes,'$.next_action') FROM work_ticket_history
+                 WHERE owner_id=?1 AND hat_id=?2 AND ticket_id=?3 AND actor LIKE 'work-answer:%'
+                 ORDER BY version DESC LIMIT 8",
+            )?;
+            query
+                .query_map(params![store.owner_id(), c.hat_id(), t.id], |r| {
+                    Ok(json!({"version":r.get::<_,i64>(0)?, "answer":r.get::<_,String>(1)?}))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
         let children = {
             let mut s=tx.prepare("SELECT id,status,json_extract(body,'$.title') FROM work_tickets WHERE owner_id=?1 AND hat_id=?2 AND parent_id=?3 ORDER BY id LIMIT 256")?;
             s.query_map(params![store.owner_id(), c.hat_id(), t.id], |r| {
@@ -532,7 +547,7 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
             s.query_map(params![store.owner_id(),c.hat_id(),t.parent_id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"original_request":r.get::<_,String>(1)?,"authority":r.get::<_,Option<String>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?
         };
         return Ok(
-            json!({"ticket":t,"project_repositories":repositories,"operator_answers":operator_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
+            json!({"ticket":t,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
         );
     }
     let key = args

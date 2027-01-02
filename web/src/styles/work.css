@@ -205,6 +205,10 @@
 .wk-group-pad { display:flex; flex-direction:column; gap:6px; padding:16px; }
 .wk-group-pad .ui-textarea { display:block; width:100%; box-sizing:border-box; }
 .wk-group-note { margin:0 16px 10px; }
+.wk-peer-access { overflow-wrap:anywhere; }
+.wk-peer-access .field, .wk-peer-access .ui-select { min-width:0; max-width:100%; }
+.wk-peer-grant { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.wk-peer-grant > span { flex:1 1 240px; min-width:0; }
 .wk-row-chips { flex-wrap:wrap; justify-content:flex-end; max-width:60%; }
 .wk-rules .ui-row-end .text-input, .wk-rules .ui-row-end .ui-select { min-height:32px; padding-block:4px; }
 

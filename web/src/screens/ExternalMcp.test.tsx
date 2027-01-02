@@ -380,3 +380,28 @@ it('uses explicit project consent and revokes it without touching session access
     { project_id: 'p1', binding: 'b1', revision: 1, consent_id: 'consent', allow: false },
   ])
 })
+
+it('allows and removes ordinary Work answers for only the selected app project', async () => {
+  history.replaceState(null, '', '/settings/apps')
+  const grant = { client_id: 'g1', label: 'Reader', hat_id: 'hat', roots: [], read_metadata: false, existing_sessions: false, expires_at: 9999999999, revoked: false }
+  const project = { project: 'Lab', hat_id: 'hat', project_id: 'p1', binding: 'b1', revision: 1, consent_id: 'read-1', permissions: { events: 'events-1' } }
+  const readOnly = { ...project, project: 'Other', project_id: 'p2', consent_id: null }
+  const path = '/api/external-clients/g1/work'
+  const s = stubServer({
+    ...SHELL, 'GET /api/external-clients': json(200, [grant]), ['GET ' + path]: json(200, [project, readOnly]),
+    ['POST ' + path]: [json(200, [{ ...project, permissions: { ...project.permissions, answer: 'answer-1' } }, readOnly]), json(200, [project, readOnly])],
+  })
+  render(<App fetchImpl={s.fetch} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Work projects' }))
+  const allow = await screen.findByRole('button', { name: 'Allow ordinary Work answers' })
+  expect(s.sent.every((request) => request.method === 'GET')).toBe(true)
+  await userEvent.click(allow)
+  await userEvent.click(await screen.findByRole('button', { name: 'Remove ordinary Work answers' }))
+  expect(await screen.findByRole('button', { name: 'Allow ordinary Work answers' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Remove change feed' })).toBeVisible()
+  const choice = { project_id: 'p1', binding: 'b1', revision: 1, consent_id: 'read-1', capability: 'answer' }
+  expect(s.sent.filter((request) => request.method === 'POST').map((request) => request.body)).toEqual([
+    { ...choice, allow: true },
+    { ...choice, allow: false },
+  ])
+})

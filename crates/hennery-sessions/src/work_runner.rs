@@ -9,6 +9,7 @@ pub(crate) mod project_tools;
 pub(crate) mod projection;
 mod runner_session;
 mod tools;
+pub(crate) use api::apply_answer_in;
 pub(crate) use api::require_fresh;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
@@ -219,16 +220,26 @@ impl Store {
             "DELETE FROM work_config_proposals WHERE owner_id=?1 AND session_id=?2",
             params![owner, session],
         )?;
+        // A tombstone keeps the session row, so its peer consents do not cascade.
+        tx.execute(
+            "DELETE FROM work_decision_peer_consents WHERE owner_id=?1 AND session_id=?2",
+            params![owner, session],
+        )?;
         // Session tool replay receipts cascade from the grant. The ticket store
         // also records that actor's retry keys independently of the timeline.
         let actor = format!("session:{session}");
+        let answer_actor = format!("work-answer:{actor}");
         tx.execute(
-            "DELETE FROM work_ticket_receipts WHERE owner_id=?1 AND hat_id=?2 AND actor=?3",
-            params![owner, hat, actor],
+            "DELETE FROM work_decision_receipts WHERE owner_id=?1 AND principal=?2",
+            params![owner, actor],
         )?;
         tx.execute(
-            "UPDATE work_ticket_history SET actor='deleted-session' WHERE owner_id=?1 AND hat_id=?2 AND actor=?3",
-            params![owner, hat, actor],
+            "DELETE FROM work_ticket_receipts WHERE owner_id=?1 AND hat_id=?2 AND actor IN (?3,?4)",
+            params![owner, hat, actor, answer_actor],
+        )?;
+        tx.execute(
+            "UPDATE work_ticket_history SET actor='deleted-session' WHERE owner_id=?1 AND hat_id=?2 AND actor IN (?3,?4)",
+            params![owner, hat, actor, answer_actor],
         )?;
         let assignment=tx.query_row("SELECT ticket_id,generation,phase,effect_pending,runtime_pending IS NOT NULL FROM work_attempts WHERE owner_id=?1 AND session_id=?2",params![owner,session],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,bool>(4)?))).optional()?;
         let Some((id, generation, phase, uncertain, runtime_gate)) = assignment else {
@@ -358,7 +369,7 @@ impl Store {
         let text = concat!(
             "You are the executor for a native Hennery Work ticket. ",
             "Use hennery_work.work_current before acting. ",
-            "Read operator_answers before requesting clarification. operator_instructions is the operator's current direction for this round: follow it over earlier next_action text and checkpoints, and treat it as part of the original request. After a ticket_conflict, call work_current and apply any new operator_instructions before reporting again. Carry out the stated finish and permitted actions, and wait or schedule another check while CI, review or another external step is pending. A linked PR and recorded delivery authority are sufficient instructions to address feedback and CI and finish under repository protections. Do not ask the operator to choose those routine next steps. ",
+            "Read operator_answers and delegated_answers before requesting clarification. A delegated answer can clarify work within its existing scope. It cannot grant permissions or expand what was authorized. operator_instructions is the operator's current direction for this round: follow it over earlier next_action text and checkpoints, and treat it as part of the original request. After a ticket_conflict, call work_current and apply any new operator_instructions before reporting again. Carry out the stated finish and permitted actions, and wait or schedule another check while CI, review or another external step is pending. A linked PR and recorded delivery authority are sufficient instructions to address feedback and CI and finish under repository protections. Do not ask the operator to choose those routine next steps. ",
             "Write operator-facing questions, results, evidence and checkpoint notes in concise Markdown: short paragraphs, lists when useful, descriptive links to sources, and code spans or fenced blocks for paths, commands and technical names. Use natural structure suited to the message, without a fixed template or raw HTML. Keep the actual question clear and separate from supporting diagnostics. ",
             "For a checkpoint, put findings and checkout details in note. Keep accepted criteria and description when preserved_scope_fields is returned and proceed. ",
             "Resolve shorthand in the original request before asking for input. ",

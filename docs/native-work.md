@@ -186,6 +186,10 @@ Use **Instructions for the next round** on an open ticket to direct the worker w
 
 **Delete ticket** removes a ticket with its history, checkpoints and instructions. It is refused while a session is working on the ticket, or while child tickets or dependencies refer to it. A Work rule does not recreate a ticket for a source object whose ticket was deleted. Linking that object to a ticket again resumes tracking.
 
+An explicitly authorised session or connected app can answer an ordinary
+ticket question. See [delegate ordinary Work answers](work-answers.md) for the
+operator controls and native MCP workflow.
+
 ## Deliver and recover a result
 
 Put the deliverable text itself on the ticket, or supply the complete download URL for a published Hennery artifact revision. The collector verifies that the revision and its bytes are accessible in the ticket's hat. The file remains tied to its publishing session. For a linked GitHub result the collector can retain a recent authenticated observation of the exact object. To require an operator's browser check even for GitHub, select **Require me to verify access to external results** on the ticket. Other external URLs always require an operator access check. The card tracks each linked output separately. The operator can also record a known expiry.
@@ -245,7 +249,7 @@ Search **Find tickets** by import key even when the title has no key. The board 
 
 ### Grant paused intake, edits or change notifications
 
-After granting read access, expand **Work projects** on that same connection. Each permission is independent and initially off. Check the client, hat, project and ID before granting access. Removing a permission leaves the other choices in place. Removing read access also withdraws all three. New grants receive fresh IDs. A stale settings form returns HTTP 409. Reload before trying again.
+After granting read access, expand **Work projects** on that same connection. Each permission is independent and initially off. Check the client, hat, project and ID before granting access. Removing a permission leaves the other choices in place. Removing read access withdraws all of the extra permissions. New grants receive fresh IDs. A stale settings form returns HTTP 409. Reload before trying again.
 
 | Button | Permission key | What the client can do |
 |---|---|---|

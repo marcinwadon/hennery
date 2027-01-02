@@ -43,6 +43,7 @@ pub fn router(state: AppState) -> Router {
         .merge(super::config::routes())
         .merge(super::daily::routes())
         .merge(super::decisions::routes())
+        .merge(crate::work_decision_peers::routes())
         .layer(DefaultBodyLimit::max(32 * 1024));
     auth::operator_only(routes, state.operator.clone()).with_state(state)
 }
@@ -430,23 +431,46 @@ pub(super) fn answer_in(
             a.answer.unwrap_or_default()
         )
     };
-    let res = store.update_ticket_in(
+    apply_answer_in(
         tx,
-        hat,
-        id,
+        store,
+        &t,
+        actor,
+        a.expected_version,
+        a.request_key,
+        next_action,
+        replay,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_answer_in(
+    tx: &rusqlite::Transaction<'_>,
+    store: &crate::store::Store,
+    ticket: &Ticket,
+    actor: &str,
+    expected_version: i64,
+    request_key: String,
+    next_action: String,
+    replay: bool,
+) -> Result<Ticket> {
+    let result = store.update_ticket_in(
+        tx,
+        &ticket.hat_id,
+        &ticket.id,
         actor,
         &UpdateTicket {
-            expected_version: a.expected_version,
-            request_key: a.request_key,
+            expected_version,
+            request_key,
             status: Some("queued".into()),
             next_action: Some(next_action),
             ..Default::default()
         },
     )?;
     if !replay {
-        tx.execute("UPDATE work_attempts SET budget=0,question=NULL,retry_after=NULL,effect_pending=0 WHERE owner_id=?2 AND ticket_id=?1 AND generation=(SELECT max(generation) FROM work_attempts WHERE owner_id=?2 AND ticket_id=?1)",params![id,store.owner_id()])?;
+        tx.execute("UPDATE work_attempts SET budget=0,question=NULL,retry_after=NULL,effect_pending=0 WHERE owner_id=?2 AND ticket_id=?1 AND generation=(SELECT max(generation) FROM work_attempts WHERE owner_id=?2 AND ticket_id=?1)",params![ticket.id,store.owner_id()])?;
     }
-    Ok(res)
+    Ok(result)
 }
 
 #[derive(Deserialize, serde::Serialize)]
