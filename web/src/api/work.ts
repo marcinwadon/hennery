@@ -68,6 +68,8 @@ type Observation = SourceFacts & {
   review?: string | null
 }
 export interface Verification {
+  checked_profile?: string
+  isolated?: { name: string; availability: string; command: string; launch: false }
   criterion: 'root.package_json.version'
   name: string
   availability: string
@@ -78,7 +80,7 @@ export interface Verification {
   expires?: number
   finished?: number | null
   binding?: string
-  evidence?: { repository: string; number: number; head: string; base: string; tree: string; blob: string; sha256: string; passed: boolean }
+  evidence?: { repository: string; number: number; head: string; base: string; tree: string; blob: string; sha256: string; passed: boolean; isolated?: { command: string; lock_blob: string; lock_sha256: string } }
 }
 
 export interface Origin extends OriginSummary {

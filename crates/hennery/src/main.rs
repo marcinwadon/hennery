@@ -347,8 +347,17 @@ impl Command {
     }
 }
 
+fn main() -> std::process::ExitCode {
+    // The check must install its filter before spawning any runtime threads
+    // or loading host state. No executable, arguments or environment from Work.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-work-lock-v1")) {
+        return hennery_host::work_isolation::child();
+    }
+    run_cli()
+}
+
 #[tokio::main]
-async fn main() -> std::process::ExitCode {
+async fn run_cli() -> std::process::ExitCode {
     let cli = Cli::parse();
     if let Err(why) = log::init(cli.command.log_name()) {
         eprintln!("Error: {why}");
@@ -993,6 +1002,7 @@ async fn run_host(args: HostArgs) -> Result<std::process::ExitCode> {
             () = inherit::parent_gone(parent) => {}
         }
     };
+    hennery_host::work_isolation::probe().await;
     match hennery_host::run_until(cfg, shutdown).await {
         // Its own exit code, so `hennery up` can tell a revoke apart; and a
         // record of it, still under `host.lock`, for `service status` and

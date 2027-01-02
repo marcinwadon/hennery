@@ -16,27 +16,64 @@ impl Probes {
             uplink.reply(failed(request_id, "busy"));
             return;
         };
+        let isolated = if let WorkGithubRead::IsolatedLock { expires, .. }
+        | WorkGithubRead::IsolatedRefresh { expires, .. } = &read
+        {
+            if !crate::work_isolation::available() {
+                uplink.reply(failed(request_id, "isolation_unavailable"));
+                return;
+            }
+            let Ok(lease) = self.checks.begin(&request_id) else {
+                uplink.reply(failed(request_id, "busy"));
+                return;
+            };
+            let Some(ttl) = remaining(*expires) else {
+                uplink.reply(failed(request_id, "lease_expired"));
+                return;
+            };
+            Some((lease, tokio::time::Instant::now() + ttl))
+        } else {
+            None
+        };
         let reads = self.github_reads.clone();
         let uplink = uplink.clone();
         tokio::spawn(async move {
             let _admission = admission;
-            let Ok(Ok(_slot)) = tokio::time::timeout(Duration::from_secs(26), reads.acquire_owned()).await else {
-                uplink.reply(failed(request_id, "busy"));
-                return;
+            let perform = async {
+                let Ok(Ok(_slot)) = tokio::time::timeout(Duration::from_secs(26), reads.acquire_owned()).await else {
+                    return failed(request_id.clone(), "busy");
+                };
+                let response =
+                    tokio::time::timeout(Duration::from_secs(25), execute(Command::new("gh"), read, variables)).await;
+                let request_id = request_id.clone();
+                match response {
+                    Ok(Ok(result)) => HostFrame::WorkGithubResult { request_id, result },
+                    Ok(Err(err)) => failed(
+                        request_id,
+                        err.downcast_ref::<GhFailure>()
+                            .map_or("host_github_unavailable", |e| e.0),
+                    ),
+                    Err(_) => failed(request_id, "source_temporary"),
+                }
             };
-            let response =
-                tokio::time::timeout(Duration::from_secs(25), execute(Command::new("gh"), read, variables)).await;
-            uplink.reply(match response {
-                Ok(Ok(result)) => HostFrame::WorkGithubResult { request_id, result },
-                Ok(Err(err)) => failed(
-                    request_id,
-                    err.downcast_ref::<GhFailure>()
-                        .map_or("host_github_unavailable", |e| e.0),
-                ),
-                Err(_) => failed(request_id, "source_temporary"),
-            });
+            let result = if let Some((lease, deadline)) = isolated {
+                tokio::select! {
+                    biased;
+                    _ = lease.token.cancelled() => return,
+                    _ = tokio::time::sleep_until(deadline) => failed(request_id.clone(),"lease_expired"),
+                    response=perform => response
+                }
+            } else {
+                perform.await
+            };
+            uplink.reply(result);
         });
     }
+}
+fn remaining(expires: i64) -> Option<Duration> {
+    let deadline = std::time::UNIX_EPOCH.checked_add(Duration::from_secs(expires.try_into().ok()?))?;
+    let ttl = deadline.duration_since(std::time::SystemTime::now()).ok()?;
+    (ttl > Duration::ZERO && ttl <= Duration::from_secs(300)).then_some(ttl)
 }
 fn failed(request_id: String, code: &str) -> HostFrame {
     HostFrame::Error {
@@ -85,7 +122,9 @@ fn endpoint(read: &WorkGithubRead, vars: &Value) -> Result<String> {
             ensure!(!numbers.is_empty() && numbers.len() <= 25 && numbers.iter().copied().all(valid_number));
             2
         }
-        PackageVersion { .. } => anyhow::bail!("separate probe required"),
+        PackageVersion { .. } | IsolatedLock { .. } | IsolatedRefresh { .. } => {
+            anyhow::bail!("separate probe required")
+        }
         Issue { number } => {
             ensure!(valid_number(*number) && obj.len() == 2);
             return Ok(format!("repos/{owner}/{repo}/issues/{number}"));
@@ -138,7 +177,19 @@ async fn read_capped(stream: impl tokio::io::AsyncRead + Unpin, limit: u64) -> R
     Ok(bytes)
 }
 
-async fn execute(cmd: Command, read: WorkGithubRead, variables: Value) -> Result<Value> {
+async fn execute(mut cmd: Command, read: WorkGithubRead, variables: Value) -> Result<Value> {
+    if let WorkGithubRead::IsolatedLock {
+        number,
+        head,
+        expected,
+        binding,
+        expires,
+    } = read
+    {
+        ensure!(crate::work_isolation::available(), GhFailure("isolation_unavailable"));
+        ensure!(remaining(expires).is_some(), GhFailure("lease_expired"));
+        return package::run(cmd, &variables, number, &head, &expected, &binding, Some(expires)).await;
+    }
     if let WorkGithubRead::PackageVersion {
         number,
         head,
@@ -146,8 +197,20 @@ async fn execute(cmd: Command, read: WorkGithubRead, variables: Value) -> Result
         binding,
     } = read
     {
-        return package::run(cmd, &variables, number, &head, &expected, &binding).await;
+        return package::run(cmd, &variables, number, &head, &expected, &binding, None).await;
     }
+    let read = if let WorkGithubRead::IsolatedRefresh { number, pull, expires } = read {
+        ensure!(crate::work_isolation::available(), GhFailure("isolation_unavailable"));
+        ensure!(remaining(expires).is_some(), GhFailure("lease_expired"));
+        package::restrict(&mut cmd);
+        if pull {
+            WorkGithubRead::Pull { number }
+        } else {
+            WorkGithubRead::Issue { number }
+        }
+    } else {
+        read
+    };
     let path = endpoint(&read, &variables)?;
     let body = if matches!(read, WorkGithubRead::Issue { .. }) {
         None
@@ -167,12 +230,14 @@ async fn api(mut cmd: Command, path: &str, input: Option<Vec<u8>>) -> Result<Val
     if input.is_some() {
         cmd.args(["--method", "POST", "--input", "-"]);
     }
-    let mut child = cmd
+    let child = cmd
         .kill_on_drop(true)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let mut guard = crate::work_isolation::CheckedChild(Some(child));
+    let child = guard.0.as_mut().unwrap();
     if let Some(input) = input {
         child.stdin.take().context("stdin")?.write_all(&input).await?;
     }
@@ -189,6 +254,18 @@ async fn api(mut cmd: Command, path: &str, input: Option<Vec<u8>>) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_or_unbounded_leases_cannot_queue() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        for bad in [i64::MIN, 0, now, now + 301, i64::MAX] {
+            assert!(remaining(bad).is_none());
+        }
+        assert!(remaining(now + 120).is_some());
+    }
+
     #[test]
     fn github_errors_expose_only_a_fixed_category() {
         for (error, code) in [

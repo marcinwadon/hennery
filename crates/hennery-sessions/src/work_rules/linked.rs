@@ -220,6 +220,7 @@ async fn observe(
     actor: &Authenticated,
     r: &Request,
     target: &Target,
+    isolated_expiry: Option<i64>,
     check: impl Fn(&Transaction<'_>) -> Result<()>,
 ) -> Result<Value> {
     let (repo, number, pull) = match target {
@@ -231,10 +232,12 @@ async fn observe(
     };
     let host = r.observer.as_deref().context("invalid")?;
     let (o, name) = repo.split_once('/').context("invalid")?;
-    let issue = s
-        .hub
-        .work_github(host, WorkGithubRead::Issue { number }, json!({"o":o,"r":name}))
-        .await?;
+    let read = |pull| match isolated_expiry {
+        Some(expires) => WorkGithubRead::IsolatedRefresh { number, pull, expires },
+        None if pull => WorkGithubRead::Pull { number },
+        None => WorkGithubRead::Issue { number },
+    };
+    let issue = s.hub.work_github(host, read(false), json!({"o":o,"r":name})).await?;
     let detail = if issue["pull_request"].is_object() {
         {
             let mut conn = s.store.conn();
@@ -245,11 +248,7 @@ async fn observe(
         }
         Some(
             s.hub
-                .work_github(
-                    host,
-                    WorkGithubRead::Pull { number },
-                    json!({"o":o,"r":name,"n":number}),
-                )
+                .work_github(host, read(true), json!({"o":o,"r":name,"n":number}))
                 .await?,
         )
     } else {
@@ -310,7 +309,7 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
             return Ok(t);
         }
     }
-    let facts = observe(s, hat, actor, &r, &target, |_| Ok(())).await.ok();
+    let facts = observe(s, hat, actor, &r, &target, None, |_| Ok(())).await.ok();
     let mut c = s.store.conn();
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(t) = replay(&tx)? {

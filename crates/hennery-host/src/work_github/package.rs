@@ -12,13 +12,13 @@ const MAX: usize = 64 * 1024;
 fn oid(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
-fn file(tree: &Value) -> Result<&str> {
+fn file<'a>(tree: &'a Value, path: &str) -> Result<&'a str> {
     ensure!(tree["truncated"] == false, "incomplete tree");
     let mut entries = tree["tree"]
         .as_array()
         .context("missing tree")?
         .iter()
-        .filter(|e| e["path"] == "package.json");
+        .filter(|e| e["path"] == path);
     let f = entries.next().context("missing package")?;
     ensure!(
         entries.next().is_none()
@@ -30,7 +30,7 @@ fn file(tree: &Value) -> Result<&str> {
     f["sha"].as_str().filter(|s| oid(s)).context("missing oid")
 }
 
-// The sparse checkout contains exactly one immutable regular file. Object
+// Each checkout slot holds one immutable regular file. Object
 // names use Git's SHA-1 format. Evidence also records SHA-256 of the bytes.
 fn checkout(blob: &Value, id: &str) -> Result<Vec<u8>> {
     ensure!(blob["sha"] == id && blob["encoding"] == "base64", "wrong object");
@@ -62,6 +62,24 @@ fn check(bytes: &[u8], expected: &str) -> Result<bool> {
     Ok(serde_json::from_slice::<Manifest>(bytes)?.version == expected)
 }
 
+pub(super) fn restrict(cmd: &mut Command) {
+    cmd.env_clear();
+    for key in [
+        "PATH",
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "GH_CONFIG_DIR",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+}
+
 pub(super) async fn run(
     mut cmd: Command,
     vars: &Value,
@@ -69,6 +87,7 @@ pub(super) async fn run(
     head: &str,
     expected: &str,
     binding: &str,
+    isolated: Option<i64>,
 ) -> Result<Value> {
     let repo = format!("{}/{}", name(&vars["o"])?, name(&vars["r"])?);
     ensure!(
@@ -85,23 +104,6 @@ pub(super) async fn run(
         "invalid profile"
     );
     let program = cmd.as_std().get_program().to_owned();
-    let restrict = |cmd: &mut Command| {
-        cmd.env_clear();
-        for key in [
-            "PATH",
-            "HOME",
-            "XDG_CONFIG_HOME",
-            "GH_CONFIG_DIR",
-            "GH_TOKEN",
-            "GITHUB_TOKEN",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-        ] {
-            if let Some(value) = std::env::var_os(key) {
-                cmd.env(key, value);
-            }
-        }
-    };
     restrict(&mut cmd);
     let get = |path: String| {
         let mut next = Command::new(&program);
@@ -128,9 +130,24 @@ pub(super) async fn run(
         .context("missing tree")?;
     let tree = get(format!("{root}/git/trees/{tree_id}")).await?;
     ensure!(tree["sha"] == tree_id, "wrong tree");
-    let id = file(&tree)?;
+    let id = file(&tree, "package.json")?;
     let blob = get(format!("{root}/git/blobs/{id}")).await?;
     let bytes = checkout(&blob, id)?;
+    if let Some(expires) = isolated {
+        let lock_id = file(&tree, "package-lock.json")?;
+        let lock_blob = get(format!("{root}/git/blobs/{lock_id}")).await?;
+        let lock = checkout(&lock_blob, lock_id)?;
+        ensure!(super::remaining(expires).is_some(), super::GhFailure("lease_expired"));
+        let passed = crate::work_isolation::execute(expected.as_bytes(), &bytes, &lock)
+            .await
+            .map_err(|_| super::GhFailure("isolation_unavailable"))?;
+        return Ok(
+            json!({"binding":binding,"repository":repo,"number":n,"base":base,"head":head,
+            "tree":tree_id,"blob":id,"sha256":hex::encode(Sha256::digest(&bytes)),"passed":passed,
+            "isolated":{"command":"npm.lock_version.v1","lock_blob":lock_id,
+                "lock_sha256":hex::encode(Sha256::digest(&lock))}}),
+        );
+    }
     let passed = check(&bytes, expected)?;
     Ok(
         json!({"binding":binding,"repository":repo,"number":n,"base":base,"head":head,
@@ -156,10 +173,10 @@ mod tests {
         ] {
             let mut bad = entry.clone();
             bad[field] = v;
-            assert!(file(&json!({"truncated":false,"tree":[bad]})).is_err());
+            assert!(file(&json!({"truncated":false,"tree":[bad]}), "package.json").is_err());
         }
-        assert!(file(&json!({"truncated":true,"tree":[entry]})).is_err());
-        assert!(file(&json!({"truncated":false,"tree":[entry,entry]})).is_err());
+        assert!(file(&json!({"truncated":true,"tree":[entry]}), "package.json").is_err());
+        assert!(file(&json!({"truncated":false,"tree":[entry,entry]}), "package.json").is_err());
         assert!(check(br#"{"version":"a","version":"b"}"#, "a").is_err());
         assert!(check(br#"["a"]"#, "a").is_err());
         assert!(!check(br#"{"version":"a"}"#, "b").unwrap());
@@ -236,7 +253,8 @@ mod tests {
                 7,
                 &"e".repeat(40),
                 "1.0.2",
-                &"d".repeat(64)
+                &"d".repeat(64),
+                None
             )
             .await
             .unwrap_err()

@@ -3,6 +3,7 @@
 use super::*;
 use hennery_proto::frames::Capability;
 
+const ISOLATED: &str = "github.npm_lock_version.v1";
 const PROFILE: &str = "github.package_version.v1";
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +31,15 @@ struct Evidence {
     blob: String,
     sha256: String,
     passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isolated: Option<IsolatedEvidence>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct IsolatedEvidence {
+    command: String,
+    lock_blob: String,
+    lock_sha256: String,
 }
 fn hex_id(id: &str, n: usize) -> bool {
     id.len() == n && id.bytes().all(|c| c.is_ascii_hexdigit())
@@ -91,7 +101,19 @@ pub(crate) fn detail(tx: &Transaction<'_>, s: &AppState, t: &Ticket) -> Result<O
         return Ok(None);
     };
     let availability = eligible(tx, s, t, &o)?;
+    let isolated = if availability != "ready" {
+        availability
+    } else if o["observer"]
+        .as_str()
+        .is_some_and(|host| s.hub.has_capability(host, Capability::WorkIsolatedLockV1))
+    {
+        "ready"
+    } else {
+        "profile.isolation_unavailable"
+    };
     let mut profile = json!({"name":PROFILE,"criterion":"root.package_json.version","availability":availability,"sequence":0,"launch":false});
+    profile["isolated"] =
+        json!({"name":ISOLATED,"availability":isolated,"launch":false,"command":"npm.lock_version.v1"});
     let mut q = tx.prepare(
         "SELECT sequence,version,epoch,reason,expires,revoked,contract,evidence,issued,finished,binding
          FROM work_profile_checks WHERE owner_id=?1 AND hat_id=?2 AND ticket_id=?3 ORDER BY sequence DESC LIMIT 1",
@@ -101,6 +123,12 @@ pub(crate) fn detail(tx: &Transaction<'_>, s: &AppState, t: &Ticket) -> Result<O
         let expires: i64 = row.get(4)?;
         let reason: String = row.get(3)?;
         let contract: Value = serde_json::from_str(&row.get::<_, String>(6)?)?;
+        profile["checked_profile"] = contract["profile"].clone();
+        let readiness = match contract["profile"].as_str() {
+            Some(ISOLATED) => isolated,
+            Some(PROFILE) => availability,
+            _ => "profile.unsupported",
+        };
         let state = if row.get::<_, Option<i64>>(5)?.is_some() {
             "proof.revoked"
         } else if row.get::<_, i64>(1)? != t.version
@@ -111,8 +139,8 @@ pub(crate) fn detail(tx: &Transaction<'_>, s: &AppState, t: &Ticket) -> Result<O
             "proof.stale"
         } else if expires <= unix_now() {
             "proof.expired"
-        } else if availability != "ready" {
-            availability
+        } else if readiness != "ready" {
+            readiness
         } else {
             reason.as_str()
         };
@@ -172,6 +200,8 @@ struct Permit {
     repo: String,
     number: u64,
     origin: Request,
+    isolated: bool,
+    expires: i64,
 }
 impl Permit {
     // All subsequent calls and acceptance check the same durable permit.
@@ -199,6 +229,14 @@ impl Permit {
                 && hex_id(&e.sha256, 64),
             "invalid"
         );
+        match (&e.isolated, self.isolated) {
+            (Some(i), true) => ensure!(
+                i.command == "npm.lock_version.v1" && hex_id(&i.lock_blob, 40) && hex_id(&i.lock_sha256, 64),
+                "invalid"
+            ),
+            (None, false) => {}
+            _ => anyhow::bail!("invalid"),
+        }
         Ok(e)
     }
 }
@@ -206,7 +244,7 @@ impl Permit {
 async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verify) -> Result<Value> {
     let (hat, id) = target;
     ensure!(
-        r.profile == PROFILE
+        matches!(r.profile.as_str(), PROFILE | ISOLATED)
             && valid_text(&r.request_key, 128)
             && hex_id(&r.head, 40)
             && valid_text(&r.expected, 96)
@@ -248,6 +286,8 @@ async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verif
             "conflict"
         );
         ensure!(v["availability"] == "ready", "conflict");
+        let isolated = r.profile == ISOLATED;
+        ensure!(!isolated || v["isolated"]["availability"] == "ready", "conflict");
         let origin = Request {
             project: t.project.clone(),
             observer: Some(r.observer.clone()),
@@ -263,10 +303,18 @@ async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verif
         let issued = unix_now();
         let expires = (issued + 300).min(o["expires"].as_i64().context("invalid")?);
         ensure!(issued < expires, "conflict");
-        let contract = json!({"profile":PROFILE,"criterion":"root.package_json.version","expected":r.expected,"path":"package.json",
+        let mut contract = json!({"profile":PROFILE,"criterion":"root.package_json.version","expected":r.expected,"path":"package.json",
             "source":o["contract"],"revision":r.revision,"head":r.head,"provider":"github.com","effects":[],
             "owner":owner,"hat":hat,"project":t.project,"ticket":id,"version":t.version,"observer":r.observer,
             "epoch":r.epoch,"actor":"operator","issued":issued,"expires":expires,"request":hash});
+        if isolated {
+            contract["profile"] = json!(ISOLATED);
+            contract["criterion"] = json!("root.npm_lock_version");
+            contract["command"] = json!("npm.lock_version.v1");
+            contract["checkout"] = json!(["package.json", "package-lock.json"]);
+            contract["network"] = json!("none");
+            contract["credentials"] = json!([]);
+        }
         let binding = digest(&contract.to_string());
         tx.execute("INSERT INTO work_profile_checks(owner_id,hat_id,project,ticket_id,version,epoch,observer,request_key,
             digest,binding,contract,actor,issued,expires,reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,'operator',?12,?13,'proof.running')",
@@ -274,6 +322,8 @@ async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verif
         let sequence = tx.last_insert_rowid();
         tx.commit()?;
         Permit {
+            isolated,
+            expires,
             sequence,
             binding,
             repo: f["repository"].as_str().context("invalid")?.into(),
@@ -282,26 +332,72 @@ async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verif
         }
     };
     let (org, name) = permit.repo.split_once('/').context("invalid")?;
-    let probe = WorkGithubRead::PackageVersion {
-        number: permit.number,
-        head: r.head.clone(),
-        expected: r.expected.clone(),
-        binding: permit.binding.clone(),
-    };
-    let raw = s.hub.work_github(&r.observer, probe, json!({"o":org,"r":name})).await;
-    let check = |tx: &Transaction<'_>| permit.check(tx, s, target, actor);
-    let evidence = raw.and_then(|v| permit.evidence(v, &r.head));
-    let observation = if evidence.is_ok() {
-        {
-            let mut c = s.store.conn();
-            let tx = c.transaction()?;
-            check(&tx)?;
+    let probe = if permit.isolated {
+        WorkGithubRead::IsolatedLock {
+            number: permit.number,
+            head: r.head.clone(),
+            expected: r.expected.clone(),
+            binding: permit.binding.clone(),
+            expires: permit.expires,
         }
-        let exact = Target::parse(&permit.origin.url)?;
-        Some(observe(s, hat, actor, &permit.origin, &exact, check).await.ok())
     } else {
-        None
+        WorkGithubRead::PackageVersion {
+            number: permit.number,
+            head: r.head.clone(),
+            expected: r.expected.clone(),
+            binding: permit.binding.clone(),
+        }
     };
+    let check = |tx: &Transaction<'_>| permit.check(tx, s, target, actor);
+    let fetch = async {
+        let raw = s.hub.work_github(&r.observer, probe, json!({"o":org,"r":name})).await;
+        let evidence = raw.and_then(|v| permit.evidence(v, &r.head));
+        let observation = if evidence.is_ok() {
+            {
+                let mut c = s.store.conn();
+                let tx = c.transaction()?;
+                check(&tx)?;
+            }
+            let exact = Target::parse(&permit.origin.url)?;
+            Some(
+                observe(
+                    s,
+                    hat,
+                    actor,
+                    &permit.origin,
+                    &exact,
+                    permit.isolated.then_some(permit.expires),
+                    check,
+                )
+                .await
+                .ok(),
+            )
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>((evidence, observation))
+    };
+    let (evidence, observation) = if permit.isolated {
+        // Dropping the probe sends cancellation on its exact connection.
+        // Also fence the result under the writer lock below, even if a
+        // response races expiry or revocation before the next tick.
+        tokio::pin!(fetch);
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(500));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _=interval.tick()=> {
+                    let mut c=s.store.conn();
+                    let tx=c.transaction()?;
+                    check(&tx)?;
+                }
+                result=&mut fetch=>break result,
+            }
+        }
+    } else {
+        fetch.await
+    }?;
     let mut c = s.store.conn();
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check(&tx)?;
@@ -326,6 +422,8 @@ async fn verify(s: &AppState, target: &TargetId, actor: &Authenticated, r: Verif
         }
         (Err(e), _) => (
             match e.to_string().as_str() {
+                "isolation_unavailable" => "profile.isolation_unavailable",
+                "lease_expired" => "proof.expired",
                 "source_limit" => "wait.provider_limit",
                 "source_temporary" | "host_github_busy" => "wait.provider",
                 "source_auth" => "profile.provider_denied",

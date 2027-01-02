@@ -425,37 +425,43 @@ async fn handshake(
             // `mcp_servers`: it passes a session's servers, isolated as
             // `mcp_isolation` says, and refuses those it cannot isolate
             // (plan 8c).
-            capabilities: Capabilities(vec![
-                Capability::Park,
-                Capability::IdleHold,
-                Capability::CacheRetention,
-                Capability::IdleTimeout,
-                Capability::Images,
-                Capability::Files,
-                Capability::Projects,
-                Capability::WorkGithubRead,
-                Capability::WorkPackageVersionV1,
-                Capability::ResolvePath,
-                Capability::Workspaces,
-                Capability::OperatorWorkspaces,
-                Capability::ForgetSession,
-                Capability::McpServers,
-                Capability::McpSourcePolicy,
-                Capability::McpNativeSources,
-                Capability::CatalogProbe,
-                Capability::CatalogProbeCancel,
-                Capability::DelegationConfig,
-                Capability::OperatorResume,
-                Capability::PromptMailboxSnapshot,
-                Capability::Steering,
-                Capability::PluginContext,
-                Capability::Skills,
-                Capability::HookSets,
-                Capability::UnstableQuota,
-                Capability::WorkspacePrepare,
-                Capability::AgentSwitch,
-                Capability::QuotaRead,
-            ]),
+            capabilities: Capabilities({
+                let mut caps = vec![
+                    Capability::Park,
+                    Capability::IdleHold,
+                    Capability::CacheRetention,
+                    Capability::IdleTimeout,
+                    Capability::Images,
+                    Capability::Files,
+                    Capability::Projects,
+                    Capability::WorkGithubRead,
+                    Capability::WorkPackageVersionV1,
+                    Capability::ResolvePath,
+                    Capability::Workspaces,
+                    Capability::OperatorWorkspaces,
+                    Capability::ForgetSession,
+                    Capability::McpServers,
+                    Capability::McpSourcePolicy,
+                    Capability::McpNativeSources,
+                    Capability::CatalogProbe,
+                    Capability::CatalogProbeCancel,
+                    Capability::DelegationConfig,
+                    Capability::OperatorResume,
+                    Capability::PromptMailboxSnapshot,
+                    Capability::Steering,
+                    Capability::PluginContext,
+                    Capability::Skills,
+                    Capability::HookSets,
+                    Capability::UnstableQuota,
+                    Capability::WorkspacePrepare,
+                    Capability::AgentSwitch,
+                    Capability::QuotaRead,
+                ];
+                if crate::work_isolation::available() {
+                    caps.push(Capability::WorkIsolatedLockV1);
+                }
+                caps
+            }),
             mcp_isolation: announce.mcp_isolation,
             runtime_profiles: announce.runtime_profiles,
             workspace_roots: announce.workspace_roots,
@@ -510,6 +516,7 @@ async fn connect_once(
         }
     }
     let _cancel_catalogs = CancelCatalogs(probes.catalog.clone());
+    let _cancel_checks = CancelCatalogs(probes.checks.clone());
     let (cfg, transport) = configured;
     // Nothing of the agents goes to this collector until it asks.
     cfg.roster.new_connection();
@@ -943,6 +950,7 @@ fn handle(
                 });
             }
         }
+        CollectorFrame::CancelWorkCheck { request_id } => probes.checks.cancel(&request_id),
         CollectorFrame::CancelCatalogProbe { request_id } => probes.catalog.cancel(&request_id),
         CollectorFrame::SetIdleHold { session_id, held } => {
             let mut map = sessions.lock().expect("sessions lock");

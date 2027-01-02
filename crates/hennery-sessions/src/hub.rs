@@ -796,7 +796,12 @@ impl Hub {
             Ok(HostFrame::WorkGithubResult { result, .. }) => Ok(result),
             Err(RequestError::Rejected { code, .. }) => match code.as_str() {
                 "busy" => anyhow::bail!("host_github_busy"),
-                "source_limit" | "source_auth" | "source_temporary" | "source_changed" => anyhow::bail!(code),
+                "source_limit"
+                | "source_auth"
+                | "source_temporary"
+                | "source_changed"
+                | "isolation_unavailable"
+                | "lease_expired" => anyhow::bail!(code),
                 _ => anyhow::bail!("host_github_unavailable"),
             },
             Err(RequestError::Busy) => anyhow::bail!("host_github_busy"),
@@ -825,6 +830,14 @@ impl Hub {
         let (tx, rx) = oneshot::channel();
         let cancel_catalog = matches!(&frame, CollectorFrame::ProbeCatalog { .. });
         // Lock order: hosts, then probes, as for the waiters (`wait`).
+        let cancel_work = matches!(
+            &frame,
+            CollectorFrame::WorkGithubRead {
+                read: hennery_proto::github::WorkGithubRead::IsolatedLock { .. }
+                    | hennery_proto::github::WorkGithubRead::IsolatedRefresh { .. },
+                ..
+            }
+        );
         let (conn_id, cancel_tx) = {
             let hosts = self.hosts.lock().expect("hosts lock");
             let Some(host) = hosts.get(host_id).filter(|h| h.routable()) else {
@@ -866,7 +879,8 @@ impl Hub {
             // never send them a frame they did not advertise.
             (
                 host.conn_id,
-                (cancel_catalog && host.capabilities.has(Capability::CatalogProbeCancel)).then(|| host.tx.clone()),
+                (cancel_work || (cancel_catalog && host.capabilities.has(Capability::CatalogProbeCancel)))
+                    .then(|| host.tx.clone()),
             )
         };
         let _gone = ProbeGuard {
@@ -874,6 +888,7 @@ impl Hub {
             request_id,
             conn_id,
             cancel_tx,
+            cancel_work,
         };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(answer)) => answer,
@@ -1047,6 +1062,7 @@ struct ProbeGuard<'a> {
     request_id: &'a str,
     conn_id: u64,
     cancel_tx: Option<mpsc::UnboundedSender<CollectorFrame>>,
+    cancel_work: bool,
 }
 
 impl Drop for ProbeGuard<'_> {
@@ -1055,8 +1071,11 @@ impl Drop for ProbeGuard<'_> {
         if probes.get(self.request_id).is_some_and(|p| p.conn_id == self.conn_id) {
             probes.remove(self.request_id);
             if let Some(tx) = &self.cancel_tx {
-                let _ = tx.send(CollectorFrame::CancelCatalogProbe {
-                    request_id: self.request_id.into(),
+                let request_id = self.request_id.into();
+                let _ = tx.send(if self.cancel_work {
+                    CollectorFrame::CancelWorkCheck { request_id }
+                } else {
+                    CollectorFrame::CancelCatalogProbe { request_id }
                 });
             }
         }
