@@ -1253,3 +1253,104 @@ fn changing_the_runner_binding_voids_a_queued_manual_request() {
     f.assign();
     assert_eq!(f.count(), 1);
 }
+
+#[test]
+fn feedback_recheck_survives_restart_and_respects_pause_and_disabled_runner() {
+    for mode in ["enabled", "disabled", "paused"] {
+        let f = Fixture::new();
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_runners SET session_config=?1",
+                [json!({"mode":"agent-full-access","model":"test-model"}).to_string()],
+            )
+            .unwrap();
+        f.assign();
+        let t = f.ticket();
+        let waiting = f
+            .store
+            .update_ticket(
+                &f.hat,
+                &t.id,
+                "session:test",
+                &UpdateTicket {
+                    expected_version: t.version,
+                    request_key: "wait".into(),
+                    status: Some("waiting".into()),
+                    next_action: Some("Verify CI".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let feedback = json!({"reason":"ci","observed_head":"a".repeat(40),"round":2,
+            "source":"https://github.com/fake/widget/pull/42","exhausted":false});
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_attempts SET next_check=unixepoch()+600,checkpoint='Build queued',feedback=?1",
+                [feedback.to_string()],
+            )
+            .unwrap();
+        f.store.reconcile_work(|_| true).unwrap();
+        {
+            let mut c = f.store.conn();
+            let tx = c.transaction().unwrap();
+            let p = projection::page(&tx, f.store.owner_id(), &f.hat, &[&t.id], |_| true).unwrap();
+            assert_eq!(p[&t.id].primary_reason, "wait.ci");
+        }
+        if mode == "paused" {
+            f.store
+                .update_ticket(
+                    &f.hat,
+                    &t.id,
+                    "operator",
+                    &UpdateTicket {
+                        expected_version: waiting.version,
+                        request_key: "pause".into(),
+                        status: Some("paused".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        if mode == "disabled" {
+            f.store.conn().execute("UPDATE work_runners SET enabled=0", []).unwrap();
+        }
+        f.store
+            .conn()
+            .execute("UPDATE work_attempts SET next_check=unixepoch()-1", [])
+            .unwrap();
+        let reopened = Store::open(&f.dir.path().join("hennery.db")).unwrap();
+        for _ in 0..2 {
+            reopened.reconcile_work(|_| true).unwrap();
+            reopened.assign_work(&f.hat, "alpha", &t.id, "host").unwrap();
+        }
+        let current = f.ticket();
+        if mode == "enabled" {
+            assert_eq!(current.status, "working");
+            assert!(current.next_action.contains("live PR head"));
+            assert_eq!(f.count(), 2);
+            let config: String = f
+                .store
+                .conn()
+                .query_row(
+                    "SELECT launch_config FROM work_attempts WHERE generation=2",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&config).unwrap()["mode"],
+                "agent-full-access"
+            );
+            let mut c = f.store.conn();
+            let tx = c.transaction().unwrap();
+            let attempts = runner_session::attempts_in(&tx, f.store.owner_id(), &t.id, i64::MAX, 8).unwrap();
+            assert_eq!(attempts[1].feedback.as_ref(), Some(&feedback));
+            assert_eq!(attempts[1].checkpoint, "Build queued");
+        } else {
+            assert_eq!(current.status, if mode == "paused" { "paused" } else { "queued" });
+            assert_eq!(f.count(), 1);
+        }
+    }
+}

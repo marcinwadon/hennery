@@ -468,7 +468,7 @@ it('formats recorded and older results, completion evidence and attempt checkpoi
     ['GET ' + base + '/tickets/ticket-1/results']: json(200, { results: [record(3, '**Current result**'), record(2, 'Legacy line one\nLegacy line two <status>')], next_before: null }),
     ['GET ' + base + '/work/tickets/ticket-1/execution']: json(200, { enabled: true, attempts: [
       { generation: 2, checkpoint: 'Checked **build logs**', phase: 'done', started_at: 2, session_id: null },
-      { generation: 1, checkpoint: 'Earlier checkpoint', phase: 'stopped', started_at: 1, session_id: 'previous-session' },
+      { generation: 1, checkpoint: 'Earlier checkpoint', feedback: { reason: 'ci', round: 2, source: 'https://github.com/fake/widget/pull/3', observed_head: 'a'.repeat(40), scheduled_at: 1700000000, exhausted: false }, phase: 'stopped', started_at: 1, session_id: 'previous-session' },
     ] }),
   })
   expect(await screen.findByText('Current result', { selector: 'strong' })).toBeVisible()
@@ -478,6 +478,8 @@ it('formats recorded and older results, completion evidence and attempt checkpoi
   expect(screen.getAllByRole('link', { name: 'Evidence log' })[0]).toHaveAttribute('href', 'https://example.com/log')
   await userEvent.click(screen.getByRole('button', { name: 'Activity' }))
   expect(screen.getByRole('heading', { name: 'Attempts 2' })).toBeVisible()
+  expect(screen.getByText('CI · Recheck 2 of 6')).toBeVisible()
+  expect(screen.getByText('Worker-reported head ' + 'a'.repeat(40))).toBeVisible()
   expect(screen.getByRole('link', { name: 'Open session' })).toHaveAttribute('href', '/sessions/previous-session')
   const earlier = screen.getByText('Earlier checkpoint')
   const recent = screen.getAllByText('build logs', { selector: 'strong' }).at(-1)!
@@ -805,6 +807,7 @@ it('saves project-scoped Codex settings selected from the host catalog', async (
   await within(form).findByRole('option', { name: 'Full Access' })
   await userEvent.selectOptions(within(form).getByLabelText('Model'), 'test-model')
   await userEvent.selectOptions(within(form).getByLabelText('Permission mode'), 'agent-full-access')
+  expect(within(form).getByText(/Access can include other repositories/)).toBeVisible()
   await userEvent.selectOptions(within(form).getByLabelText('Effort'), JSON.stringify({ axis: 'reasoning_effort', value: 'high' }))
   expect(server.sent.some(r => r.method === 'PUT')).toBe(false)
   await userEvent.click(within(form).getByRole('button', { name: 'Save' }))

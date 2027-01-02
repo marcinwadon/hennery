@@ -71,6 +71,17 @@ for (const width of [390, 1440]) {
     await expect(page.getByText('Manual run in progress', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
     expect(await page.locator('.wk-page').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    ticket = { ...ticket, status: 'waiting', version: 6 }
+    execution.manual_run = null
+    execution.attempts = [{ ...execution.attempts[0], phase: 'stopped', next_check: 1900000000,
+      feedback: { reason: 'ci', round: 1, source: 'https://github.com/fake/widget/pull/42',
+        observed_head: 'a'.repeat(40), scheduled_at: 1900000000, exhausted: false } }]
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.getByRole('button', { name: 'Activity', exact: true }).click()
+    await expect(page.getByText('CI · Recheck 1 of 6', { exact: true })).toBeVisible()
+    const head = page.getByText('Worker-reported head ' + 'a'.repeat(40), { exact: true })
+    await expect(head).toBeVisible()
+    expect(await head.evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
     expect(writes).toEqual(['POST ' + runPath])
   })
 }
