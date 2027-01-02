@@ -2220,6 +2220,11 @@ impl Store {
             &[include_str!("external_work_changes.sql")],
         )?;
         hennery_kernel::db::migrate_component(&mut conn, "work_origins", &[include_str!("work_origins.sql")])?;
+        hennery_kernel::db::migrate_component(
+            &mut conn,
+            "work_profile_checks",
+            &[include_str!("work_profile_checks.sql")],
+        )?;
         hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,

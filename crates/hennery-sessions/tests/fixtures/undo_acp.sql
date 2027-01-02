@@ -18,6 +18,8 @@ DROP TABLE external_work_commands;
 DELETE FROM schema_versions WHERE component='external_work_changes';
 DROP TABLE work_decision_peer_consents;
 DELETE FROM schema_versions WHERE component='work_decision_peers';
+DROP TABLE work_profile_checks;
+DELETE FROM schema_versions WHERE component='work_profile_checks';
 DROP TABLE work_origins;
 DROP TABLE work_origin_receipts;
 DELETE FROM schema_versions WHERE component='work_origins';

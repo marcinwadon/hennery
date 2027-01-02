@@ -286,3 +286,5 @@
 .wk-origin, .wk-origin details { min-width: 0; overflow-wrap: anywhere; }
 .wk-origin summary { cursor: pointer; }
 .wk-origin p { margin-block: .5rem; }
+.wk-proof { box-sizing: border-box; width: 100%; }
+.wk-proof > * { min-width: 0; max-width: 100%; }

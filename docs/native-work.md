@@ -11,7 +11,15 @@ Use **Work → Delegate linked work** to select a single external task. Confirm 
 
 The ticket's **External source** section separates external state from local progress. **Read once via …** authorises a fresh check on the original observer. The dashboard reads saved facts. After 15 minutes or a failed check it marks observations stale. On failure it keeps the last complete read and reports the failed attempt. Use **Compare source and local scope** to compare the original and current local requirements with both external snapshots. Review changed scope, assignees, closure or a new head before starting work. A check never changes the task, releases a dependency or resumes an attempt.
 
-The local title, scope, criterion and source reference are ticket data. Keep sensitive information out of those fields. Raw GitHub snapshots are reserved for operator review. Treat the displayed source text as untrusted. A green rollup is informational. These tickets have no verified checkout or head-bound proof and stay out of **Verified outcomes**. Starting work separately uses the existing project runner with its actual credentials. This intake grants no execution, writeback, merge or deployment permission.
+The local title, scope, criterion and source reference are ticket data. Keep sensitive information out of those fields. Raw GitHub snapshots are reserved for operator review. Treat the displayed source text as untrusted. A green rollup is informational. Linked tickets stay out of **Verified outcomes**. A file check can verify one fact about the observed head. Starting work separately uses the existing project runner with its actual credentials. This intake grants no execution, writeback, merge or deployment permission.
+
+### Check a package version
+
+Open the **External source** section of a paused GitHub pull request delegated above. Use **Package version check** when you need to verify the literal version in the root `package.json`. Check the task, selected host and head. Enter the expected version, for example `1.2.3`, and choose **Verify package version once**. This authorises a single read-only check by the original host using its GitHub CLI identity, including a final check of the PR. You may need to confirm your operator session. No agent starts and no package script runs.
+
+**Inspect proof** shows the result, commit, observed base, tree, blob, file digest and contract binding. A match proves only this comparison. The ticket stays paused, with its broader acceptance criterion unchanged. A different file, a GitHub issue or a Jira link cannot use this check. A missing file, a symlink, an invalid manifest or a read failure yields no evidence.
+
+The receipt is valid for at most five minutes and never beyond the original observation. A new source read or ticket version invalidates it. If the host or provider is unavailable, check the reason and try again manually after recovery. **Revoke check** invalidates the result, including one still in flight. Reads already sent to the host can finish. A new check requires fresh consent and supersedes the last one.
 
 ## My Work and Inbox
 

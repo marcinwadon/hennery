@@ -43,6 +43,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/hats/{hat}/work/tickets/{id}/go", post(approve_gate))
         .merge(super::config::routes())
         .route("/api/hats/{hat}/work/origins", post(crate::work_rules::linked::submit))
+        .route(
+            "/api/hats/{hat}/work/tickets/{id}/proof",
+            post(crate::work_rules::linked::proof::submit),
+        )
+        .route(
+            "/api/hats/{hat}/work/tickets/{id}/proof/{sequence}/revoke",
+            post(crate::work_rules::linked::proof::revoke),
+        )
         .merge(super::daily::routes())
         .merge(super::decisions::routes())
         .merge(crate::work_decision_peers::routes())
@@ -371,7 +379,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
                 )
             });
         Ok(
-            json!({"origin":crate::work_rules::linked::detail(&tx,state.store.owner_id(),&hat,&id)?,"enabled":enabled,"runner_revision":runner.as_ref().map(|r| r.revision),"manual_run":manual,"manual_run_blocker":manual_blocker,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"projection":projection,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
+            json!({"origin":crate::work_rules::linked::proof::detail(&tx,&state,&t)?,"enabled":enabled,"runner_revision":runner.as_ref().map(|r| r.revision),"manual_run":manual,"manual_run_blocker":manual_blocker,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"projection":projection,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
         )
     })())
 }

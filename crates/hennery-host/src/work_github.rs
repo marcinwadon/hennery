@@ -1,4 +1,5 @@
 //! Run only the built-in Work observation reads under this host's GitHub CLI identity.
+mod package;
 use crate::{projects::Probes, uplink::Uplink};
 use anyhow::{Context, Result, ensure};
 use hennery_proto::{frames::HostFrame, github::WorkGithubRead};
@@ -84,6 +85,7 @@ fn endpoint(read: &WorkGithubRead, vars: &Value) -> Result<String> {
             ensure!(!numbers.is_empty() && numbers.len() <= 25 && numbers.iter().copied().all(valid_number));
             2
         }
+        PackageVersion { .. } => anyhow::bail!("separate probe required"),
         Issue { number } => {
             ensure!(valid_number(*number) && obj.len() == 2);
             return Ok(format!("repos/{owner}/{repo}/issues/{number}"));
@@ -136,20 +138,35 @@ async fn read_capped(stream: impl tokio::io::AsyncRead + Unpin, limit: u64) -> R
     Ok(bytes)
 }
 
-async fn execute(mut cmd: Command, read: WorkGithubRead, variables: Value) -> Result<Value> {
+async fn execute(cmd: Command, read: WorkGithubRead, variables: Value) -> Result<Value> {
+    if let WorkGithubRead::PackageVersion {
+        number,
+        head,
+        expected,
+        binding,
+    } = read
+    {
+        return package::run(cmd, &variables, number, &head, &expected, &binding).await;
+    }
     let path = endpoint(&read, &variables)?;
-    cmd.current_dir("/")
-        .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .args(["api", "--hostname", "github.com", &path]);
-    let input = if matches!(read, WorkGithubRead::Issue { .. }) {
+    let body = if matches!(read, WorkGithubRead::Issue { .. }) {
         None
     } else {
-        cmd.args(["--method", "POST", "--input", "-"]);
         Some(serde_json::to_vec(
             &json!({"query":read.query(),"variables":variables}),
         )?)
     };
+    api(cmd, &path, body).await
+}
+
+async fn api(mut cmd: Command, path: &str, input: Option<Vec<u8>>) -> Result<Value> {
+    cmd.current_dir("/")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .args(["api", "--hostname", "github.com", path]);
+    if input.is_some() {
+        cmd.args(["--method", "POST", "--input", "-"]);
+    }
     let mut child = cmd
         .kill_on_drop(true)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })

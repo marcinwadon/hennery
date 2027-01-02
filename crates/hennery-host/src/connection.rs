@@ -434,6 +434,7 @@ async fn handshake(
                 Capability::Files,
                 Capability::Projects,
                 Capability::WorkGithubRead,
+                Capability::WorkPackageVersionV1,
                 Capability::ResolvePath,
                 Capability::Workspaces,
                 Capability::OperatorWorkspaces,

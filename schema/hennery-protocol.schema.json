@@ -715,7 +715,8 @@
         {
           "enum": [
             "workspaces",
-            "work_github_read"
+            "work_github_read",
+            "work_package_version_v1"
           ],
           "type": "string"
         },
@@ -10203,6 +10204,37 @@
           "required": [
             "kind",
             "numbers"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Fixed read-only verifier, gated separately from ordinary GitHub reads.",
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "package_version",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "head",
+            "expected",
+            "binding"
           ],
           "type": "object"
         },

@@ -1,5 +1,6 @@
 //! Explicit delegation, independent of discovery rules. A fresh operator
 //! authorizes one exact observation. Only operator input enters the ticket.
+pub(crate) mod proof;
 use super::{digest, https, link_ticket, object_ticket, observer_access, provider, valid_text};
 use crate::{
     AppState,
@@ -213,7 +214,14 @@ fn current(tx: &Transaction<'_>, owner: &str, hat: &str, r: &Request) -> Result<
     }
     Ok(())
 }
-async fn observe(s: &AppState, hat: &str, actor: &Authenticated, r: &Request, target: &Target) -> Result<Value> {
+async fn observe(
+    s: &AppState,
+    hat: &str,
+    actor: &Authenticated,
+    r: &Request,
+    target: &Target,
+    check: impl Fn(&Transaction<'_>) -> Result<()>,
+) -> Result<Value> {
     let (repo, number, pull) = match target {
         Target::Github { repo, number, pull } => (repo, *number, *pull),
         Target::Jira { site, key } => {
@@ -233,6 +241,7 @@ async fn observe(s: &AppState, hat: &str, actor: &Authenticated, r: &Request, ta
             let tx = conn.transaction()?;
             guard(&tx, s.store.owner_id(), hat, actor, r)?;
             current(&tx, s.store.owner_id(), hat, r)?;
+            check(&tx)?;
         }
         Some(
             s.hub
@@ -301,7 +310,7 @@ async fn handle(s: &AppState, hat: &str, actor: &Authenticated, r: Request) -> R
             return Ok(t);
         }
     }
-    let facts = observe(s, hat, actor, &r, &target).await.ok();
+    let facts = observe(s, hat, actor, &r, &target, |_| Ok(())).await.ok();
     let mut c = s.store.conn();
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(t) = replay(&tx)? {
