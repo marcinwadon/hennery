@@ -834,6 +834,12 @@ pub(crate) fn observe_only(steward: &str) -> String {
     format!("Observe only. {steward} owns changes to a linked object.")
 }
 
+pub(crate) fn is_github_pull(raw: &str) -> bool {
+    https(raw)
+        .ok()
+        .and_then(|u| provider::object_url(&u))
+        .is_some_and(|(_, _, kind)| kind == "pull")
+}
 pub(crate) fn normalized(raw: &str) -> Result<String> {
     let mut url = https(raw)?;
     url.set_fragment(None);

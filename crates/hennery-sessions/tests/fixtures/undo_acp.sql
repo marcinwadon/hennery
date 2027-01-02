@@ -64,6 +64,7 @@ DROP TABLE native_work_rules;
 DROP TABLE work_stop_verifications;
 DROP TABLE work_agent_receipts;
 DROP TABLE work_session_grants;
+DELETE FROM schema_versions WHERE component='work_feedback';
 DROP TABLE work_attempts;
 DROP TABLE work_runners;
 DROP TABLE work_ticket_notices;

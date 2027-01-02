@@ -168,6 +168,35 @@ open operator turn as import. A repeat with the same key and payload
 returns the original receipt. Use `work_list_attempts` to see the generation
 and whether the attempt was started manually.
 
+### Follow CI, review and transient failures
+
+Select a trusted project, host and agent in **Project rules**. The worker keeps the session's configured access to other repositories. Codex Full Access can reach files, credentials and the network available to that user. Use it only when you trust the agent and the inputs it handles. Work cannot restrict shell commands in this mode. Full Access grants no Work approval, client access, manual GO, merge, deployment or writeback rights. Keep those permissions explicit in the assignment. A linked intake starts paused. Use **Run now** to start it after reviewing the scope and source.
+
+An assigned worker can link a GitHub pull request with `work_link_source`, read `work_current` and call `work_report` with the current ticket version and a new request key. For example, a synthetic worker waiting for CI might report
+
+```json
+{
+  "request_key": "check-42-1",
+  "expected_version": 7,
+  "outcome": "wait",
+  "wait_reason": "ci",
+  "wait_source": "https://github.com/fake/widget/pull/42",
+  "observed_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "note": "Tests are queued. Verify the current head before repairing a failure."
+}
+```
+
+| Reason | Required input | Initial timer |
+|---|---|---|
+| `ci` | Linked GitHub PR URL and observed 40-character lowercase commit ID | 60 seconds |
+| `review` | Same as CI | 5 minutes |
+| `network` | Omit source or use `timer`, omit head | 30 seconds |
+| `provider_limit` | Same as network | 5 minutes |
+
+The timer doubles on each consecutive attempt waiting for the same reason, source and head, up to 30 minutes. Use a later `next_check` in Unix seconds for a known reset time. An existing observation rule can wake a PR wait early on a source change. Linking alone installs no rule. A timer-only wait cannot wake from a source change. Untyped waits still require a future `next_check`. After six consecutive rechecks the next identical wait opens one ordinary question in **Needs you**. A changed condition or an intervening attempt without that feedback starts a new sequence. This limit covers repeated observations. It places no cap on the total cost of the task.
+
+**Start work automatically** allows the queue to dispatch another eligible attempt after a wake. With this setting off, the ticket returns to the queue and needs another **Run now**. An open GO, unresolved effect or unconfirmed stop still blocks dispatch. Pausing stops automatic continuation. **Activity** records the reason, timer and worker-reported head. A successor reads the prior checkpoint, actual runtime and compact `source_snapshot` in `work_current`, checks live feedback, repairs in-scope failures and records fresh evidence. The snapshot describes cached source facts and freshness. A Jira link remains unverified. A reported commit is a hint for the live check. Work does not independently verify CI, review or a repair from this report.
+
 ### Set the runner's model, mode and effort
 
 In **Project rules**, choose the host, agent and folder. Select **Load runtime
@@ -274,7 +303,7 @@ For other systems, a rule can read an HTTPS JSON feed. Use an endpoint reachable
 
 Use Unix seconds for creation time. Include a final revision for a completed object so its ticket can observe the outcome. Set `complete` to false if observations are missing. An `external_owner` string identifies another active steward. When the source releases that steward, use the ticket's handoff control to confirm which ticket should take over. A ticket that links an object owned by another active ticket only observes it until a handoff; an object owned by a done or cancelled ticket passes to the linking ticket automatically, and tickets waiting for such a finished owner resume. Disabling discovery preserves observation of already accepted work. Feeds accept up to 2,000 items within a 2 MiB response. Failed reads leave the previous confirmed observation available and the rule reports a coverage problem.
 
-The runner directory is a shared starting directory. For code changes the worker is instructed to use an isolated checkout and record its branch and path. Set concurrency to one for tools that require exclusive access to a shared resource.
+The runner directory is a shared starting directory. Record each branch and path to help a successor resume. A separate worktree is optional and useful for concurrent edits. Set concurrency to one for tools that require exclusive access to a shared resource.
 
 The collector reconciles execution every five seconds. Source checks are normally scheduled two minutes apart. Concurrent scans, provider rate limits and outages can extend this interval. Use the timestamps and coverage shown on the rule to determine what Hennery has actually observed.
 
@@ -345,4 +374,4 @@ The entire external JSON-RPC request, including its envelope, must fit in 65,536
 3. Deduplicate by `event_id` within the project, process contiguous `sequence` values and ignore older deliveries. Recover gaps from the last acknowledged cursor. On `resync_required` replace the snapshot and restart from its first watermark. Cursors expire after 15 minutes. The project keeps at most 4096 changes. A new subscription starts at the current watermark.
 4. Events are invalidations. Use `ticket_id` or `proposal_id` to refresh an authorised GET. Refresh project summaries on runner or capacity changes. A deleted ticket disappears. A `ready.changed` event asks for a fresh eligibility check. It never authorises execution. An `operation_id` is visible only to the client with the corresponding live command permission.
 
-The feed covers ticket changes, deletion, blocked work, review of completed results, changed prerequisite facts, attempt phases and waits, runner revisions and configuration proposal decisions. It carries no transcripts, checkpoint text, proposal bodies or external credentials. Connection readiness and other transient host evidence still require periodic reads. Existing session events remain separate. This release adds no outbound Work webhook, launch watchdog or automatic retries.
+The feed covers ticket changes, deletion, blocked work, review of completed results, changed prerequisite facts, attempt phases and waits, runner revisions and configuration proposal decisions. It carries no transcripts, checkpoint text, proposal bodies or external credentials. Connection readiness and other transient host evidence still require periodic reads. Existing session events remain separate. This feed adds no outbound Work webhook or launch watchdog. Scheduled worker rechecks run independently of feed delivery.
