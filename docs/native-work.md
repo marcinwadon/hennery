@@ -29,6 +29,26 @@ The worker supplies `observed_head` with `work_report` outcome `done` and eviden
 
 **Activity** records the check as of that attempt. The evidence digest identifies the inputs. A newer push can invalidate that observation. No mergeability or protection guarantee follows from it. Task criteria and provider checks are separate. A worker's own delivery alone never enters **Verified outcomes**. Manual source refresh shows the latest independently observed PR facts without completing a task.
 
+## Review a native project plan
+
+Open **Work → Projects**, choose the exact hat and project and select **Review plan**. Ask the planning conversation for a schema 1 JSON document with stable keys. Paste it into **Plan JSON**, then select **Preview changes**. Keep the document under 64 KiB and at most 128 rows. Exclude credentials and private logs.
+
+```json
+{
+  "schema": 1,
+  "project": "Lab",
+  "tickets": [
+    {"external_key": "SIM", "title": "Build simulator", "milestone": "Offline", "resources": ["simulator"], "criteria": [{"text": "Record test output"}]},
+    {"external_key": "GO", "title": "Inspect the bench", "manual_gate": true, "dependencies": [{"key": "SIM"}]},
+    {"external_key": "DEVICE", "title": "Measure response", "resources": ["device"], "dependencies": [{"key": "GO"}]}
+  ]
+}
+```
+
+Check the destination, prerequisites and milestones. To edit an existing paused task, include its displayed `expected_version` and **all** desired fields for that key. Missing optional fields revert to defaults. Omitting an entire key preserves that ticket. Edited criteria lose their prior evidence. Review the changes, confirm edits and choose **Apply N paused**. Changes apply together. Every affected task stays paused even with automatic start enabled. Review again after ten minutes or if the project changed.
+
+Resource labels describe intended use only. Choose **Run now** separately for eligible tasks. Approve a manual GO in the inbox only after checking its requirements. See [plan review limits and version checks](plans/2027-01-02-work-plan-review.md).
+
 ## My Work and Inbox
 
 Choose **All hats** for an operator overview or restrict the rail to one hat. **Projects** separates equally named projects by hat. Open a project to see completion, milestones, source references and local execution. A linked item keeps its business status outside Work. Check the source timestamp in the ticket before relying on an observation. An unverified link carries no live status. No sprint or remote backlog is loaded by the dashboard.

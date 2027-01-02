@@ -9,6 +9,7 @@ use hennery_proto::{
 use std::{path::Path, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
 
+mod plans;
 mod verification;
 type Probe = (
     hennery_proto::github::WorkGithubRead,
