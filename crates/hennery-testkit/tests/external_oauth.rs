@@ -68,29 +68,7 @@ impl Fixture {
         let body_release = std::sync::Arc::new(tokio::sync::Notify::new());
         let entered = body_entered.clone();
         let release = body_release.clone();
-        let mut router = hennery_sessions::router(state.clone());
-        if work_bridge {
-            use hennery_gateway::{
-                api::GatewayState, key::MasterKey, scope::ProxyStore, session::GatewayMcp, store::GatewayStore,
-            };
-            use std::sync::Arc;
-            let gateway_store = Arc::new(GatewayStore::open(&db).unwrap());
-            gateway_store.set_session_tools(&hat, true).unwrap();
-            let gateway = GatewayState {
-                runtime: Arc::new(hennery_gateway::runtime::Runtime::new(
-                    gateway_store,
-                    Arc::new(ProxyStore::open(&db).unwrap()),
-                    Arc::new(MasterKey::from_bytes([7; 32])),
-                    hennery_kernel::egress::Egress::new(hennery_kernel::egress::Timeouts::DEFAULT).unwrap(),
-                    Arc::new(hennery_gateway::notify::Silent),
-                )),
-                operator: state.operator.clone(),
-            };
-            state
-                .store
-                .set_session_mcp(Arc::new(GatewayMcp::for_collector(&gateway)));
-            router = router.merge(hennery_sessions::builtin::router(state.clone(), gateway));
-        }
+        let router = fixture_router(&state, &db, Some(&hat), work_bridge);
         let router = router.layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let entered = entered.clone();
@@ -1080,3 +1058,32 @@ async fn reduced_consent_requires_a_scope_challenge_without_widening_the_grant()
 
 #[path = "external_oauth/work.rs"]
 mod work;
+
+fn fixture_router(state: &AppState, db: &std::path::Path, setup_hat: Option<&str>, work_bridge: bool) -> axum::Router {
+    let mut router = hennery_sessions::router(state.clone());
+    if work_bridge {
+        use hennery_gateway::{
+            api::GatewayState, key::MasterKey, scope::ProxyStore, session::GatewayMcp, store::GatewayStore,
+        };
+        use std::sync::Arc;
+        let gateway_store = Arc::new(GatewayStore::open(db).unwrap());
+        if let Some(hat) = setup_hat {
+            gateway_store.set_session_tools(hat, true).unwrap();
+        }
+        let gateway = GatewayState {
+            runtime: Arc::new(hennery_gateway::runtime::Runtime::new(
+                gateway_store,
+                Arc::new(ProxyStore::open(db).unwrap()),
+                Arc::new(MasterKey::from_bytes([7; 32])),
+                hennery_kernel::egress::Egress::new(hennery_kernel::egress::Timeouts::DEFAULT).unwrap(),
+                Arc::new(hennery_gateway::notify::Silent),
+            )),
+            operator: state.operator.clone(),
+        };
+        state
+            .store
+            .set_session_mcp(Arc::new(GatewayMcp::for_collector(&gateway)));
+        router = router.merge(hennery_sessions::builtin::router(state.clone(), gateway));
+    }
+    router
+}

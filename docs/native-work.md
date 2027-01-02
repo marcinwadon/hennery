@@ -61,6 +61,14 @@ For manual work choose **Run now** on an eligible ticket. Approve a manual GO in
 
 One project uses its configured checkout serially. Different folders can run together within Work limits. Sessions retain configured permissions, including Full Access and cross-repository access. Resource labels guide the scheduler. They provide no runtime isolation or additional authority for hardware, external changes, merge or deployment. See [reservation and recovery details](plans/2027-01-02-work-autopilot.md).
 
+### Drain Work for maintenance
+
+Open **Work → Work queue** to see queue counts across all hats and projects. Review the counts, confirm and choose **Drain Work**. This prevents new Work launches, including manual and connected-client starts. Other sessions continue. Already issued turns can finish. Reservations awaiting an initial prompt are paused and any associated plan closes. Stop active plans separately to cancel their remaining work.
+
+Wait for **Work drained**. Check any unconfirmed stop on the ticket and verify uncertain effects before continuing. The interlock survives collector restart. Recheck the counts after maintenance. **Resume Work admission** can start queued tasks and eligible tasks in unexpired plans immediately. Review paused tasks separately.
+
+Only versions supporting this interlock can enforce the gate. See the [D4 rollout and rollback checklist](plans/2027-01-02-work-drain.md) before the first upgrade or a downgrade.
+
 ## My Work and Inbox
 
 Choose **All hats** for an operator overview or restrict the rail to one hat. **Projects** separates equally named projects by hat. Open a project to see completion, milestones, source references and local execution. A linked item keeps its business status outside Work. Check the source timestamp in the ticket before relying on an observation. An unverified link carries no live status. No sprint or remote backlog is loaded by the dashboard.

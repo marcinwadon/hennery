@@ -2,6 +2,7 @@
 // request box, search and filters, source chips with counts, then a group
 // per state with a card per ticket. The card's first line is always where
 // the ticket came from.
+import { Maintenance } from './Maintenance'
 import { Autopilot } from './Autopilot'
 import { PlanEditor } from './PlanEditor'
 import { originLabel } from './Origin'
@@ -232,6 +233,7 @@ export default function WorkList({ refreshHat, prompts, coverage, stale, remembe
         <button type="button" aria-pressed={mode === 'projects'} onClick={() => { reset(); setMode('projects') }}>Projects</button>
       </div>
       {coverage}
+      <Maintenance reload={reload} />
       {mode === 'work' && !stale.has(destination.id) && <Link className="btn btn-link btn-sm" to={workLink(destination.id, { view: 'delegate', project: project || 'default' })}>Delegate linked work</Link>}
       {project && mode !== 'projects' && <div className="daily-scope">
         <strong>{projectHat ? hatLabel(projectHat) + ' / ' : ''}{project}</strong>

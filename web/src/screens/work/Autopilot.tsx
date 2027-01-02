@@ -32,6 +32,7 @@ interface Review {
 }
 
 const reasons: Record<string, string> = {
+  work_draining: 'Work admission paused for maintenance.',
   'plan.required': 'Apply a new paused plan before enabling autopilot.',
   'runner.disabled': 'Review the project runner and host. Autopilot requires an enabled runner. Enabling a runner separately can start other queued work.',
   'plan.empty': 'No eligible additions. Use a new plan with criteria and explicit software resource labels.',

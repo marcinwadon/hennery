@@ -184,6 +184,7 @@ pub(crate) fn page(
     LEFT JOIN session_operations o ON o.owner_id=t.owner_id AND o.operation_id=a.session_id
     LEFT JOIN session_attach_evidence e ON e.owner_id=t.owner_id AND e.session_id=a.session_id
     WHERE t.owner_id=?1 AND t.hat_id=?2 AND t.id IN(SELECT value FROM json_each(?3))";
+    let draining = tx.table_exists(None, "work_maintenance")? && super::maintenance::draining(tx, owner)?;
     let as_of = hennery_kernel::secret::unix_now();
     let mut stmt = tx.prepare(sql)?;
     let mut rows = stmt.query(params![owner, hat, keys, as_of])?;
@@ -223,6 +224,16 @@ pub(crate) fn page(
                     "waiting",
                     "budget.exhausted",
                     "Total attempt limit reached. Review before Run now.",
+                )
+            }
+            (state, _, "queue.ready" | "wait.host" | "capacity.project" | "retry.scheduled", _)
+                if draining && facts.status == "queued" =>
+            {
+                (
+                    state,
+                    "waiting",
+                    "maintenance.drain",
+                    "Work admission paused for maintenance.",
                 )
             }
             (state, _, "ticket.paused" | "queue.ready", _) if plans.contains(&row.get::<_, String>(0)?) => (

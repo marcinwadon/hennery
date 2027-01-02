@@ -107,6 +107,31 @@ fn reconciliation_reuses_a_committed_launch_and_recovers_only_a_confirmed_park()
 }
 
 #[test]
+fn reconnect_before_attach_preserves_the_original_unsent_work_reservation() {
+    for sent in [false, true] {
+        let f = Fixture::new();
+        f.assign();
+        let id = f.session();
+        if sent {
+            f.store
+                .conn()
+                .execute("UPDATE session_attach_evidence SET launch_sent=1", [])
+                .unwrap();
+        }
+        f.store.reconcile_host("host", &[]).unwrap();
+        assert_eq!(
+            f.store.find_session(&id).unwrap().unwrap().lifecycle,
+            if sent { "failed" } else { "starting" }
+        );
+        if !sent {
+            f.store.reconcile_work(|_| true).unwrap();
+            assert_eq!(f.ticket().status, "working");
+            assert_eq!(f.count(), 1);
+        }
+    }
+}
+
+#[test]
 fn interrupted_external_effect_blocks_and_old_session_loses_authority() {
     let f = Fixture::new();
     f.assign();

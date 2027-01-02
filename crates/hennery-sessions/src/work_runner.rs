@@ -6,6 +6,7 @@ mod approval;
 mod autopilot;
 pub(crate) mod config;
 mod config_batch;
+pub(crate) mod maintenance;
 pub(crate) mod manual_run;
 pub(crate) mod project_tools;
 pub(crate) mod projection;
@@ -213,6 +214,9 @@ fn tick(state: &AppState) -> Result<Vec<crate::store::SessionRow>> {
             closing.push(s);
         }
     }
+    if maintenance::draining(&store.conn(), store.owner_id())? {
+        return Ok(closing);
+    }
     let mut candidates = {
         let conn = state.store.conn();
         let mut stmt=conn.prepare("SELECT t.hat_id,t.project,t.id,r.host_id FROM work_tickets t JOIN work_runners r ON r.owner_id=t.owner_id AND r.hat_id=t.hat_id AND r.project=t.project
@@ -340,6 +344,9 @@ impl Store {
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         // A paused member enters the queue only within the transaction
         // that creates its actual attempt. A failed admission rolls back both.
+        if maintenance::draining(&tx, self.owner_id())? {
+            return Ok(());
+        }
         let staged = autopilot::stage(self, &tx, hat, project, id, host)?;
         if self.assign_work_in(&tx, hat, project, id, host)?.is_none() && staged {
             return Ok(());
@@ -373,6 +380,9 @@ impl Store {
             )
             .optional()?;
         if !r.enabled && manual.is_none() {
+            return Ok(None);
+        }
+        if maintenance::draining(tx, owner)? {
             return Ok(None);
         }
         let Some(admission) = autopilot::admit(tx, owner, &ticket, &r, manual.is_some())? else {
@@ -535,6 +545,7 @@ impl Store {
         let tx = c.transaction()?;
         let owner = self.owner_id();
         let now = unix_now();
+        maintenance::park_unsent(&tx, self)?;
         autopilot::maintain(self, &tx)?;
         let missing = {
             let mut query=tx.prepare("SELECT t.id,t.hat_id,a.session_id FROM work_attempts a JOIN work_tickets t ON t.owner_id=a.owner_id AND t.id=a.ticket_id
