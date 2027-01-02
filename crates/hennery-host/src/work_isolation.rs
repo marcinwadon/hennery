@@ -89,17 +89,15 @@ pub fn child() -> ExitCode {
     if std::env::vars_os().next().is_none()
         && std::env::args_os().count() == 2
         && linux::confine().is_ok()
-        && compare().is_ok()
+        && compare(std::io::stdin().lock(), std::io::stdout().lock()).is_ok()
     {
         return ExitCode::SUCCESS;
     }
     ExitCode::FAILURE
 }
 
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn compare() -> Result<()> {
-    use std::io::{Read, Write};
-    let mut input = std::io::stdin().lock();
+#[cfg(any(test, all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+fn compare(mut input: impl std::io::Read, mut output: impl std::io::Write) -> Result<()> {
     let mut slot = |max: u32| -> Result<Vec<u8>> {
         let n = u32::from_le_bytes({
             let mut b = [0; 4];
@@ -115,9 +113,7 @@ fn compare() -> Result<()> {
     let package = slot(65536)?;
     let lock = slot(65536)?;
     ensure!(input.read(&mut [0])? == 0);
-    std::io::stdout()
-        .lock()
-        .write_all(&[u8::from(matches_versions(&expected, &package, &lock)?)])?;
+    output.write_all(&[u8::from(matches_versions(&expected, &package, &lock)?)])?;
     Ok(())
 }
 
@@ -277,6 +273,29 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_accepts_only_the_three_bounded_slots() {
+        let mut frame = Vec::new();
+        for input in [
+            "1",
+            r#"{"version":"1"}"#,
+            r#"{"version":"1","packages":{"":{"version":"1"}}}"#,
+        ] {
+            frame.extend_from_slice(&(input.len() as u32).to_le_bytes());
+            frame.extend_from_slice(input.as_bytes());
+        }
+        let mut out = vec![];
+        compare(&frame[..], &mut out).unwrap();
+        frame[4] = b'2';
+        compare(&frame[..], &mut out).unwrap();
+        assert!(compare(&frame[..frame.len() - 1], &mut out).is_err());
+        frame.push(1);
+        assert!(compare(&frame[..], &mut out).is_err());
+        frame[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(compare(&frame[..], &mut out).is_err());
+        assert_eq!(out, [1, 0]);
+    }
+
     #[test]
     fn both_root_versions_are_required() {
         let p = br#"{"version":"1","scripts":{"test":"ignored"}}"#;

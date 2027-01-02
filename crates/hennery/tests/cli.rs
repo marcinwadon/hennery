@@ -4566,41 +4566,29 @@ fn a_secure_loopback_pairing_rejects_join_run_and_up_plaintext_overrides() {
 
 #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[test]
-fn isolated_work_entrypoint_rejects_ambient_credentials_and_extra_inputs() {
+fn isolated_work_entrypoint_rejects_ambient_credentials() {
     use std::process::Stdio;
-    let run = |ambient: bool, extra: bool, version: &str| {
-        // The helper cannot access runtime registries. It must start with
-        // precisely zero environment variables, including HOME and PATH.
-        let mut cmd = hennery();
-        cmd.env_clear()
-            .arg("--internal-work-lock-v1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        if ambient {
-            cmd.env("GH_TOKEN", "synthetic");
-        }
-        let mut child = cmd.spawn().unwrap();
-        let mut bytes = Vec::new();
-        for input in [
-            version,
-            r#"{"version":"1"}"#,
-            r#"{"version":"1","packages":{"":{"version":"1"}}}"#,
-        ] {
-            bytes.extend_from_slice(&(input.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(input.as_bytes());
-        }
-        if extra {
-            bytes.push(1);
-        }
-        let sent = child.stdin.take().unwrap().write_all(&bytes);
-        let result = child.wait_with_output().unwrap();
-        if result.status.success() {
-            sent.unwrap();
-        }
-        (result.status.success(), result.stdout)
-    };
-    assert_eq!(run(false, false, "1"), (true, vec![1]));
-    assert_eq!(run(false, false, "2"), (true, vec![0]));
-    assert_eq!(run(true, false, "1"), (false, vec![]));
-    assert_eq!(run(false, true, "1"), (false, vec![]));
+    // Keep the standard offline launcher. Only the production re-exec
+    // creates a completely empty environment (covered by work-proof.spec).
+    let mut child = hennery()
+        .arg("--internal-work-lock-v1")
+        .env("GH_TOKEN", "synthetic")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut bytes = Vec::new();
+    for input in [
+        "1",
+        r#"{"version":"1"}"#,
+        r#"{"version":"1","packages":{"":{"version":"1"}}}"#,
+    ] {
+        bytes.extend_from_slice(&(input.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(input.as_bytes());
+    }
+    // A refusal before reading the frame may close the pipe immediately.
+    let _ = child.stdin.take().unwrap().write_all(&bytes);
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
 }
