@@ -171,6 +171,15 @@ pub(super) fn invoke(state: &AppState, identity: &ExternalIdentity, name: &str, 
         })?;
         ensure!(ticket.project == scope.project, "not_found");
         ensure!(ticket.version == version, "stale_version");
+        // Linked intake has its own source contract. A native project run
+        // grant supplies no execution authority over those imported origins.
+        ensure!(
+            !tx.table_exists(None, "work_origins")? || !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM work_origins WHERE owner_id=?1 AND hat_id=?2 AND project=?3 AND ticket_id=?4)",
+                params![owner, scope.hat, scope.project, ticket_id], |r| r.get::<_, bool>(0),
+            )?,
+            "work_linked_run_requires_operator"
+        );
         ensure!(state.hub.is_ready(&runner.host_id), "host_offline");
         manual_run::request_in(
             &tx,
