@@ -42,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/hats/{hat}/work/tickets/{id}/go", post(approve_gate))
         .merge(super::config::routes())
+        .route("/api/hats/{hat}/work/origins", post(crate::work_rules::linked::submit))
         .merge(super::daily::routes())
         .merge(super::decisions::routes())
         .merge(crate::work_decision_peers::routes())
@@ -49,11 +50,16 @@ pub fn router(state: AppState) -> Router {
     auth::operator_only(routes, state.operator.clone()).with_state(state)
 }
 
-pub(super) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
+pub(crate) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
     match result {
         Ok(v) => Json(v).into_response(),
         Err(e) => match e.to_string().as_str() {
             "not_found" | "ticket_not_found" => error(StatusCode::NOT_FOUND, "not_found", "No such ticket or project"),
+            "origin_unavailable" => error(
+                StatusCode::BAD_GATEWAY,
+                "origin_unavailable",
+                "Exact GitHub read incomplete. Check the URL and host access.",
+            ),
             "step_up" => auth::step_up_required(),
             "invalid" | "invalid_rule" | "invalid_url" | "invalid_ticket" => {
                 error(StatusCode::BAD_REQUEST, "invalid", "Invalid work request")
@@ -365,7 +371,7 @@ async fn read_execution(State(state): State<AppState>, Path((hat, id)): Path<(St
                 )
             });
         Ok(
-            json!({"enabled":enabled,"runner_revision":runner.as_ref().map(|r| r.revision),"manual_run":manual,"manual_run_blocker":manual_blocker,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"projection":projection,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
+            json!({"origin":crate::work_rules::linked::detail(&tx,state.store.owner_id(),&hat,&id)?,"enabled":enabled,"runner_revision":runner.as_ref().map(|r| r.revision),"manual_run":manual,"manual_run_blocker":manual_blocker,"instructions":state.store.operator_instructions_in(&tx,&hat,&id)?,"previous_answer":previous,"attempts":attempts,"reason":reason,"projection":projection,"runtime_question":runtime_question,"uncertain_effect":uncertain,"stop_verification":stop_verification,"question":(t.status=="blocked").then_some(t.next_action)}),
         )
     })())
 }

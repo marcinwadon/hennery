@@ -16,6 +16,7 @@ import { TicketDetail, TicketDialog } from './Ticket'
 import { ProjectRules, SourceDialog } from './Rules'
 import { useDaily } from './useDaily'
 import { Review } from './Decisions'
+import { Delegate } from './Origin'
 import WorkList from './WorkList'
 import '../../styles/work.css'
 
@@ -107,7 +108,9 @@ function WorkBody({ listHat, hats, hat, params, chooseHat }: { listHat: string; 
       <ProjectRules key={hat.id + '/' + project} hat={hat.id} project={project} rules={rules} projects={unique(tickets.map((t) => t.project))} openRule={params.get('rule')} />
     )
   const dialog =
-    view === 'new' ? (
+    view === 'delegate' ? (
+      <Delegate key={JSON.stringify([hat.id, project])} hat={hat} project={project} open={open} cancel={closeDialog} />
+    ) : view === 'new' ? (
       <TicketDialog key={hat.id + (parent ?? '')} hat={hat.id} parent={parent} project={project} tickets={tickets} saved={open} cancel={closeDialog} />
     ) : view === 'take' ? (
       <SourceDialog rules={rules.data?.rules ?? []} hat={hat.id} project={project} tickets={tickets} target={params.get('target') ?? ''} open={open} cancel={closeDialog} />
