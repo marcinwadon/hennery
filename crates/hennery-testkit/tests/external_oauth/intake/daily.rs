@@ -465,6 +465,43 @@ async fn external_grants_cannot_read_operator_origins_or_authorize_a_source() {
     assert!(exec["origin"]["checked"].is_null());
     assert_eq!(exec["origin"]["latest"]["kind"], "link");
     assert!(exec["origin"]["contract"]["profile"].is_null());
+    assert_eq!(
+        exec["origin"]["verification"]["availability"],
+        "profile.unsupported_source"
+    );
+    let proof = format!("{}/api/hats/{}/work/tickets/{id}/proof", f.base, f.hat);
+    let verify = json!({"project":"A","profile":"github.package_version.v1","expected":"1.0.0",
+        "observer":"host","head":"a".repeat(40),"revision":"b".repeat(64),"version":1,"epoch":1,"previous":0,"request_key":"v1"});
+    for url in [&proof, &format!("{proof}/1/revoke")] {
+        assert_eq!(
+            f.http
+                .post(url)
+                .header("origin", &f.origin)
+                .bearer_auth(&r.token)
+                .json(&verify)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            f.http
+                .post(url)
+                .header("origin", &f.origin)
+                .header(
+                    "cookie",
+                    format!("{}={stale}", hennery_kernel::operator::session_cookie_name(true))
+                )
+                .json(&verify)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+    }
+    assert_eq!(submit(&f, &proof, &verify).await, 409);
     assert_eq!(exec["origin"]["contract"]["effects"], json!([]));
     let result = data(
         f.rpc(
@@ -475,7 +512,7 @@ async fn external_grants_cannot_read_operator_origins_or_authorize_a_source() {
         .await,
     );
     assert_eq!(result["status"], "paused");
-    for secret in ["atlassian", "Private scope", "observer", "contract"] {
+    for secret in ["atlassian", "Private scope", "observer", "contract", "verification"] {
         assert!(!result.to_string().contains(secret));
     }
     body["action"]["scope"] = "changed".into();

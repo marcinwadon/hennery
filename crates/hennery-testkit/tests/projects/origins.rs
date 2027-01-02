@@ -107,6 +107,10 @@ async fn aliases_use_only_exact_reads_and_refresh_never_applies_a_stale_head() {
     assert_eq!(first["attempts"], json!([]));
     assert_eq!(first["origin"]["latest"]["checks"], "SUCCESS");
     assert_eq!(first["origin"]["proof"], "unverified");
+    assert_eq!(
+        first["origin"]["verification"]["availability"],
+        "profile.host_unsupported"
+    );
     assert_eq!(first["origin"]["proof_reason"], "proof.no_attestation");
     let refresh = |epoch: i64, key: &str| {
         json!({"project":"Lab","observer":HOST,"url":t["source"]["url"],"request_key":key,
@@ -203,4 +207,199 @@ async fn issue_read_rechecks_observer_after_socket_reply() {
     let snapshot = get(&c, &path).await.1;
     assert_eq!(snapshot["origin"]["epoch"], 1);
     assert!(!snapshot.to_string().contains("withdrawn"));
+}
+
+async fn proof_reply(host: &mut ScriptedHost) -> (String, Value) {
+    let CollectorFrame::WorkGithubRead {
+        request_id,
+        read:
+            WorkGithubRead::PackageVersion {
+                number,
+                head,
+                expected,
+                binding,
+            },
+        variables,
+    } = host.next().await
+    else {
+        panic!("expected a version probe")
+    };
+    assert_eq!(variables, json!({"o":"fake","r":"widget"}));
+    assert_eq!((number, expected.as_str()), (7, "1.2.3"));
+    assert_eq!(head, "a".repeat(40));
+    (
+        request_id,
+        json!({"binding":binding,"repository":"fake/widget","number":number,"head":head,
+        "base":"b".repeat(40),"tree":"c".repeat(40),"blob":"d".repeat(40),"sha256":"e".repeat(64),"passed":true}),
+    )
+}
+
+#[tokio::test]
+async fn scoped_predicate_is_fenced_at_each_read_and_does_not_complete_or_launch_work() {
+    let c = Collector::start().await;
+    let mut host = ScriptedHost::connect(
+        &c,
+        Capabilities(vec![Capability::WorkGithubRead, Capability::WorkPackageVersionV1]),
+        vec![],
+    )
+    .await;
+    let hat = default_hat(&c);
+    let base = format!("http://{}/api/hats/{hat}/work", c.addr);
+    let http = client(&c);
+    let mut input = delegate("pull", "source");
+    input["action"]["finish"] = "Package version is 1.2.3".into();
+    let create = http.post(format!("{base}/origins")).json(&input);
+    let task = tokio::spawn(async move { create.send().await.unwrap().json::<Value>().await.unwrap() });
+    for _ in 0..2 {
+        reply(&mut host, "scope", "a", AT).await;
+    }
+    let ticket = task.await.unwrap();
+    let id = ticket["id"].as_str().unwrap();
+    let path = format!("/api/hats/{hat}/work/tickets/{id}/execution");
+    let url = format!("{base}/tickets/{id}/proof");
+    let scope = get(&c, &path).await.1;
+    let o = &scope["origin"];
+    assert_eq!(o["verification"]["availability"], "ready", "{o}");
+    assert_eq!(o["verification"]["launch"], false);
+    let request = |previous: i64, key: &str| {
+        json!({"project":"Lab","version":ticket["version"],"epoch":1,
+        "revision":o["latest"]["revision"],"head":o["latest"]["head"],"observer":HOST,"profile":"github.package_version.v1",
+        "expected":"1.2.3","previous":previous,"request_key":key})
+    };
+    let post = |v: Value| {
+        let builder = http.post(&url).json(&v);
+        tokio::spawn(async move {
+            let response = builder.send().await.unwrap();
+            (response.status().as_u16(), response.json::<Value>().await.unwrap())
+        })
+    };
+    let cmd = request(0, "first");
+    for (field, val) in [
+        ("observer", "other"),
+        ("head", "stale"),
+        ("revision", "other"),
+        ("project", "other"),
+        ("profile", "full_access"),
+        ("command", "npm test"),
+        ("credentials", "all"),
+        ("path", "../package.json"),
+    ] {
+        let mut bad = cmd.clone();
+        bad[field] = val.into();
+        assert!([400, 409, 422].contains(&post(bad).await.unwrap().0), "{field}");
+    }
+    let hennery_kernel::hats::HatChange::Done(other) = c.state.hosts.create_hat("Other", None, 0).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        http.post(url.replace(&hat, &other.id))
+            .json(&cmd)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        reqwest::Client::new()
+            .post(&url)
+            .json(&cmd)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        reqwest::Client::new()
+            .post(&url)
+            .header("origin", hennery_testkit::PUBLIC_URL)
+            .json(&cmd)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let pending = post(cmd.clone());
+    let (request_id, result) = proof_reply(&mut host).await;
+    let live = post(cmd.clone()).await.unwrap().1;
+    assert_eq!(live["state"], "proof.running");
+    assert_eq!(post(request(0, "race")).await.unwrap().0, 409);
+    let seq = live["sequence"].as_i64().unwrap();
+    let revoke = format!("{url}/{seq}/revoke");
+    for _ in 0..2 {
+        assert_eq!(http.post(&revoke).json(&json!({})).send().await.unwrap().status(), 200);
+    }
+    host.send(&HostFrame::WorkGithubResult { request_id, result }).await;
+    assert_eq!(pending.await.unwrap().0, 409);
+    assert_eq!(post(cmd.clone()).await.unwrap().1["state"], "proof.revoked");
+
+    let limited = post(request(seq, "limited"));
+    let (request_id, _) = proof_reply(&mut host).await;
+    host.send(&HostFrame::Error {
+        request_id,
+        code: "source_limit".into(),
+        message: "private diagnostics".into(),
+    })
+    .await;
+    let waiting = limited.await.unwrap().1;
+    assert_eq!(waiting["state"], "wait.provider_limit");
+    assert!(!waiting.to_string().contains("private diagnostics"));
+    let invalid = post(request(waiting["sequence"].as_i64().unwrap(), "foreign"));
+    let (request_id, mut result) = proof_reply(&mut host).await;
+    result["head"] = "f".repeat(40).into();
+    host.send(&HostFrame::WorkGithubResult { request_id, result }).await;
+    let refused = invalid.await.unwrap().1;
+    assert_eq!(refused["state"], "profile.checkout_unavailable");
+    assert!(refused.get("evidence").is_none());
+
+    let latest = request(refused["sequence"].as_i64().unwrap(), "verified");
+    let verify = post(latest.clone());
+    let (request_id, result) = proof_reply(&mut host).await;
+    host.send(&HostFrame::WorkGithubResult {
+        request_id,
+        result: result.clone(),
+    })
+    .await;
+    for _ in 0..2 {
+        reply(&mut host, "scope", "a", AT).await;
+    }
+    let proof = verify.await.unwrap().1;
+    assert_eq!(proof["state"], "criterion.passed", "{proof}");
+    assert_eq!(proof["evidence"], result);
+    assert_eq!(post(latest).await.unwrap().1, proof);
+    assert_eq!(post(cmd).await.unwrap().0, 409);
+    let exec = get(&c, &path).await.1;
+    assert_eq!(exec["attempts"], json!([]));
+    assert_eq!(exec["origin"]["verification"], proof);
+    assert_eq!(exec["origin"]["proof"], "unverified");
+    assert_eq!(
+        get(&c, &format!("/api/hats/{hat}/tickets/{id}")).await.1["status"],
+        "paused"
+    );
+    let list = get(&c, &format!("/api/hats/{hat}/tickets?daily=true")).await.1;
+    assert!(!list.to_string().contains(&"e".repeat(64)));
+    assert_eq!(list["tickets"][0]["proof"]["verified"], false);
+
+    let db = rusqlite::Connection::open(c._dir.path().join("hennery.db")).unwrap();
+    db.execute(
+        "UPDATE work_profile_checks SET expires=unixepoch()-1 WHERE ticket_id=?1",
+        [id],
+    )
+    .unwrap();
+    let expired = get(&c, &path).await.1;
+    assert_eq!(expired["origin"]["verification"]["state"], "proof.expired");
+    assert!(expired["origin"]["verification"].get("evidence").is_none());
+    let changed = post(request(proof["sequence"].as_i64().unwrap(), "changed"));
+    let (request_id, result) = proof_reply(&mut host).await;
+    host.send(&HostFrame::WorkGithubResult { request_id, result }).await;
+    for _ in 0..2 {
+        reply(&mut host, "scope", "f", "2026-01-11T01:00:00Z").await;
+    }
+    let stale = changed.await.unwrap().1;
+    assert_eq!(stale["state"], "proof.stale");
+    assert_eq!(stale["availability"], "source.changed");
+    assert!(stale.get("evidence").is_none());
+    assert_eq!(get(&c, &path).await.1["origin"]["latest"]["head"], "f".repeat(40));
 }

@@ -36,6 +36,8 @@ DROP TRIGGER work_plan_purge;
 DROP TABLE work_plan_reviews;
 DELETE FROM schema_versions WHERE component='work_plans';
 DELETE FROM schema_versions WHERE component='work_outcome';
+DROP TABLE work_profile_checks;
+DELETE FROM schema_versions WHERE component='work_profile_checks';
 DROP TABLE work_origins;
 DROP TABLE work_origin_receipts;
 DELETE FROM schema_versions WHERE component='work_origins';

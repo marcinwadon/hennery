@@ -796,7 +796,7 @@ impl Hub {
             Ok(HostFrame::WorkGithubResult { result, .. }) => Ok(result),
             Err(RequestError::Rejected { code, .. }) => match code.as_str() {
                 "busy" => anyhow::bail!("host_github_busy"),
-                "source_limit" | "source_auth" | "source_temporary" => anyhow::bail!(code),
+                "source_limit" | "source_auth" | "source_temporary" | "source_changed" => anyhow::bail!(code),
                 _ => anyhow::bail!("host_github_unavailable"),
             },
             Err(RequestError::Busy) => anyhow::bail!("host_github_busy"),
