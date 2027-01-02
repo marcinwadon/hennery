@@ -21,6 +21,14 @@ Open the **External source** section of a paused GitHub pull request delegated a
 
 The receipt is valid for at most five minutes and never beyond the original observation. A new source read or ticket version invalidates it. If the host or provider is unavailable, check the reason and try again manually after recovery. **Revoke check** invalidates the result, including one still in flight. Reads already sent to the host can finish. A new check requires fresh consent and supersedes the last one.
 
+### Compare the npm lockfile in isolation
+
+On a compatible observation host, **Verify both files in isolation** is a separate choice. This single check reads `package.json` and `package-lock.json` at the observed PR head. Both must be regular root files, at most 64 KiB each. Enter the expected version. The offline checker compares that literal with the manifest version, the lockfile version field and the version of the root package under `packages[""]`. It never runs npm or project code. A match says nothing about dependency integrity, installation, tests or merge readiness.
+
+The broker uses the selected host's GitHub CLI account. The checker receives only two files and the expected version. Inspect both file digests and the command in the receipt. **Revoke check** withdraws authority and requests cancellation of an outstanding isolated read. Expiry and a changed source also prevent a valid result. No check releases a manual GO.
+
+This requires the Linux CLI host on x86-64 or ARM64 with the process isolation self-test passing. An older host, a different platform or unavailable kernel support leaves the isolated action unavailable. The original single-file check remains a separate operator choice. Neither action runs a coding agent.
+
 ## My Work and Inbox
 
 Choose **All hats** for an operator overview or restrict the rail to one hat. **Projects** separates equally named projects by hat. Open a project to see completion, milestones, source references and local execution. A linked item keeps its business status outside Work. Check the source timestamp in the ticket before relying on an observation. An unverified link carries no live status. No sprint or remote backlog is loaded by the dashboard.

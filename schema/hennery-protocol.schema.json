@@ -716,7 +716,8 @@
           "enum": [
             "workspaces",
             "work_github_read",
-            "work_package_version_v1"
+            "work_package_version_v1",
+            "work_isolated_lock_v1"
           ],
           "type": "string"
         },
@@ -1859,6 +1860,23 @@
             "type",
             "request_id",
             "session_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stop an isolated check on the connection that received it.",
+          "properties": {
+            "request_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "cancel_work_check",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id"
           ],
           "type": "object"
         },
@@ -10235,6 +10253,70 @@
             "head",
             "expected",
             "binding"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Final issue/pull revalidation under the isolated broker policy.",
+          "properties": {
+            "expires": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "kind": {
+              "const": "isolated_refresh",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pull": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "pull",
+            "expires"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Fixed two-file check. Requires a separate sandbox capability.",
+          "properties": {
+            "binding": {
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "expires": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "head": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "isolated_lock",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "head",
+            "expected",
+            "binding",
+            "expires"
           ],
           "type": "object"
         },

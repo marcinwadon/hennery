@@ -32,6 +32,7 @@ pub enum Capability {
     Projects,
     WorkGithubRead,
     WorkPackageVersionV1,
+    WorkIsolatedLockV1,
     /// Image content blocks in prompts.
     Images,
     /// Generic prompt files and bounded session artifact reads.
@@ -1243,6 +1244,12 @@ impl CollectorFrame {
     pub fn probe_capability(&self) -> Result<Option<Capability>, NotAProbe> {
         match self {
             Self::WorkGithubRead {
+                read:
+                    crate::github::WorkGithubRead::IsolatedLock { .. }
+                    | crate::github::WorkGithubRead::IsolatedRefresh { .. },
+                ..
+            } => Ok(Some(Capability::WorkIsolatedLockV1)),
+            Self::WorkGithubRead {
                 read: crate::github::WorkGithubRead::PackageVersion { .. },
                 ..
             } => Ok(Some(Capability::WorkPackageVersionV1)),
@@ -1259,6 +1266,7 @@ impl CollectorFrame {
             Self::ReadQuota { .. } => Ok(Some(Capability::QuotaRead)),
             Self::HelloAck { .. }
             | Self::CancelCatalogProbe { .. }
+            | Self::CancelWorkCheck { .. }
             | Self::HelloError { .. }
             | Self::StartSession { .. }
             | Self::ResumeSession { .. }
@@ -1292,6 +1300,7 @@ impl CollectorFrame {
             }
             Self::HelloAck { .. }
             | Self::CancelCatalogProbe { .. }
+            | Self::CancelWorkCheck { .. }
             | Self::HelloError { .. }
             | Self::Steer { .. }
             | Self::Prompt { .. }
@@ -1333,6 +1342,7 @@ impl CollectorFrame {
             | Self::DelegatedAttach { hooks, .. } => hooks.as_ref(),
             Self::HelloAck { .. }
             | Self::CancelCatalogProbe { .. }
+            | Self::CancelWorkCheck { .. }
             | Self::HelloError { .. }
             | Self::Steer { .. }
             | Self::Prompt { .. }
@@ -1619,6 +1629,10 @@ pub enum CollectorFrame {
     CloseSession {
         request_id: String,
         session_id: String,
+    },
+    /// Stop an isolated check on the connection that received it.
+    CancelWorkCheck {
+        request_id: String,
     },
     /// Request a fixed GitHub read with host-local authentication.
     WorkGithubRead {

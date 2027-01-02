@@ -33,6 +33,8 @@ pub mod uplink;
 pub mod usage;
 pub mod walk;
 mod work_github;
+#[doc(hidden)]
+pub mod work_isolation;
 pub mod workspace;
 
 pub use adapter::AgentCommand;

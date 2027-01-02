@@ -274,6 +274,13 @@ async fn scoped_predicate_is_fenced_at_each_read_and_does_not_complete_or_launch
         })
     };
     let cmd = request(0, "first");
+    let mut restricted = cmd.clone();
+    restricted["profile"] = json!("github.npm_lock_version.v1");
+    assert_eq!(
+        o["verification"]["isolated"]["availability"],
+        "profile.isolation_unavailable"
+    );
+    assert_eq!(post(restricted).await.unwrap().0, 409);
     for (field, val) in [
         ("observer", "other"),
         ("head", "stale"),
@@ -402,4 +409,111 @@ async fn scoped_predicate_is_fenced_at_each_read_and_does_not_complete_or_launch
     assert_eq!(stale["availability"], "source.changed");
     assert!(stale.get("evidence").is_none());
     assert_eq!(get(&c, &path).await.1["origin"]["latest"]["head"], "f".repeat(40));
+}
+
+#[tokio::test]
+async fn isolated_check_rejects_downgrade_and_cancels_the_exact_probe_on_expiry() {
+    let c = Collector::start().await;
+    let mut host = ScriptedHost::connect(
+        &c,
+        Capabilities(vec![
+            Capability::WorkGithubRead,
+            Capability::WorkPackageVersionV1,
+            Capability::WorkIsolatedLockV1,
+        ]),
+        vec![],
+    )
+    .await;
+    let hat = default_hat(&c);
+    let base = format!("http://{}/api/hats/{hat}/work", c.addr);
+    let http = client(&c);
+    let create = http.post(format!("{base}/origins")).json(&delegate("pull", "isolated"));
+    let task = tokio::spawn(async move { create.send().await.unwrap().json::<Value>().await.unwrap() });
+    for _ in 0..2 {
+        reply(&mut host, "scope", "a", AT).await;
+    }
+    let ticket = task.await.unwrap();
+    let id = ticket["id"].as_str().unwrap();
+    let path = format!("/api/hats/{hat}/work/tickets/{id}/execution");
+    let url = format!("{base}/tickets/{id}/proof");
+    let o = get(&c, &path).await.1["origin"].clone();
+    assert_eq!(o["verification"]["isolated"]["availability"], "ready");
+    let mut cmd = json!({"project":"Lab","version":ticket["version"],"epoch":1,
+        "revision":o["latest"]["revision"],"head":o["latest"]["head"],"observer":HOST,"profile":"github.npm_lock_version.v1",
+        "expected":"1.2.3","previous":0,"request_key":"check"});
+    for (field, val) in [
+        ("command", "npm test"),
+        ("host", "alternate"),
+        ("credential", "all"),
+        ("network", "allow"),
+        ("path", "/tmp"),
+        ("observer", "other"),
+        ("head", &"c".repeat(40)),
+    ] {
+        let mut bad = cmd.clone();
+        bad[field] = json!(val);
+        assert!(matches!(
+            http.post(&url).json(&bad).send().await.unwrap().status().as_u16(),
+            400 | 409 | 422
+        ));
+    }
+    let db = rusqlite::Connection::open(c._dir.path().join("hennery.db")).unwrap();
+    for index in 0..3 {
+        cmd["request_key"] = json!(format!("check-{index}"));
+        let send = http.post(&url).json(&cmd);
+        let pending = tokio::spawn(async move { send.send().await.unwrap() });
+        let CollectorFrame::WorkGithubRead {
+            request_id,
+            read:
+                WorkGithubRead::IsolatedLock {
+                    binding,
+                    head,
+                    number,
+                    expected,
+                    expires,
+                },
+            variables,
+        } = host.next().await
+        else {
+            panic!("expected isolated probe")
+        };
+        let running = get(&c, &path).await.1["origin"]["verification"].clone();
+        assert_eq!(running["binding"], binding);
+        assert_eq!(running["expires"], expires);
+        assert_eq!(running["state"], "proof.running");
+        assert_eq!(variables, json!({"o":"fake","r":"widget"}));
+        assert_eq!(expected, "1.2.3");
+        cmd["previous"] = running["sequence"].clone();
+        let mut result = json!({"binding":binding,"repository":"fake/widget","number":number,"head":head,
+            "base":"b".repeat(40),"tree":"c".repeat(40),"blob":"d".repeat(40),"sha256":"e".repeat(64),"passed":true});
+        if index == 2 {
+            db.execute(
+                "UPDATE work_profile_checks SET expires=unixepoch()-1 WHERE ticket_id=?1",
+                [id],
+            )
+            .unwrap();
+            let cancel = tokio::time::timeout(Duration::from_secs(5), host.next()).await.unwrap();
+            assert_eq!(
+                cancel,
+                CollectorFrame::CancelWorkCheck {
+                    request_id: request_id.clone()
+                }
+            );
+            assert_eq!(pending.await.unwrap().status(), 409);
+            host.send(&HostFrame::WorkGithubResult { request_id, result }).await;
+            let exec = get(&c, &path).await.1;
+            assert_eq!(exec["attempts"], json!([]));
+            assert_eq!(exec["origin"]["verification"]["state"], "proof.expired");
+            assert!(exec["origin"]["verification"].get("evidence").is_none());
+            break;
+        }
+        if index == 1 {
+            result["isolated"] =
+                json!({"command":"unapproved","lock_blob":"e".repeat(40),"lock_sha256":"a".repeat(64)});
+        }
+        host.send(&HostFrame::WorkGithubResult { request_id, result }).await;
+        let denied = pending.await.unwrap().json::<Value>().await.unwrap();
+        assert_eq!(denied["state"], "profile.checkout_unavailable");
+        assert!(denied.get("evidence").is_none());
+    }
 }

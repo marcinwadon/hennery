@@ -112,7 +112,8 @@ const messages: Record<string, string> = {
   'source.ownership': 'Check source ownership before proceeding.',
   'profile.host_unsupported': 'Host lacks the package version verifier.',
   'profile.observer_unavailable': 'The authorised observer is unavailable.',
-  'profile.checkout_unavailable': 'Could not verify a regular package.json at this head.',
+  'profile.isolation_unavailable': 'Isolated lockfile check unavailable on this host.',
+  'profile.checkout_unavailable': 'Could not verify the required files at this head.',
   'profile.provider_denied': 'The provider denied this read.',
   'proof.running': 'Checking the pinned file…',
   'wait.provider_limit': 'Provider limit reached. Retry after reset.',
@@ -134,16 +135,30 @@ function PackageProof({ o, ticket, reload, host }: { o: Origin; ticket: Ticket; 
   const availability = o.expires && now >= o.expires * 1000 ? 'wait.source_refresh' : v.availability
   const state = v.state !== 'proof.revoked' && v.expires && now >= v.expires * 1000 ? 'proof.expired' : v.state
   const ready = availability === 'ready' && v.name === 'github.package_version.v1' && v.criterion === 'root.package_json.version' && v.launch === false && host
+  const isolated = v.isolated?.name === 'github.npm_lock_version.v1' && v.isolated.command === 'npm.lock_version.v1' &&
+    v.isolated.availability === 'ready' && v.isolated.launch === false
+  const disabled = check.busy || revoke.busy || !/^[a-zA-Z0-9.+-]{1,96}$/.test(expected)
+  async function submit(profile: string) {
+    await check.send('POST', path, {
+      profile, expected, project: ticket.project, version: ticket.version, epoch: o.epoch,
+      observer: o.observer, revision: o.latest.revision, head: o.latest.head, previous: v.sequence,
+    })
+    reload()
+  }
   const evidence = ready && (state === 'criterion.passed' || state === 'criterion.failed') ? v.evidence : null
   return <section className="daily-facts wk-proof" aria-label="Package version check">
     <strong>Package version check</strong>
     {availability !== 'ready' && <span>{messages[availability] ?? availability}</span>}
-    {state && <span role="status">{messages[state] ?? state} · {v.expected}</span>}
+    {state && <span role="status">{v.checked_profile === 'github.npm_lock_version.v1' ? 'Isolated manifest and lockfile · ' : ''}{messages[state] ?? state} · {v.expected}</span>}
     {evidence && <details>
       <summary>Inspect proof</summary>
       <p>Check {v.sequence} · {evidence.repository} #{evidence.number} · {when(v.finished!)}</p>
       <p>Head {evidence.head}</p><p>Base {evidence.base}</p>
       <p>Tree {evidence.tree}</p><p>Blob {evidence.blob}</p><p>SHA-256 {evidence.sha256}</p>
+      {evidence.isolated && <>
+        <p>Command {evidence.isolated.command}</p>
+        <p>Lock blob {evidence.isolated.lock_blob}</p><p>Lock SHA-256 {evidence.isolated.lock_sha256}</p>
+      </>}
       <p>Binding {v.binding}</p>
     </details>}
     {v.sequence > 0 && state !== 'proof.revoked' && state !== 'proof.expired' && <>
@@ -157,13 +172,11 @@ function PackageProof({ o, ticket, reload, host }: { o: Origin; ticket: Ticket; 
       <p>Task outcome · {o.contract.finish}</p>
       <p>Allow {host} to read the PR and compare only the root package.json version once at this head. No scripts, agent or writes. A new check replaces the last result.</p>
       <Input label="Expected package version" value={expected} disabled={check.busy} onChange={event => setExpected(event.target.value)} />
-      <Button small disabled={check.busy || revoke.busy || !/^[a-zA-Z0-9.+-]{1,96}$/.test(expected)} onClick={async () => {
-        await check.send('POST', path, {
-          profile: v.name, expected, project: ticket.project, version: ticket.version, epoch: o.epoch,
-          observer: o.observer, revision: o.latest.revision, head: o.latest.head, previous: v.sequence,
-        })
-        reload()
-      }}>Verify package version once</Button>
+      <Button small disabled={disabled} onClick={() => submit(v.name)}>Verify package version once</Button>
+      {isolated ? <>
+        <p>Alternatively, allow {host} to read both package.json and package-lock.json at this head. A separate offline process compares the manifest and both lockfile root versions. No package scripts or agent.</p>
+        <Button small disabled={disabled} onClick={() => submit('github.npm_lock_version.v1')}>Verify both files in isolation</Button>
+      </> : v.isolated && <span>{messages['profile.isolation_unavailable']}</span>}
     </>}
     {(check.error || revoke.error) && <p role="alert">{check.error || revoke.error}</p>}
   </section>

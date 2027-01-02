@@ -419,6 +419,8 @@ pub struct Probes {
     pub(crate) quota: crate::quota_read::QuotaReads,
     lists: Arc<Semaphore>,
     browses: Arc<Semaphore>,
+    // Separate cancellation namespace, shared bounded lease implementation.
+    pub(crate) checks: crate::delegation::CatalogProbes,
     pub(crate) github_admissions: Arc<Semaphore>,
     pub(crate) github_reads: Arc<Semaphore>,
     resolves: Arc<Semaphore>,
@@ -471,6 +473,7 @@ impl Probes {
             quota: crate::quota_read::QuotaReads::default(),
             lists: Arc::new(Semaphore::new(lists)),
             browses: Arc::new(Semaphore::new(browses)),
+            checks: crate::delegation::CatalogProbes::default(),
             github_admissions: Arc::new(Semaphore::new(8)),
             github_reads: Arc::new(Semaphore::new(4)),
             resolves: Arc::new(Semaphore::new(MAX_RESOLVES)),

@@ -34,6 +34,24 @@ pub enum WorkGithubRead {
         expected: String,
         binding: String,
     },
+    /// Final issue/pull revalidation under the isolated broker policy.
+    IsolatedRefresh {
+        #[ts(type = "number")]
+        number: u64,
+        pull: bool,
+        #[ts(type = "number")]
+        expires: i64,
+    },
+    /// Fixed two-file check. Requires a separate sandbox capability.
+    IsolatedLock {
+        #[ts(type = "number")]
+        number: u64,
+        head: String,
+        expected: String,
+        binding: String,
+        #[ts(type = "number")]
+        expires: i64,
+    },
     Issue {
         #[ts(type = "number")]
         number: u64,
@@ -60,7 +78,7 @@ impl WorkGithubRead {
     /// Issue reads use the REST issue endpoint.
     pub fn query(&self) -> String {
         match self {
-            Self::Issue { .. } | Self::PackageVersion { .. } => String::new(),
+            Self::Issue { .. } | Self::PackageVersion { .. } | Self::IsolatedLock { .. } | Self::IsolatedRefresh { .. } => String::new(),
             Self::Pull { .. } => format!("query($o:String!,$r:String!,$n:Int!){{repository(owner:$o,name:$r){{pullRequest(number:$n){{{DETAIL}}}}}}}"),
             Self::Threads { .. } => "query($o:String!,$r:String!,$n:Int!,$c:String!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id updatedAt}}} pageInfo{hasNextPage endCursor}}}}}".into(),
             Self::Open { inventory } | Self::Closed { inventory } => {
