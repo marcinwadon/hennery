@@ -368,14 +368,6 @@ fn active_projects_in(tx: &Transaction<'_>, owner: &str, c: &SessionToolContext,
     Ok(json!({"projects":projects,"truncated":truncated}))
 }
 
-pub(crate) fn available(store: &Store, identity: &SessionIdentity) -> Result<bool> {
-    let mut conn = store.conn();
-    let tx = conn.transaction()?;
-    let c = crate::work_runner::config::access(&tx, store, identity, false)?;
-    let projects = active_projects_in(&tx, store.owner_id(), &c, unix_now())?;
-    Ok(projects["projects"].as_array().is_some_and(|p| !p.is_empty()))
-}
-
 fn require_native_turn(tx: &Transaction<'_>, owner: &str, session: &str) -> Result<()> {
     // A client or another session can steer an open turn. The durable steering
     // event precedes host delivery and survives dismissal of the operation.
