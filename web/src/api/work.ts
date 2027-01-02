@@ -40,7 +40,42 @@ export interface WorkProjection {
   ticket_version: number
 }
 
+interface SourceFacts {
+  provider: 'github' | 'jira'
+  kind: 'link' | 'issue' | 'pull'
+  revision?: string
+  state?: string
+  head?: string | null
+  checks?: string | null
+}
+export interface OriginSummary {
+  latest: SourceFacts
+  epoch: number
+  checked: number | null
+  attempted: number | null
+  expires: number | null
+  problem: string | null
+  changes: string[]
+  proof: 'unverified'
+  proof_reason: 'source.unverified' | 'source.stale' | 'source.changed' | 'proof.no_attestation'
+}
+type Observation = SourceFacts & {
+  url: string
+  identity: string
+  title?: string
+  body?: string
+  assigned?: string[]
+  review?: string | null
+}
+export interface Origin extends OriginSummary {
+  observer: string | null
+  latest: Observation
+  baseline: Observation
+  contract: { title: string; scope: string; finish: string; head?: string | null; revision?: string | null }
+}
+
 export interface Ticket extends TicketFields {
+  origin?: OriginSummary
   projection?: WorkProjection
   id: string
   hat_id: string
@@ -81,6 +116,7 @@ export interface OperatorInstruction {
   text: string
 }
 export interface Execution {
+  origin?: Origin | null
   projection?: WorkProjection
   /** The operator's direction the next round follows: the latest replacement and later additions. */
   instructions?: OperatorInstruction[]

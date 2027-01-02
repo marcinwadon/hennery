@@ -1,6 +1,7 @@
 //! Operator-defined source discovery. Network reads are outside the writer
 //! transaction. Each result is applied only to the same live rule revision.
 mod handoff;
+pub(crate) mod linked;
 mod provider;
 mod reconcile;
 #[cfg(test)]

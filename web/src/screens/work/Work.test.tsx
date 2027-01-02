@@ -1013,3 +1013,45 @@ it('opens the full stopped-worker question without a transcript and submits only
   ])
   expect(server.sent.some(r => r.path.includes('/transcript'))).toBe(false)
 })
+
+it('requires explicit observer selection for each GitHub target and shows changed facts without applying them', async () => {
+  const url = 'https://github.com/fake/widget/pull/7'
+  const facts = { url, provider: 'github', state: 'open', kind: 'pull', head: 'a'.repeat(40), body: 'old requirements' }
+  const server = open('view=delegate', {
+    'GET /api/hosts': json(200, [host({ capabilities: ['work_github_read'] }),
+      host({ name: 'Lab observer', host_id: 'pair', default_hat_id: 'hat-b', capabilities: ['work_github_read'] })]),
+    ['POST ' + base + '/work/origins']: json(200, ticket),
+    ['GET ' + base + '/work/tickets/ticket-1/execution']: json(200, { enabled: false, attempts: [], origin: {
+      observer: 'pair', checked: 1, attempted: 2, expires: 901, epoch: 3, changes: ['body', 'head'],
+      baseline: facts, latest: { ...facts, head: 'b'.repeat(40), body: 'new requirements', checks: 'SUCCESS' },
+      contract: { title: 'Test', scope: 'Local only', finish: 'Tests pass' },
+    } }),
+  })
+  const input = await screen.findByLabelText('Issue or pull request URL')
+  await userEvent.type(input, url)
+  const select = screen.getByLabelText('Read once with GitHub CLI')
+  expect(within(select).queryByText('laptop')).toBeNull()
+  const button = screen.getByRole('button', { name: 'Read once and delegate' })
+  expect(button).toBeDisabled()
+  await userEvent.selectOptions(select, 'pair')
+  await userEvent.type(input, '8')
+  expect(button).toBeDisabled()
+  await userEvent.type(input, '{Backspace}')
+  await userEvent.selectOptions(select, 'pair')
+  await userEvent.type(screen.getByLabelText('Local task'), 'Test')
+  await userEvent.type(screen.getByLabelText('Scope of work'), 'Local only')
+  await userEvent.type(screen.getByLabelText('Done when'), 'Tests pass')
+  await userEvent.click(button)
+  const panel = await screen.findByRole('region', { name: 'External source' })
+  expect(panel).toHaveTextContent('GitHub · open · stale')
+  expect(panel).toHaveTextContent('Review changes to body, head')
+  await userEvent.click(within(panel).getByText('Compare source and local scope'))
+  expect(panel).toHaveTextContent('old requirements')
+  expect(panel).toHaveTextContent('new requirements')
+  expect(panel).toHaveTextContent('Local proof is unverified')
+  await userEvent.click(within(panel).getByRole('button', { name: 'Read once via Lab observer' }))
+  await waitFor(() => expect(server.sent.filter(r => r.method === 'POST' && r.path.endsWith('/origins')).map(r => r.body)).toEqual([
+    expect.objectContaining({ url, observer: 'pair', action: { kind: 'delegate', title: 'Test', scope: 'Local only', finish: 'Tests pass' } }),
+    expect.objectContaining({ url, observer: 'pair', action: { kind: 'refresh', ticket_id: ticket.id, epoch: 3 } }),
+  ]))
+})

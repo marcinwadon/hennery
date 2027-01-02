@@ -35,6 +35,7 @@ fn pulse(tx: &Transaction<'_>, s: &AppState, hat: &str) -> Result<String> {
     let mut q=tx.prepare("SELECT json_array('t',t.id,t.version,t.reviewed_version,a.generation,a.phase,a.effect_pending,a.next_check,a.runtime_pending,a.retry_after),NULL
         FROM work_tickets t LEFT JOIN work_attempts a ON a.owner_id=t.owner_id AND a.ticket_id=t.id AND a.generation=(SELECT max(generation) FROM work_attempts WHERE owner_id=?1 AND ticket_id=t.id)
         WHERE t.owner_id=?1 AND t.hat_id=?2
+        UNION ALL SELECT json_array('o',ticket_id,epoch),NULL FROM work_origins WHERE owner_id=?1 AND hat_id=?2
         UNION ALL SELECT json_array('r',project,revision),host_id FROM work_runners WHERE owner_id=?1 AND hat_id=?2
         UNION ALL SELECT json_array('e',project,max(seq)),NULL FROM work_changes WHERE owner_id=?1 AND hat_id=?2 GROUP BY project
         UNION ALL SELECT json_array('c',p.id),NULL FROM work_config_proposals p JOIN sessions s ON p.owner_id=s.owner_id AND s.id=p.session_id AND s.hat_id=p.hat_id AND s.lifecycle<>'deleted' WHERE p.owner_id=?1 AND p.hat_id=?2 AND p.status='pending'
@@ -110,6 +111,13 @@ pub(crate) fn summary(s: &AppState, hat: &str, after: &str, limit: usize) -> Res
             out["pulse"] = pulse(&tx, s, hat)?.into();
             out["inbox"] = inbox(&tx, s.store.owner_id(), hat, "")?;
         }
+        let mut origins = crate::work_rules::linked::page(
+            &tx,
+            s.store.owner_id(),
+            hat,
+            &page.tickets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            false,
+        )?;
         let mut summaries = Vec::new();
         for t in &mut page.tickets {
             let count = t.criteria.len();
@@ -130,8 +138,12 @@ pub(crate) fn summary(s: &AppState, hat: &str, after: &str, limit: usize) -> Res
             t.description.clear();
             t.original_request.clear();
             t.next_action = t.next_action.chars().take(240).collect();
-            let mut item = serde_json::to_value(t)?;
-            item["proof"] = json!({"total":count,"recorded":proof,"verified":recorded});
+            let mut item = serde_json::to_value(&*t)?;
+            let origin = origins.remove(&t.id);
+            item["proof"] = json!({"total":count,"recorded":proof,"verified":recorded && origin.is_none()});
+            if let Some(value) = origin {
+                item["origin"] = value;
+            }
             summaries.push(item);
         }
         out["tickets"] = summaries.into();

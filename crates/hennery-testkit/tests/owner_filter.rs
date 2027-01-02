@@ -76,6 +76,11 @@ const SOURCES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
+        "hennery-sessions/src/work_rules/linked.rs",
+        include_str!("../../hennery-sessions/src/work_rules/linked.rs"),
+        10,
+    ),
+    (
         "hennery-sessions/src/work_rules/reconcile.rs",
         include_str!("../../hennery-sessions/src/work_rules/reconcile.rs"),
         1,
