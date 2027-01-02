@@ -13,6 +13,10 @@ pub(crate) use api::require_fresh;
 pub use api::router;
 pub(crate) use tools::{context, discovery, execute};
 
+// Operator reads and reviews are separate from the session tool catalogue.
+pub(crate) mod daily;
+mod decisions;
+
 use crate::{
     AppState,
     store::Store,

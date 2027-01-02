@@ -258,3 +258,23 @@
   .tk-fil button, .wk-menu button, .wk-check { min-height:44px; }
   .tk-fil button { padding:0 12px; }
 }
+
+/* Daily operator views share the page scroll, including on narrow screens. */
+.daily-nav { display:flex; flex-wrap:wrap; gap:4px; padding:4px; border-radius:12px; background:var(--hn-surface); border:1px solid var(--hn-line); }
+.daily-nav button { flex:1 1 auto; background:none; border:none; font:500 14px/20px var(--font-display); color:var(--hn-fg-2); padding:10px 6px; border-radius:8px; cursor:pointer; }
+.daily-nav button[aria-pressed=true] { color:var(--hn-fg-1); background:var(--hn-accent-wash); box-shadow:inset 0 0 0 1px var(--hn-accent); }
+.daily-nav b { font-variant-numeric:tabular-nums; }
+.daily-project { text-align:left; cursor:pointer; }
+.daily-project strong, .daily-scope strong { font:500 15px/21px var(--font-display); color:var(--hn-fg-1); }
+.daily-scope, .daily-facts, .wk-review-panel { display:flex; flex-direction:column; gap:10px; align-items:flex-start; min-width:0; overflow-wrap:anywhere; }
+.daily-scope, .daily-facts { padding:14px; border:1px solid var(--hn-line); border-radius:12px; font:400 14px/20px var(--font-body); }
+.wk-review-panel { gap:16px; }
+.wk-review-panel .field, .wk-compare { width:100%; min-width:0; }
+.wk-compare { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; box-sizing:border-box; }
+.wk-compare > div, .wk-compare dd { min-width:0; overflow-wrap:anywhere; }
+.wk-pane .tk, .wk-pane .tk-meta > *, .wk-detail .ui-label { overflow-wrap:anywhere; max-width:100%; white-space:normal; }
+.wk-mobile-list, .wk-pane-page { min-width:0; }
+@media (max-width:767px) {
+  .daily-nav button { min-height:44px; }
+  .wk-pane-page .wk-top-actions, .wk-actions, .wk-page .ui-tabs { flex-wrap:wrap; }
+}

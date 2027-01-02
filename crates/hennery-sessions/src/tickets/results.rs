@@ -39,6 +39,24 @@ pub struct Delivery {
     pub check: Option<ResultCheck>,
 }
 
+impl Delivery {
+    /// A summary can attest to the recorded proof, never to current artifact
+    /// availability. The result panel performs that separate access check.
+    pub(crate) fn recorded_for(&self, ticket: &Ticket, now: i64) -> bool {
+        self.result == ticket.result
+            && self.criteria == ticket.criteria
+            && !self.result.trim().is_empty()
+            && self.check.as_ref().is_none_or(|check| {
+                matches!(check.state, Reported::Available) && check.expires_at.is_none_or(|at| at > now)
+            })
+            && self.targets.iter().all(|target| match reference(target) {
+                Reference::External(url) => self.check.is_some() || self.observations.iter().any(|o| o.url == url),
+                Reference::Artifact { .. } | Reference::Local => false,
+                Reference::Text => true,
+            })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResultObservation {
     pub url: String,
