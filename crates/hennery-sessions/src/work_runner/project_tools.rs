@@ -104,39 +104,39 @@ struct Import {
     tickets: Vec<ManifestTicket>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum InitialStatus {
+pub(super) enum InitialStatus {
     #[default]
     Paused,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManifestTicket {
-    external_key: String,
-    title: String,
+    pub(super) external_key: String,
+    pub(super) title: String,
     #[serde(default)]
-    description: String,
+    pub(super) description: String,
     #[serde(default)]
-    criteria: Vec<ManifestCriterion>,
+    pub(super) criteria: Vec<ManifestCriterion>,
     #[serde(default)]
-    status: InitialStatus,
+    pub(super) status: InitialStatus,
     #[serde(default)]
-    manual_gate: bool,
+    pub(super) manual_gate: bool,
     #[serde(default)]
-    dependencies: Vec<Reference>,
+    pub(super) dependencies: Vec<Reference>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ManifestCriterion {
-    text: String,
+pub(super) struct ManifestCriterion {
+    pub(super) text: String,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
-enum Reference {
+pub(super) enum Reference {
     Key(String),
     Id(String),
 }
@@ -171,7 +171,7 @@ struct RunTicket {
     request_key: String,
 }
 
-fn bounded(value: &str, max: usize) -> bool {
+pub(super) fn bounded(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.contains('\0')
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn execute(store: &Store, identity: &SessionIdentity, name: &str, arg
     Ok(result)
 }
 
-fn digest(value: &impl Serialize) -> Result<String> {
+pub(super) fn digest(value: &impl Serialize) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(value)?)))
 }
 
@@ -288,37 +288,8 @@ impl Project<'_> {
     }
 }
 
-// Authentication, operator turn validation and external command receipts
-// remain at the respective boundaries. Both paths share the same graph.
-pub(crate) struct Intake<'a> {
-    pub hat: &'a str,
-    pub project: &'a str,
-    pub actor: &'a str,
-    pub original: String,
-    pub tickets: Vec<ManifestTicket>,
-    pub session_key: Option<String>,
-}
-
-pub(crate) fn import(tx: &Transaction<'_>, store: &Store, intake: Intake<'_>) -> Result<Value> {
-    let Intake {
-        hat,
-        project,
-        actor,
-        original,
-        tickets,
-        session_key: request_key,
-    } = intake;
-    let owner = store.owner_id();
-    ensure!(
-        request_key.as_ref().is_none_or(|key| bounded(key, 160)) && (1..=MAX_TICKETS).contains(&tickets.len()),
-        "work_import_manifest"
-    );
-    let project = Project {
-        tx,
-        owner,
-        hat,
-        key: project,
-    };
+pub(super) fn normalize(tickets: Vec<ManifestTicket>) -> Result<BTreeMap<String, ManifestTicket>> {
+    ensure!((1..=MAX_TICKETS).contains(&tickets.len()), "work_import_manifest");
     let mut manifest = BTreeMap::new();
     for mut item in tickets {
         ensure!(
@@ -340,6 +311,50 @@ pub(crate) fn import(tx: &Transaction<'_>, store: &Store, intake: Intake<'_>) ->
             "work_import_duplicate"
         );
     }
+    Ok(manifest)
+}
+
+// Authentication, operator turn validation and external command receipts
+// remain at the respective boundaries. Both paths share the same graph.
+pub(crate) struct Intake<'a> {
+    pub hat: &'a str,
+    pub project: &'a str,
+    pub actor: &'a str,
+    pub original: String,
+    pub tickets: Vec<ManifestTicket>,
+    pub session_key: Option<String>,
+}
+
+pub(crate) fn import(tx: &Transaction<'_>, store: &Store, intake: Intake<'_>) -> Result<Value> {
+    import_plan(tx, store, intake, &BTreeMap::new())
+}
+
+pub(super) fn import_plan(
+    tx: &Transaction<'_>,
+    store: &Store,
+    intake: Intake<'_>,
+    metadata: &BTreeMap<String, super::plans::Metadata>,
+) -> Result<Value> {
+    let Intake {
+        hat,
+        project,
+        actor,
+        original,
+        tickets,
+        session_key: request_key,
+    } = intake;
+    let owner = store.owner_id();
+    ensure!(
+        request_key.as_ref().is_none_or(|key| bounded(key, 160)) && (1..=MAX_TICKETS).contains(&tickets.len()),
+        "work_import_manifest"
+    );
+    let project = Project {
+        tx,
+        owner,
+        hat,
+        key: project,
+    };
+    let manifest = normalize(tickets)?;
     let batch_digest = digest(&manifest)?;
     let prior: Option<String> = tx
         .query_row(
@@ -405,12 +420,16 @@ pub(crate) fn import(tx: &Transaction<'_>, store: &Store, intake: Intake<'_>) ->
                 Reference::Key(key) => ids.get(&key).cloned().context("work_import_dependency"),
             })
             .collect::<Result<Vec<_>>>()?;
-        let create: CreateTicket = serde_json::from_value(json!({
+        let mut create: CreateTicket = serde_json::from_value(json!({
             "request_key": uuid::Uuid::now_v7().to_string(), "project":project.key,
             "title": item.title, "description": item.description, "original_request":original,
             "criteria":item.criteria.into_iter().map(|criterion| Criterion { text: criterion.text, evidence: None }).collect::<Vec<_>>(),
             "dependencies":dependencies,
         }))?;
+        if let Some(extra) = metadata.get(&key) {
+            create.milestone.clone_from(&extra.milestone);
+            create.plan_resources.clone_from(&extra.resources);
+        }
         let ticket = store.create_paused_ticket_in(tx, project.hat, actor, &create, item.manual_gate)?;
         tx.execute("INSERT INTO work_import_keys(owner_id,hat_id,project,external_key,ticket_id,digest) VALUES(?1,?2,?3,?4,?5,?6)",
             params![owner, project.hat, project.key, key, ticket.id, hash])?;

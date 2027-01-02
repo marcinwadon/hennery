@@ -18,6 +18,7 @@ pub(crate) use tools::{context, discovery, execute};
 // Operator reads and reviews are separate from the session tool catalogue.
 pub(crate) mod daily;
 mod decisions;
+mod plans;
 
 use crate::{
     AppState,

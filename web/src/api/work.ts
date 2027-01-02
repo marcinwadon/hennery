@@ -19,6 +19,7 @@ export interface TicketFields {
   steps: Step[]
   priority: number
   milestone: string | null
+  plan_resources?: string[]
   labels: string[]
   dependencies: string[]
   parent_id: string | null
