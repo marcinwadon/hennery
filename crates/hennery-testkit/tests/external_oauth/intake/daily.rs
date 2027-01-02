@@ -392,3 +392,95 @@ async fn paused_import_after_operator_start_has_a_reviewable_v4_question_even_af
     assert_eq!((next.version, next.status.as_str()), (5, "queued"));
     assert!(next.authority.is_empty());
 }
+
+#[tokio::test]
+async fn external_grants_cannot_read_operator_origins_or_authorize_a_source() {
+    let f = Fixture::new(None).await;
+    runner(&f, "A", true);
+    let r = Reader::new(&f).await;
+    let project = r.grant(&f, 0, &["intake", "events"]).await;
+    let path = format!("{}/api/hats/{}/work/origins", f.base, f.hat);
+    let mut body = json!({"project":"A","url":"https://fixture.atlassian.net/browse/lab-22","request_key":"delegate",
+        "action":{"kind":"delegate","title":"Synthetic task","scope":"Private scope","finish":"Fixture passes"}});
+    assert_eq!(
+        reqwest::Client::new()
+            .post(&path)
+            .header("origin", &f.origin)
+            .bearer_auth(&r.token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    for url in [
+        "http://fixture.atlassian.net/browse/LAB-22",
+        "https://github.com/fake/widget/issues/7",
+        "https://fixture.atlassian.net/browse/A-1?token=redacted",
+        "https://github.com.example.org/fake/widget/issues/7",
+    ] {
+        let mut bad = body.clone();
+        bad["url"] = url.into();
+        assert_eq!(submit(&f, &path, &bad).await, 400);
+    }
+    let stale = f
+        .state
+        .operator
+        .open_session(
+            "stale",
+            &hennery_testkit::owner_phc(&f.state.operator),
+            unix_now() - 360,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        f.http
+            .post(&path)
+            .header("origin", &f.origin)
+            .header(
+                "cookie",
+                format!("{}={stale}", hennery_kernel::operator::session_cookie_name(true))
+            )
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let create = || f.operator.post(&path).json(&body).send();
+    let (a, b) = tokio::join!(create(), create());
+    let t = a.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(t["status"], "paused", "{t}");
+    assert_eq!(t, b.unwrap().json::<Value>().await.unwrap());
+    assert_eq!(t["source"]["external_id"], "fixture.atlassian.net/LAB-22");
+    let id = t["id"].as_str().unwrap();
+    let exec = read(
+        &f,
+        &format!("{}/api/hats/{}/work/tickets/{id}/execution", f.base, f.hat),
+    )
+    .await;
+    assert_eq!(exec["attempts"], json!([]));
+    assert!(exec["origin"]["checked"].is_null());
+    assert_eq!(exec["origin"]["latest"]["kind"], "link");
+    assert!(exec["origin"]["contract"]["profile"].is_null());
+    assert_eq!(exec["origin"]["contract"]["effects"], json!([]));
+    let result = data(
+        f.rpc(
+            &r.token,
+            "work_get_ticket",
+            json!({"project_id":project["project_id"],"ticket_id":id}),
+        )
+        .await,
+    );
+    assert_eq!(result["status"], "paused");
+    for secret in ["atlassian", "Private scope", "observer", "contract"] {
+        assert!(!result.to_string().contains(secret));
+    }
+    body["action"]["scope"] = "changed".into();
+    assert_eq!(submit(&f, &path, &body).await, 409);
+    body["request_key"] = "different".into();
+    body["project"] = "B".into();
+    assert_eq!(submit(&f, &path, &body).await, 409);
+}

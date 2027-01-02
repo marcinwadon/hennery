@@ -3,6 +3,7 @@
 // and meta; then what it waits for (a decision, a running session, a free
 // place); then Overview / Activity / Scope and permissions. The editor is a
 // dialog (board WorkNew).
+import { OriginPanel, originLabel } from './Origin'
 import WorkMarkdown from './WorkMarkdown'
 import { SourceLink, SourceObservation } from './WorkSource'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -575,6 +576,7 @@ export function TicketDetail({
             )}
             {linked.map((s) => {
               const ref = sourceRef(s.url)
+              const origin = execution.data?.origin?.latest.url === s.url ? execution.data.origin : null
               return (
                 <li key={s.url}>
                   {ref.href ? (
@@ -583,8 +585,8 @@ export function TicketDetail({
                     <SourceMark url={s.url} />
                   )}
                   <span className="tk-how">{s.url === t.source?.url ? 'Ticket came from here' : 'Linked later'}</span>
-                  {projection && <span className="tk-how">{s.last_checked_at ? 'Checked ' + when(s.last_checked_at) : 'Link only · unverified'}</span>}
-                  <span className={'tk-state' + (s.issue ? ' tk-state-warn' : '')}>{sourceState(s)}</span>
+                  {projection && <span className="tk-how">{origin ? originLabel(origin, now) : s.last_checked_at ? 'Checked ' + when(s.last_checked_at) : 'Link only · unverified'}</span>}
+                  {!origin && <span className={'tk-state' + (s.issue ? ' tk-state-warn' : '')}>{sourceState(s)}</span>}
                 </li>
               )
             })}
@@ -621,6 +623,7 @@ export function TicketDetail({
           </div>
         </div>
       </header>
+      {execution.data?.origin && <OriginPanel ticket={t} origin={execution.data.origin} reload={refresh} />}
       {projection && <section className="daily-facts" aria-label="Execution timeline">
         <strong>{projection.task_state} · {projection.execution_state}</strong>
         <span>{projection.primary_reason}{projection.next_check ? ' · Next check ' + when(projection.next_check) : ''}</span>

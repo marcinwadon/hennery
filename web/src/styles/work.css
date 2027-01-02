@@ -283,3 +283,6 @@
   .daily-nav button { min-height:44px; }
   .wk-pane-page .wk-top-actions, .wk-actions, .wk-page .ui-tabs { flex-wrap:wrap; }
 }
+.wk-origin, .wk-origin details { min-width: 0; overflow-wrap: anywhere; }
+.wk-origin summary { cursor: pointer; }
+.wk-origin p { margin-block: .5rem; }
