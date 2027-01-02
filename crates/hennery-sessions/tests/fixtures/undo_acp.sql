@@ -18,6 +18,8 @@ DROP TABLE external_work_commands;
 DELETE FROM schema_versions WHERE component='external_work_changes';
 DROP TABLE work_decision_peer_consents;
 DELETE FROM schema_versions WHERE component='work_decision_peers';
+DROP TABLE work_maintenance;
+DELETE FROM schema_versions WHERE component='work_maintenance';
 DROP VIEW work_current_assignments;
 DROP VIEW work_attempt_runner_access;
 DROP TRIGGER work_pilot_ticket_change;

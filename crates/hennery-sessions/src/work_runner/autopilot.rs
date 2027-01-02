@@ -182,6 +182,8 @@ fn review(tx: &Transaction<'_>, o: &str, h: &str, p: &str) -> Result<Review> {
     let (revision,raw)=tx.query_row("SELECT revision,receipt FROM work_plan_reviews WHERE owner_id=?1 AND project_id=?2 AND receipt IS NOT NULL ORDER BY revision DESC LIMIT 1",
         params![o,pid],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?.unwrap_or((0,"{}".into()));
     let mut view = json!({"hat_id":h,"project":p,"revision":revision,"reason":"plan.required","members":[]});
+    let (epoch, draining) = super::maintenance::state(tx, o)?;
+    view["maintenance_revision"] = json!(epoch);
     let policy: String = tx
         .query_row(
             "SELECT policy FROM work_pilot_policy WHERE owner_id=?1 AND project_id=?2 AND enabled=1",
@@ -238,6 +240,8 @@ fn review(tx: &Transaction<'_>, o: &str, h: &str, p: &str) -> Result<Review> {
             })?
             .collect::<rusqlite::Result<_>>()?,
         );
+    } else if draining {
+        view["reason"] = json!("work_draining");
     } else if revision > 0 {
         if let Some(r) = runner
             && !policy.is_empty()
@@ -332,6 +336,7 @@ fn execute(store: &Store, h: &str, a: &Authenticated, cmd: Command) -> Result<Va
                     && (1..=240).contains(&duration_minutes),
                 "invalid"
             );
+            ensure!(!super::maintenance::draining(&tx, o)?, "work_draining");
             let r = review(&tx, o, h, &p)?;
             ensure!(
                 !r.scope.is_empty()
