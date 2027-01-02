@@ -46,7 +46,8 @@ pub fn router(state: AppState) -> Router {
         .merge(super::daily::routes())
         .merge(super::decisions::routes())
         .merge(crate::work_decision_peers::routes())
-        .layer(DefaultBodyLimit::max(32 * 1024));
+        .layer(DefaultBodyLimit::max(32 * 1024))
+        .merge(super::plans::routes());
     auth::operator_only(routes, state.operator.clone()).with_state(state)
 }
 
@@ -55,6 +56,21 @@ pub(crate) fn respond<T: serde::Serialize>(result: Result<T>) -> Response {
         Ok(v) => Json(v).into_response(),
         Err(e) => match e.to_string().as_str() {
             "not_found" | "ticket_not_found" => error(StatusCode::NOT_FOUND, "not_found", "No such ticket or project"),
+            "plan_large" => error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "plan_large",
+                "This project exceeds the plan review limits.",
+            ),
+            "plan_duplicate" => error(
+                StatusCode::BAD_REQUEST,
+                "plan_duplicate",
+                "A dependency is listed more than once.",
+            ),
+            "plan_reference" => error(
+                StatusCode::BAD_REQUEST,
+                "plan_reference",
+                "Check all references within this project.",
+            ),
             "origin_unavailable" => error(
                 StatusCode::BAD_GATEWAY,
                 "origin_unavailable",

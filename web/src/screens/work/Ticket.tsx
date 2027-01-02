@@ -614,6 +614,7 @@ export function TicketDetail({
               <span>{hatName} / {t.project}</span>
               <span>{priorityLabels[t.priority] ?? 'Normal'}</span>
               {t.milestone && <span>{t.milestone}</span>}
+              {t.plan_resources?.length ? <span>Planned resources · {t.plan_resources.join(', ')} (unreserved)</span> : null}
               {t.labels.map((l) => <span className="ui-label" key={l}>{l}</span>)}
             </div>
           </div>

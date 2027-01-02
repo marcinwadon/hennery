@@ -29,7 +29,7 @@ See [Delegate linked work](../native-work.md#delegate-linked-work). The operator
 
 1. C2 contracts bind current scope, permitted actions and evidence to an immutable project revision, actor, generation and each relevant repository, base and head. Keep worker reports distinct from independently checked proof. A change to source, scope, required checks or approval invalidates affected proof. No source status synchronisation.
 2. C3 provider observations should replace timer-driven worker checks where coverage permits. Bind notifications to object, predicate, head and wait epoch. Reject late, reversed and duplicate signals. Detect a changed head before repair and re-read checks after any repair. Extend the C3b attempt budget to cost and elapsed-time limits. Qualify broker effects separately with idempotent intent and readback after uncertain delivery. Keep automatic start off unless the operator chooses it. A future single-ticket follow grant needs independent expiry, revocation and stop checks.
-3. C4 requires a separately approved adapter before Jira reads or writes. D1/D2 plan preview and edits are independent. D3 requires resource reservations, a reviewed set, continuation limits and manual GO fences.
+3. C4 requires a separately approved adapter before Jira reads or writes. [D1/D2 operator plan review](2027-01-02-work-plan-review.md) supports paused additions and versioned edits independently of the provider. D3 requires resource reservations, a reviewed set, continuation limits and manual GO fences.
 
 ### C3b · PR evidence and total attempt budget
 

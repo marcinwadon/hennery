@@ -69,6 +69,8 @@ pub struct Ticket {
     pub steps: Vec<Step>,
     pub labels: Vec<String>,
     pub milestone: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan_resources: Vec<String>,
     pub parent_id: Option<String>,
     #[serde(default)]
     pub dependencies: Vec<String>,
@@ -130,6 +132,8 @@ pub struct CreateTicket {
     pub labels: Vec<String>,
     #[serde(default)]
     pub milestone: Option<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub plan_resources: Vec<String>,
     #[serde(default)]
     pub parent_id: Option<String>,
     #[serde(default)]
@@ -156,6 +160,8 @@ pub struct UpdateTicket {
     pub labels: Option<Vec<String>>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "Option::is_none")]
     pub milestone: Option<Option<String>>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub plan_resources: Option<Vec<String>>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<Option<String>>,
     pub dependencies: Option<Vec<String>>,

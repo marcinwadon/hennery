@@ -4,7 +4,7 @@ import { useClient } from '../../app-client'
 import { sha256 } from '../../pwa/shell'
 
 /** Repeating the same still-uncertain request reuses its key. Changing its intent starts a new operation. */
-export function useWorkMutation(disabled = false) {
+export function useWorkMutation(disabled = false, onConflict?: () => void) {
   const blocked = useRef(disabled)
   blocked.current = disabled
   const client = useClient()
@@ -56,6 +56,7 @@ export function useWorkMutation(disabled = false) {
       last.current = null
       return mounted.current ? (result ?? null) : undefined
     } catch (e) {
+      if (mounted.current && e instanceof ApiFailure && e.status === 409) onConflict?.()
       if (mounted.current)
         setError(
           e instanceof ApiFailure && e.status === 409
