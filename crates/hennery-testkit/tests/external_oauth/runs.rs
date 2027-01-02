@@ -365,6 +365,32 @@ async fn oauth_work_run_and_answer_follow_one_real_worker_with_autostart_off_or_
         );
         assert_unchanged(&ticket(&f, &client, &project, "T0").await, &selected);
         let mut host = ready(&f, &root).await;
+        // The linked-intake schema is an independent component. Reserve a
+        // fixture origin without granting the OAuth client source authority.
+        let linked = ticket(&f, &client, &project, "T5").await;
+        {
+            let db = db(&f);
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS work_origins (
+                owner_id TEXT, hat_id TEXT, project TEXT, ticket_id TEXT, identity TEXT, url TEXT,
+                contract TEXT, baseline TEXT, latest TEXT, summary TEXT
+            )",
+            )
+            .unwrap();
+            db.execute("INSERT INTO work_origins(owner_id,hat_id,project,ticket_id,identity,url,contract,baseline,latest,summary)
+                        VALUES(?1,?2,'A',?3,'fixture-origin','https://example.test/fixture','{}','{}','{}','{}')",
+                params![f.state.store.owner_id(), f.hat, linked["ticket_id"].as_str().unwrap()]).unwrap();
+        }
+        denied(
+            f.rpc(
+                &client.token,
+                "work_run_ticket",
+                request(&project, &linked, "linked-ticket"),
+            )
+            .await,
+            "work_linked_run_requires_operator",
+        );
+        assert_unchanged(&ticket(&f, &client, &project, "T5").await, &linked);
         for (key, error) in [("T2", "work_manual_gate"), ("T3", "work_manual_prerequisites")] {
             let blocked = ticket(&f, &client, &project, key).await;
             denied(

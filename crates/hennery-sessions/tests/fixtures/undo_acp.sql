@@ -32,6 +32,7 @@ DROP TRIGGER work_project_remove_ticket;
 DROP TRIGGER work_project_remove_runner;
 DROP TRIGGER work_project_purge;
 DROP TABLE external_work_reads;
+DELETE FROM schema_versions WHERE component='external_work_run';
 DROP TABLE work_project_ids;
 DELETE FROM schema_versions WHERE component='external_work';
 DROP TABLE deleted_workspaces;

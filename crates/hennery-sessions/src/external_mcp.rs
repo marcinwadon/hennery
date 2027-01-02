@@ -492,6 +492,7 @@ async fn endpoint(
                         | "work_manual_prerequisites"
                         | "work_manual_pending"
                         | "work_manual_runner"
+                        | "work_linked_run_requires_operator"
                         | "work_run_unavailable"
                         | "ticket_active"
                         | "effect_uncertain"
