@@ -276,6 +276,29 @@ fn terminal_cli(doctor: &Doctor, name: &str, host: &Path) -> Option<Cli> {
         .map(Cli::plain)
 }
 
+/// Codex selects the Unix command shell independently of the service's
+/// PATH capture. Only describe a known CLI that this host would actually
+/// start. Never run shell startup files or probe credentials for this check.
+fn check_codex_shell(doctor: &Doctor, host: &Path, set: &InstalledSet, verdict: &mut Verdict) {
+    if doctor.cx.shell.file_name().is_none_or(|name| name != "fish") || doctor.agents_given() {
+        return;
+    }
+    let active = agents::assemble(host, Some(set), &hennery_host::runtime::manifest::Manifest::embedded());
+    if active.profiles.get("codex") != Some(&hennery_host::profile::Profile::Codex) {
+        return;
+    }
+    // See docs/troubleshooting/codex-fish.md. This is the fallback
+    // order, not a claim about a command observed in a live session.
+    let order = match doctor.cx.platform {
+        crate::service::Platform::MacOs => "zsh, bash, then /bin/sh",
+        crate::service::Platform::Linux => "bash, zsh, then /bin/sh",
+    };
+    verdict.warn(
+        format!("Codex 0.180.0 cannot use the fish login shell for commands (fallback order {order})"),
+        "Check the active identity in the target directory before any write. SHELL and service install --shell do not select the Codex command shell.",
+    );
+}
+
 /// Check 13: each bundled CLI against the one the user's terminal runs. A
 /// session resumed from the terminal meets the format of the terminal's.
 pub fn bundled_and_terminal(doctor: &Doctor) -> Finding {
@@ -318,6 +341,9 @@ pub fn bundled_and_terminal(doctor: &Doctor) -> Finding {
             );
             continue;
         };
+        if name == "codex" && ours == (0, 180, 0) {
+            check_codex_shell(doctor, host, &set, &mut verdict);
+        }
         let Some(theirs_cli) = terminal_cli(doctor, name, host) else {
             verdict.ok(format!(
                 "{name}: bundled {}.{}.{}, none on PATH",

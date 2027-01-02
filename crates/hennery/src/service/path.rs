@@ -615,6 +615,39 @@ mod tests {
         }
     }
 
+    /// Control for the command-shell diagnostic. The same service PATH
+    /// and SHELL can give different directory-local settings. No agent,
+    /// user startup files or account credentials are needed.
+    #[test]
+    fn fish_command_scope_is_recomputed_in_each_directory() {
+        let config = r#"
+if not status is-interactive
+    set -gx TEST_SCOPE (string split / -- "$PWD")[-1]
+end
+"#;
+        let Some((home, path)) = capture("fish", &[(".config/fish/config.fish", config)]) else {
+            return;
+        };
+        let fish = shell("fish").unwrap();
+        for dir in ["one", "two"] {
+            let cwd = home.path().join(dir);
+            std::fs::create_dir(&cwd).unwrap();
+            for flag in ["-lc", "-c"] {
+                let result = std::process::Command::new(&fish)
+                    .current_dir(&cwd)
+                    .env_clear()
+                    .env("HOME", home.path())
+                    .env("SHELL", &fish)
+                    .env("PATH", &path.path)
+                    .args([flag, r#"printf %s "$TEST_SCOPE""#])
+                    .output()
+                    .unwrap();
+                assert!(result.status.success());
+                assert_eq!(result.stdout, dir.as_bytes());
+            }
+        }
+    }
+
     /// A login shell that never finishes is killed, with what it started,
     /// after the timeout. A shell killed before its profile wrote the
     /// `sleep`'s pid (a loaded machine) proved only the timeout: it runs
