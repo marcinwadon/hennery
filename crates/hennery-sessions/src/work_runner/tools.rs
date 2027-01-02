@@ -1,3 +1,5 @@
+mod finish;
+
 use crate::{
     delegation::SessionToolContext,
     store::Store,
@@ -95,7 +97,7 @@ pub(crate) fn discovery(runner_access: bool) -> Vec<Value> {
         ),
         tool(
             "work_report",
-            "Report on your current assignment. Use checkpoint for enrichment, progress or checklists; effect_started before a nonrepeatable operation, effect_resolved only after verifying its outcome. Use wait with wait_reason for automatic backoff. For ci or review supply a linked GitHub PR in wait_source and its exact observed_head. For network or provider_limit only use a timer. next_check optionally defers a typed retry. Untyped wait requires next_check. Keep the note actionable. Ask only for a real decision. done requires result and current evidence for every criterion.",
+            "Report on your current assignment. Use checkpoint for enrichment, progress or checklists; effect_started before a nonrepeatable operation, effect_resolved only after verifying its outcome. Use wait with wait_reason for automatic backoff. For ci or review supply a linked GitHub PR in wait_source and its exact observed_head. For network or provider_limit only use a timer. next_check optionally defers a typed retry. Untyped wait requires next_check. Keep the note actionable. Ask only for a real decision. done requires result and current evidence for every criterion. If source_snapshot.finish_check is present include the live observed_head in done. One independent PR check per attempt may convert done to wait. Inspect the returned status.",
             json!({"request_key":key,"expected_version":ver,"outcome":{"enum":["checkpoint","effect_started","effect_resolved","wait","ask","done"]},"note":string,"title":string,"description":string,"criteria":criteria,"steps":steps,"wait_reason":{"enum":["ci","review","network","provider_limit"]},"observed_head":{"type":"string","pattern":"^[0-9a-f]{40}$"},"wait_source":{"type":"string","description":"Optional linked source URL that may wake this wait early, or timer for a timer-only wait."},"next_check":{"type":"integer","description":"Unix seconds"},"result":string}),
             &["request_key", "expected_version", "outcome", "note"],
         ),
@@ -490,7 +492,12 @@ pub(crate) async fn execute(
 
 async fn execute_tool(state: &crate::AppState, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
     if name != "work_capture" || args.get("source_url").is_none_or(Value::is_null) {
-        return execute_local(&state.store, identity, name, args);
+        let observation = if name == "work_report" && args["outcome"] == "done" {
+            finish::probe(state, identity, &args).await?
+        } else {
+            None
+        };
+        return execute_local(&state.store, identity, name, args, observation);
     }
     let request = serde_json::to_string(&(name, &args))?;
     let a: Capture = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
@@ -556,7 +563,13 @@ async fn execute_tool(state: &crate::AppState, identity: &SessionIdentity, name:
     Ok(serde_json::to_value(result)?)
 }
 
-fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Value) -> Result<Value> {
+fn execute_local(
+    store: &Store,
+    identity: &SessionIdentity,
+    name: &str,
+    args: Value,
+    observation: Option<finish::Observation>,
+) -> Result<Value> {
     let mut conn = store.conn();
     let tx = conn.transaction()?;
     let capture_input = if name == "work_capture" {
@@ -603,6 +616,9 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
             let mut checkpoint = json!({"generation":attempt.generation,"session_id":attempt.session_id,
                 "checkpoint":attempt.checkpoint,"effect_pending":attempt.effect_pending,
                 "host_id":attempt.host_id,"agent":attempt.agent,"cwd":attempt.cwd});
+            if let Some(check) = attempt.outcome_check {
+                checkpoint["outcome_check"] = check;
+            }
             if let Some(feedback) = attempt.feedback {
                 checkpoint["feedback"] = feedback;
             }
@@ -652,7 +668,7 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
         let snapshot =
             crate::work_rules::linked::page(&tx, store.owner_id(), c.hat_id(), &[&t.id], false)?.remove(&t.id);
         return Ok(
-            json!({"ticket":t,"admission":admission,"source_snapshot":snapshot,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
+            json!({"ticket":t,"admission":admission,"outcome_limit":super::OUTCOME_LIMIT,"source_snapshot":snapshot,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
         );
     }
     let key = args
@@ -676,13 +692,16 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
     }
     let value = match name {
         "work_capture" => capture(&tx, store, &c, &project, capture_input.context("invalid_arguments")?)?,
-        "work_report" => report(
-            &tx,
-            store,
-            &c,
-            bound(&tx, store, &c)?,
-            serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?,
-        )?,
+        "work_report" => {
+            let t = bound(&tx, store, &c)?;
+            let mut input = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
+            let proof = finish::apply(&tx, store, &c, &t, &mut input, observation)?;
+            let mut response = report(&tx, store, &c, t, input)?;
+            if let Some(check) = proof {
+                response["outcome_check"] = check;
+            }
+            response
+        }
         "work_link_source" => {
             let input: Link = serde_json::from_value(args).map_err(|_| anyhow::anyhow!("invalid_arguments"))?;
             ensure!(input.request_key == key, "invalid_arguments");

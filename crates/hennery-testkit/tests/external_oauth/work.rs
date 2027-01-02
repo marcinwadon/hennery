@@ -204,6 +204,8 @@ async fn read_consent_is_exact_revocable_and_survives_refresh() {
     );
     assert_eq!(detail["criteria"][0]["text"], "one");
     assert_eq!(detail["projection"]["primary_reason"], "runner.disabled");
+    assert_eq!(detail["projection"]["outcome_limit"], 12);
+    assert_eq!(detail["projection"]["generation"], 51);
     db.execute(
         "INSERT INTO work_ticket_dependencies VALUES(?1,?2,?3,?4)",
         params![owner, f.hat, a2, a],

@@ -109,7 +109,7 @@ const sections = ['Needs you', 'Ready to run', 'Running', 'Awaiting external', '
 export function section(t: Ticket): string {
   const p = t.projection
   if (!p?.primary_reason) return groupOf(t)
-  if (decisionKind(t) || ['operator.runtime', 'effect.uncertain', 'stop.verify'].includes(p.primary_reason)) return 'Needs you'
+  if (decisionKind(t) || ['operator.runtime', 'effect.uncertain', 'stop.verify', 'budget.exhausted'].includes(p.primary_reason)) return 'Needs you'
   if (['running', 'assigned', 'stopping'].includes(p.execution_state)) return 'Running'
   if (p.primary_reason === 'queue.ready') return 'Ready to run'
   if (t.status === 'done' && t.proof?.verified && (t.proof.total > 0 || t.manual_gate) && t.proof.recorded === t.proof.total) return 'Verified outcomes'

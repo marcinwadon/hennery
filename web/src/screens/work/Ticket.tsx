@@ -917,6 +917,7 @@ export function TicketDetail({
           <section className="wk-sec" aria-label="Attempts">
             <SectionHead title="Attempts" count={attempts.length ? String(attempts.length) : undefined} />
             {execution.data && <p className="wk-muted">{execution.data.enabled ? 'Automatic execution is on for this project.' : 'Automatic execution is off for this project.'}</p>}
+            {execution.data?.projection?.outcome_limit && <p className="wk-muted">Attempts used {execution.data.projection.generation ?? 0} · Automatic limit {execution.data.projection.outcome_limit}. Further attempts require operator Run now.</p>}
             {attempts.length === 0 ? <p className="wk-muted">No session has worked on this ticket yet.</p> : (
               <ol className="wk-plain wk-attempts">
                 {attempts.map((a) => (
@@ -929,6 +930,13 @@ export function TicketDetail({
                       {` · Actual model: ${a.launch.actual?.model || 'unknown'} · Mode: ${a.launch.actual?.mode || 'unknown'}`}
                       {a.launch.error ? ` · ${a.launch.error.replaceAll('_', ' ')}` : ''}
                     </p>}
+                    {a.outcome_check && <div className="wk-muted wk-plain-text">
+                      <p>GitHub check · {a.outcome_check.state.replaceAll('_', ' ')} · {when(a.outcome_check.at)}</p>
+                      <p>Requested head {a.outcome_check.head}</p>
+                      {a.outcome_check.observed_head && <p>Observed head {a.outcome_check.observed_head}</p>}
+                      {a.outcome_check.revision && <p>Evidence digest {a.outcome_check.revision}</p>}
+                      <p>CI {a.outcome_check.ci ?? 'unknown'} · Review {a.outcome_check.review ?? 'unknown'} · Ticket v{a.outcome_check.version}</p>
+                    </div>}
                     {a.feedback && <div className="wk-muted wk-plain-text">
                       <p>{{ ci: 'CI', review: 'Review', network: 'Network', provider_limit: 'Provider limit' }[a.feedback.reason]} · {a.feedback.exhausted ? 'Recheck limit reached' : 'Recheck ' + a.feedback.round + ' of 6'}</p>
                       {a.feedback.source && <p>{a.feedback.source}</p>}

@@ -1354,3 +1354,73 @@ fn feedback_recheck_survives_restart_and_respects_pause_and_disabled_runner() {
         }
     }
 }
+
+#[test]
+fn outcome_budget_survives_reason_changes_restarts_and_operator_one_shots() {
+    let f = Fixture::new();
+    for generation in 1..=OUTCOME_LIMIT + 1 {
+        if generation > OUTCOME_LIMIT {
+            f.assign();
+            assert_eq!(f.ticket().status, "paused");
+            assert_eq!(f.count(), OUTCOME_LIMIT);
+            {
+                let mut conn = f.store.conn();
+                let tx = conn.transaction().unwrap();
+                let p = projection::page(&tx, f.store.owner_id(), &f.hat, &[&f.ticket.id], |_| true).unwrap();
+                assert_eq!(p[&f.ticket.id].primary_reason, "budget.exhausted");
+                let t = f.ticket.clone();
+                let current = f.store.get_ticket_in(&tx, &f.hat, &t.id).unwrap();
+                manual_run::request_in(
+                    &tx,
+                    &f.store,
+                    &f.hat,
+                    Some("alpha"),
+                    &t.id,
+                    current.version,
+                    1,
+                    "external",
+                    "external:test:op",
+                )
+                .unwrap();
+                let error = f.store.assign_work_in(&tx, &f.hat, "alpha", &t.id, "host").unwrap_err();
+                assert_eq!(error.to_string(), "work_outcome_budget");
+            }
+            request_manual(&f, &f.ticket(), 1, "one-more").unwrap();
+        }
+        f.assign();
+        let t = f.ticket();
+        assert_eq!(t.status, "working");
+        let reason = if generation % 2 == 0 {
+            "network"
+        } else {
+            "provider_limit"
+        };
+        f.store
+            .update_ticket(
+                &f.hat,
+                &t.id,
+                "session:test",
+                &UpdateTicket {
+                    expected_version: t.version,
+                    request_key: format!("wait-{generation}"),
+                    status: Some("waiting".into()),
+                    next_action: Some(reason.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        f.store
+            .conn()
+            .execute(
+                "UPDATE work_attempts SET next_check=unixepoch()-1,feedback=?1 WHERE generation=?2",
+                params![json!({"reason":reason,"round":1}).to_string(), generation],
+            )
+            .unwrap();
+        let reopened = Store::open(&f.dir.path().join("hennery.db")).unwrap();
+        reopened.reconcile_work(|_| true).unwrap();
+        assert_eq!(f.ticket().status, "queued");
+    }
+    f.assign();
+    assert_eq!(f.ticket().status, "paused");
+    assert_eq!(f.count(), OUTCOME_LIMIT + 1);
+}

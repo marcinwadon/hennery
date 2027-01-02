@@ -218,7 +218,7 @@ impl Rule {
     }
 }
 
-fn observer_access(conn: &rusqlite::Connection, owner: &str, hat: &str, host: Option<&str>) -> Result<()> {
+pub(crate) fn observer_access(conn: &rusqlite::Connection, owner: &str, hat: &str, host: Option<&str>) -> Result<()> {
     if let Some(host) = host {
         ensure!(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM hosts WHERE owner_id=?1 AND default_hat_id=?2 AND id=?3 AND revoked_at IS NULL AND NOT EXISTS(SELECT 1 FROM purged_hats WHERE owner_id=?1 AND hat_id=?2))",

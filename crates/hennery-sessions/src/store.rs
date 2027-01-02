@@ -2225,6 +2225,10 @@ impl Store {
             &["ALTER TABLE work_attempts ADD COLUMN feedback TEXT CHECK(feedback IS NULL OR json_valid(feedback));"],
         )?;
         hennery_kernel::db::migrate_component(&mut conn, "work_origins", &[include_str!("work_origins.sql")])?;
+        hennery_kernel::db::migrate_component(&mut conn, "work_outcome", &[
+            "ALTER TABLE work_attempts ADD COLUMN outcome_check TEXT CHECK(outcome_check IS NULL OR json_valid(outcome_check));
+             ALTER TABLE work_origins ADD COLUMN checks_revoked INTEGER NOT NULL DEFAULT 0 CHECK(checks_revoked IN(0,1));"
+        ])?;
         hennery_kernel::db::migrate_component(&mut conn, "work_decisions", &[include_str!("work_decisions.sql")])?;
         hennery_kernel::db::migrate_component(
             &mut conn,

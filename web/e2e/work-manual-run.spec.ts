@@ -73,12 +73,18 @@ for (const width of [390, 1440]) {
     expect(await page.locator('.wk-page').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     ticket = { ...ticket, status: 'waiting', version: 6 }
     execution.manual_run = null
+    execution.projection = { primary_reason: 'wait.review', label: 'Waiting for review', generation: 1, outcome_limit: 12,
+      task_state: 'accepted', execution_state: 'waiting', external_key: 'MIX-001', host_ready: true, manual: false,
+      launch_confirmed: true, ticket_version: 6 }
     execution.attempts = [{ ...execution.attempts[0], phase: 'stopped', next_check: 1900000000,
-      feedback: { reason: 'ci', round: 1, source: 'https://github.com/fake/widget/pull/42',
+      outcome_check: { state: 'wait_review', ci: 'passed', review: 'wrong_head', head: 'a'.repeat(40), version: 5, epoch: 1, at: 1800000000 },
+      feedback: { reason: 'review', round: 1, source: 'https://github.com/fake/widget/pull/42',
         observed_head: 'a'.repeat(40), scheduled_at: 1900000000, exhausted: false } }]
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await page.getByRole('button', { name: 'Activity', exact: true }).click()
-    await expect(page.getByText('CI · Recheck 1 of 6', { exact: true })).toBeVisible()
+    await expect(page.getByText('Review · Recheck 1 of 6', { exact: true })).toBeVisible()
+    await expect(page.getByText('CI passed · Review wrong_head · Ticket v5', { exact: true })).toBeVisible()
+    await expect(page.getByText('Attempts used 1 · Automatic limit 12. Further attempts require operator Run now.', { exact: true })).toBeVisible()
     const head = page.getByText('Worker-reported head ' + 'a'.repeat(40), { exact: true })
     await expect(head).toBeVisible()
     expect(await head.evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= window.innerWidth)).toBe(true)

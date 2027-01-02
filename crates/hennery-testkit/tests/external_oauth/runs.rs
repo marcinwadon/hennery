@@ -9,7 +9,13 @@ use hennery_proto::{
 use std::{path::Path, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
 
+mod verification;
+type Probe = (
+    hennery_proto::github::WorkGithubRead,
+    tokio::sync::oneshot::Sender<Value>,
+);
 struct WorkerHost {
+    probes: tokio::sync::mpsc::UnboundedReceiver<Probe>,
     task: tokio::task::JoinHandle<()>,
     prompts: tokio::sync::mpsc::UnboundedReceiver<String>,
 }
@@ -42,6 +48,7 @@ async fn ready(f: &Fixture, root: &Path) -> WorkerHost {
             Capability::DelegationConfig,
             Capability::OperatorResume,
             Capability::McpServers,
+            Capability::WorkGithubRead,
         ]),
         workspace_roots: vec![root.to_string_lossy().into_owned()],
         attached_sessions: vec![],
@@ -60,6 +67,7 @@ async fn ready(f: &Fixture, root: &Path) -> WorkerHost {
     ))
     .await
     .unwrap();
+    let (send_probe, probes) = tokio::sync::mpsc::unbounded_channel::<Probe>();
     let (record, prompts) = tokio::sync::mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
         let mut tokens = std::collections::HashMap::<String, String>::new();
@@ -68,6 +76,20 @@ async fn ready(f: &Fixture, root: &Path) -> WorkerHost {
             let Message::Text(line) = message else { continue };
             let frame = serde_json::from_str::<CollectorFrame>(&line).unwrap();
             let reply = match frame {
+                CollectorFrame::WorkGithubRead {
+                    request_id,
+                    read,
+                    variables,
+                } => {
+                    assert_eq!(variables["o"], "fake");
+                    assert_eq!(variables["r"], "widget");
+                    let (send, receive) = tokio::sync::oneshot::channel();
+                    send_probe.send((read, send)).unwrap();
+                    HostFrame::WorkGithubResult {
+                        request_id,
+                        result: receive.await.unwrap(),
+                    }
+                }
                 CollectorFrame::ResolvePath { request_id, path } => HostFrame::ResolvedPath {
                     request_id,
                     canonical: path,
@@ -172,7 +194,7 @@ async fn ready(f: &Fixture, root: &Path) -> WorkerHost {
     })
     .await
     .expect("authenticated fixture host reconnected");
-    WorkerHost { task, prompts }
+    WorkerHost { task, prompts, probes }
 }
 
 async fn runner(f: &Fixture, enabled: bool) -> std::path::PathBuf {
@@ -660,6 +682,7 @@ async fn follow_feedback(linked: bool) {
             let snapshot = &current["source_snapshot"];
             assert_eq!(snapshot["latest"]["kind"], "link");
             assert_eq!(snapshot["proof_reason"], "source.unverified");
+            assert_eq!(snapshot["provider_state"], "jira.link_only");
             assert!(snapshot.get("observer").is_none() && snapshot.get("contract").is_none());
         } else {
             assert!(current["source_snapshot"].is_null());
