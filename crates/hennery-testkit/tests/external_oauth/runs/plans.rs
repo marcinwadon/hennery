@@ -1,4 +1,5 @@
 use super::*;
+mod autopilot;
 
 fn path(f: &Fixture, action: &str) -> String {
     format!("{}/api/hats/{}/work/plans/{action}", f.base, f.hat)
