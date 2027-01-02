@@ -395,6 +395,10 @@ the runtime's documented loopback forwarding steps from the computer that
 runs the browser. For Codex, forward port `1455` over SSH and run
 `codex login` as the user that runs Codex. See the [Codex authentication guide](https://learn.chatgpt.com/docs/auth?surface=cli#fallback-forward-the-localhost-callback-over-ssh).
 
+If you use fish, check 13 warns about the bundled Codex 0.180.0 command
+shell fallback. A correct service PATH can still leave directory-specific
+settings missing. See [Codex and fish](docs/troubleshooting/codex-fish.md).
+
 Verify registry authentication in a session on the affected host and hat,
 from the affected workspace. Check the executable and version with
 `command -v pnpm` and `pnpm --version`. Compare the registry auth file paths

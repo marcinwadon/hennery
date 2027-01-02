@@ -2055,6 +2055,72 @@ fn logged_in_is_the_clis_exit_code_alone() {
 /// the same is ok, none on PATH is ok. Check 17: an override against the
 /// bundled CLI.
 #[test]
+fn codex_fish_warning_uses_the_host_login_shell_and_active_bundled_cli() {
+    use hennery_host::runtime::agents::{UseCli, set_cli_override, set_switch};
+
+    for (platform, order) in [(Platform::MacOs, "zsh, bash"), (Platform::Linux, "bash, zsh")] {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::none();
+        let mut cx = machine(dir.path(), platform, &fake);
+        let Some(agents) = fake_agents(dir.path()) else {
+            return;
+        };
+        let dirs = Dirs::by_contents(agents.host.clone(), Found::Given);
+        let inspect = |cx: &Context| checked(cx, dirs.clone(), &nothing, &agents.host);
+        let version = dir.path().join("codex-version");
+        std::fs::write(&version, "codex-cli 0.180.0\n").unwrap();
+        cx.env.insert("SHELL".into(), "/opt/bin/fish".into());
+        cx.env.insert("GH_TOKEN".into(), "canary-7d-env".into());
+        assert_eq!(line(&inspect(&cx), 13).status, Status::Ok);
+
+        cx.shell = PathBuf::from("/opt/bin/fish");
+        cx.env.insert("SHELL".into(), "/bin/sh".into());
+        let findings = inspect(&cx);
+        assert_eq!(line(&findings, 3).status, Status::Ok);
+        let check = line(&findings, 13);
+        assert_eq!(check.status, Status::Warn, "{check:?}");
+        assert!(check.summary.contains("fish") && check.summary.contains(order));
+        assert!(check.fix.contains("identity") && check.fix.contains("--shell"));
+        assert!(!report(&dirs, &findings).contains("canary-7d"));
+        let envs = agents.runs("env-");
+        assert!(envs.iter().any(|env| env.contains("SHELL=/opt/bin/fish")));
+        assert!(envs.iter().all(|env| !env.contains("GH_TOKEN")));
+
+        std::fs::write(&version, "codex-cli 0.181.0\n").unwrap();
+        assert_eq!(line(&inspect(&cx), 13).status, Status::Ok);
+        std::fs::write(&version, "codex-cli 0.180.0\n").unwrap();
+        set_switch(&agents.host, "codex", false).unwrap();
+        assert_eq!(line(&inspect(&cx), 13).status, Status::Ok);
+        set_switch(&agents.host, "codex", true).unwrap();
+        let own = dir.path().join("own-cli");
+        script(&own, "#!/bin/sh\necho 'codex-cli 0.180.0'\n");
+        set_cli_override(
+            &agents.host,
+            &UseCli {
+                agent: "codex".into(),
+                path: Some(own),
+            },
+        )
+        .unwrap();
+        assert_eq!(line(&inspect(&cx), 13).status, Status::Ok);
+
+        if platform == Platform::Linux {
+            set_cli_override(
+                &agents.host,
+                &UseCli {
+                    agent: "codex".into(),
+                    path: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(line(&inspect(&cx), 13).status, Status::Warn);
+            install_with_agents(&cx, Role::Host, &agents.host);
+            assert_eq!(line(&inspect(&cx), 13).status, Status::Ok);
+        }
+    }
+}
+
+#[test]
 fn bundled_and_terminal_clis_are_compared() {
     use hennery_host::runtime::agents::{UseCli, set_cli_override};
     let dir = tempfile::tempdir().unwrap();
