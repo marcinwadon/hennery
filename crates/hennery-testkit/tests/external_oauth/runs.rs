@@ -28,46 +28,8 @@ impl Drop for WorkerHost {
 }
 
 async fn ready(f: &Fixture, root: &Path) -> WorkerHost {
-    let seed: [u8; 32] = hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
-        .unwrap()
-        .try_into()
-        .unwrap();
-    let (mut ws, response) =
-        tokio_tungstenite::connect_async(format!("{}/api/hosts/ws", f.base.replacen("http://", "ws://", 1)))
-            .await
-            .unwrap();
-    let nonce = hex::decode(response.headers()[HELLO_NONCE_HEADER].to_str().unwrap()).unwrap();
-    let hello = HostFrame::Hello {
-        runtime_profiles: Default::default(),
-        protocol_version: PROTOCOL_VERSION.into(),
-        host_version: "test".into(),
-        host_id: "host".into(),
-        proof: HostKey::from_seed(seed).sign_hello(&nonce, "host", PROTOCOL_VERSION),
-        capabilities: Capabilities(vec![
-            Capability::ResolvePath,
-            Capability::CatalogProbe,
-            Capability::DelegationConfig,
-            Capability::OperatorResume,
-            Capability::McpServers,
-            Capability::WorkGithubRead,
-        ]),
-        workspace_roots: vec![root.to_string_lossy().into_owned()],
-        attached_sessions: vec![],
-        mcp_isolation: AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
-    };
-    ws.send(Message::text(serde_json::to_string(&hello).unwrap()))
-        .await
-        .unwrap();
-    let ack = ws.next().await.unwrap().unwrap().into_text().unwrap();
-    assert!(matches!(
-        serde_json::from_str::<CollectorFrame>(&ack).unwrap(),
-        CollectorFrame::HelloAck { .. }
-    ));
-    ws.send(Message::text(
-        serde_json::to_string(&HostFrame::ResendComplete).unwrap(),
-    ))
-    .await
-    .unwrap();
+    let mut ws = handshake(f, root, vec![], false).await;
+    send_host(&mut ws, HostFrame::ResendComplete).await;
     let (send_probe, probes) = tokio::sync::mpsc::unbounded_channel::<Probe>();
     let (record, prompts) = tokio::sync::mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
@@ -733,4 +695,58 @@ async fn follow_feedback(linked: bool) {
             params![id.as_str().unwrap(),generation]).unwrap(),1);
     }
     assert_eq!(ticket(&f, &client, &project, "T1").await["status"], "paused");
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+async fn send_host(ws: &mut Socket, frame: HostFrame) {
+    ws.send(Message::text(serde_json::to_string(&frame).unwrap()))
+        .await
+        .unwrap();
+}
+async fn handshake(
+    f: &Fixture,
+    root: &Path,
+    attached_sessions: Vec<hennery_proto::frames::AttachedSession>,
+    mailbox: bool,
+) -> Socket {
+    let seed: [u8; 32] = hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let (mut ws, response) =
+        tokio_tungstenite::connect_async(format!("{}/api/hosts/ws", f.base.replacen("http://", "ws://", 1)))
+            .await
+            .unwrap();
+    let nonce = hex::decode(response.headers()[HELLO_NONCE_HEADER].to_str().unwrap()).unwrap();
+    let hello = HostFrame::Hello {
+        runtime_profiles: Default::default(),
+        protocol_version: PROTOCOL_VERSION.into(),
+        host_version: "test".into(),
+        host_id: "host".into(),
+        proof: HostKey::from_seed(seed).sign_hello(&nonce, "host", PROTOCOL_VERSION),
+        capabilities: Capabilities(vec![
+            Capability::ResolvePath,
+            Capability::CatalogProbe,
+            Capability::DelegationConfig,
+            Capability::OperatorResume,
+            Capability::McpServers,
+            Capability::WorkGithubRead,
+        ]),
+        workspace_roots: vec![root.to_string_lossy().into_owned()],
+        attached_sessions,
+        mcp_isolation: AgentIsolation([("claude".into(), McpIsolation::ClaudeStrict)].into()),
+    };
+    let mut hello = hello;
+    if mailbox && let HostFrame::Hello { capabilities, .. } = &mut hello {
+        capabilities.0.push(Capability::PromptMailboxSnapshot);
+    }
+    ws.send(Message::text(serde_json::to_string(&hello).unwrap()))
+        .await
+        .unwrap();
+    let ack = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    assert!(matches!(
+        serde_json::from_str::<CollectorFrame>(&ack).unwrap(),
+        CollectorFrame::HelloAck { .. }
+    ));
+    ws
 }

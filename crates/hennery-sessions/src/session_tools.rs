@@ -311,6 +311,7 @@ pub fn error_code(error: &anyhow::Error) -> &'static str {
         "work_runner_revision",
         "work_manual_gate",
         "work_manual_state",
+        "work_draining",
         "work_pilot_reserved",
         "work_manual_prerequisites",
         "work_manual_pending",
@@ -419,6 +420,7 @@ pub fn error_message(error: &anyhow::Error) -> String {
         "work_request_url" => Some("Use the exact source URL in the current operator request."),
         "work_runner_revision" => Some("Read the latest runner revision with work_config_read and retry."),
         "work_manual_gate" => Some("A manual GO gate requires the operator's Approve GO action."),
+        "work_draining" => Some("Work admission paused for maintenance."),
         "work_pilot_reserved" => Some("Review and stop the active plan before manual admission."),
         "work_manual_state" => Some("Request a manual run for a paused or queued ticket."),
         "work_manual_prerequisites" => {

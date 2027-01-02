@@ -140,6 +140,10 @@ impl Store {
             self.fail_operator_item_in(tx, id, "work_run_consent_changed")?;
             return Ok(None);
         }
+        if matches!(origin, InputOrigin::Work { .. }) && crate::work_runner::maintenance::draining(tx, self.owner_id())?
+        {
+            return Ok(None);
+        }
         // Turned off between the release and the handoff.
         if let InputOrigin::Scheduled { .. } = &origin
             && !crate::scheduled_turns::allowed_in(tx, self.owner_id(), target)?

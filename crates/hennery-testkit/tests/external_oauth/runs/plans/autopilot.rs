@@ -1,4 +1,5 @@
 use super::*;
+mod recovery;
 
 fn endpoint(f: &Fixture) -> String {
     format!("{}/api/hats/{}/work/autopilot", f.base, f.hat)
