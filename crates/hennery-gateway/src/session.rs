@@ -244,7 +244,9 @@ impl SessionMcp for GatewayMcp {
             tx.execute("INSERT INTO work_session_grants(owner_id,hat_id,project,session_id)
                  SELECT ?1,r.hat_id,r.project,s.id FROM work_runners r JOIN sessions s
                  ON s.owner_id=r.owner_id AND s.hat_id=r.hat_id AND s.host_id=r.host_id AND s.cwd=r.cwd AND s.agent=r.agent
-                 WHERE r.owner_id=?1 AND r.hat_id=?2 AND r.enabled=1 AND s.id=?3
+                 WHERE r.owner_id=?1 AND r.hat_id=?2 AND s.id=?3
+                 AND ((r.enabled=1 AND NOT EXISTS(SELECT 1 FROM work_attempts a WHERE a.owner_id=s.owner_id AND a.session_id=s.id))
+                     OR EXISTS(SELECT 1 FROM work_attempt_runner_access a WHERE a.owner_id=s.owner_id AND a.session_id=s.id AND a.hat_id=r.hat_id AND a.project=r.project))
                  ON CONFLICT(session_id) DO UPDATE SET hat_id=excluded.hat_id,project=excluded.project
                  WHERE work_session_grants.owner_id=excluded.owner_id",params![owner,session.hat_id,session.session_id])? == 1;
         // A separate attachment grant permits ordinary sessions to read or propose

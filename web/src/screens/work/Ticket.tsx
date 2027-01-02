@@ -357,7 +357,7 @@ function NextRoundInstructions({
           {canStart && (
             <label className="wk-check">
               <input type="checkbox" className="ui-box" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} />
-              Start the next round now
+              Queue the next round
             </label>
           )}
           {stale ? (
@@ -458,7 +458,7 @@ export function TicketDetail({
   const [resolution, setResolution] = useState('')
   const [stop, setStop] = useState<{ generation: number; version: number; evidence: string; confirmed: boolean } | null>(null)
   const [baseVersion, setBaseVersion] = useState<number | null>(null)
-  const [transition, setTransition] = useState<{ status: TicketStatus; version: number } | null>(null)
+  const [transition, setTransition] = useState<{ status: TicketStatus; version: number; stopRun?: boolean } | null>(null)
   const [reason, setReason] = useState('')
   const [gateVersion, setGateVersion] = useState<number | null>(null)
   const [gateNote, setGateNote] = useState('')
@@ -526,15 +526,35 @@ export function TicketDetail({
   const question = projection?.primary_reason === 'wait.delivery' ? '' : t.status === 'blocked' ? t.next_action : resolvingPause ? 'Verify the outcome of the previous external action before resuming.' : ''
   const finished = t.status === 'done' || t.status === 'cancelled'
   const state = ticketState[t.status]
-  function startTransition(status: TicketStatus) {
-    setTransition({ status, version: t!.version })
+  const manualRun = execution.data?.manual_run
+  const runnerRevision = execution.data?.runner_revision
+  const runBlocker = execution.data?.manual_run_blocker
+  const runnableState = !t.manual_gate && !t.archived && (t.status === 'paused' || t.status === 'queued')
+  const canRun = runnableState && !manualRun && !sessionActive && !uncertain && !runBlocker &&
+    !t.dependency_blockers?.length && typeof runnerRevision === 'number'
+  const canStopRun = Boolean(manualRun && manualRun.state !== 'stopping' && !finished)
+  async function runNow() {
+    if (!canRun) return
+    const updated = await action.send<Ticket>('POST', execApi(hat, id) + '/run', {
+      expected_version: t!.version,
+      runner_revision: runnerRevision,
+    })
+    if (updated) {
+      accepted(updated)
+      setNotice('Manual run requested.')
+    }
+  }
+  function startTransition(status: TicketStatus, stopRun = false) {
+    setTransition({ status, version: t!.version, stopRun })
     setReason('')
     setVerification('')
     setExpiry('')
   }
   const menu = [
     { label: 'Edit ticket', run: () => setEdit(t) },
-    ...(!finished && t.status !== 'paused' ? [{ label: 'Pause', run: () => startTransition('paused'), disabled: action.busy }] : []),
+    ...(canRun ? [{ label: 'Run now', run: runNow, disabled: action.busy }] : []),
+    ...(canStopRun ? [{ label: 'Stop', run: () => startTransition('paused', true), disabled: action.busy }] : []),
+    ...(!manualRun && !finished && t.status !== 'paused' ? [{ label: 'Pause', run: () => startTransition('paused'), disabled: action.busy }] : []),
     ...(!t.manual_gate && ['paused', 'done', 'cancelled'].includes(t.status) && !resolvingPause ? [{ label: t.status === 'paused' ? 'Resume' : 'Reopen', run: () => startTransition('queued'), disabled: action.busy }] : []),
     ...(!finished && !t.manual_gate ? [{ label: 'Complete', run: () => startTransition('done'), disabled: action.busy }] : []),
     ...(!finished ? [{ label: 'Cancel ticket', run: () => startTransition('cancelled'), disabled: action.busy }] : []),
@@ -713,15 +733,25 @@ export function TicketDetail({
         <div className={`sbar sbar-${t.status}`}>
           <Icon name={state.icon} variant="16/solid" size={18} />
           <div>
-            {t.status === 'working' ? (
+            {manualRun?.state === 'stopping' ? (
               <>
-                <strong>{checkpoint ? <WorkMarkdown inline>{checkpoint}</WorkMarkdown> : 'A session works on this ticket'}</strong>
+                <strong>Stopping manual run</strong>
+                <span>{execution.data.reason || 'Waiting for the session to stop.'}</span>
+              </>
+            ) : manualRun?.state === 'queued' ? (
+              <>
+                <strong>Manual run queued</strong>
+                <span>{execution.data.reason || 'The selected ticket will start when the project runner has a free place.'}</span>
+              </>
+            ) : t.status === 'working' ? (
+              <>
+                <strong>{manualRun ? 'Manual run in progress' : checkpoint ? <WorkMarkdown inline>{checkpoint}</WorkMarkdown> : 'A session works on this ticket'}</strong>
                 <span>{current ? `Attempt ${current.generation}, ${current.phase}, started ${ago(current.started_at, now)}` : 'Waiting for the session to report'}</span>
               </>
             ) : t.status === 'queued' ? (
               <>
                 <strong>Waits for a free place</strong>
-                <span>{execution.data.enabled ? 'Starts when a place in the project is free.' : 'Automatic start is off for this project.'}{t.dependency_blockers?.length ? ` Blocked by ${t.dependency_blockers.length} ${t.dependency_blockers.length === 1 ? 'dependency' : 'dependencies'}.` : ''}</span>
+                <span>{execution.data.reason || (execution.data.enabled ? 'Starts when a place in the project is free.' : 'Automatic start is off for this project.')}</span>
               </>
             ) : t.status === 'waiting' ? (
               <>
@@ -731,18 +761,25 @@ export function TicketDetail({
             ) : (
               <>
                 <strong>{t.manual_gate ? 'Manual GO gate' : 'Paused'}</strong>
-                <span>{t.next_action ? <WorkMarkdown inline>{t.next_action}</WorkMarkdown> : 'Nothing runs until you resume.'}</span>
+                <span>{t.next_action ? <WorkMarkdown inline>{t.next_action}</WorkMarkdown> : t.manual_gate ? 'Waiting for operator approval.' : 'Use Run now for a manual run, or Resume to queue for automatic start.'}</span>
               </>
             )}
+            {runnableState && !manualRun && t.dependency_blockers?.length ? (
+              <span className="wk-run-reason">Waiting for {t.dependency_blockers.map((blocker) => blocker.title).join(', ')}.</span>
+            ) : runnableState && !manualRun && runBlocker ? (
+              <span className="wk-run-reason">{runBlocker}</span>
+            ) : null}
           </div>
           <div>
-            {t.status === 'working' && <Button small disabled={action.busy} onClick={() => startTransition('paused')}>Pause</Button>}
+            {canRun && <Button small variant="primary" disabled={action.busy} onClick={() => void runNow()}>Run now</Button>}
+            {canStopRun && <Button small disabled={action.busy} onClick={() => startTransition('paused', true)}>Stop</Button>}
+            {t.status === 'working' && !manualRun && <Button small disabled={action.busy} onClick={() => startTransition('paused')}>Pause</Button>}
             {t.status === 'paused' && !resolvingPause && !t.manual_gate && <Button small disabled={action.busy} onClick={() => startTransition('queued')}>Resume</Button>}
-            {t.status === 'queued' && !execution.data.enabled && <Link className="btn btn-secondary btn-sm" to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link>}
+            {t.status === 'queued' && !execution.data.enabled && !manualRun && <Link className="btn btn-secondary btn-sm" to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link>}
           </div>
         </div>
       )}
-      {execution.data?.enabled === false && !execution.data.projection?.manual && ['working', 'waiting'].includes(t.status) && (
+      {execution.data?.enabled === false && !(manualRun || projection?.manual) && ['working', 'waiting'].includes(t.status) && (
         <p className="ui-callout ui-callout-warn">Automatic execution is disabled. <Link to={workLink(hat, { view: 'rules', project: t.project })}>Project rules</Link></p>
       )}
       {t.manual_gate && t.status === 'paused' && (
@@ -770,7 +807,7 @@ export function TicketDetail({
       {transition && (
         <form
           className="ui-group wk-form-group"
-          aria-label={statusLabel[transition.status]}
+          aria-label={transition.stopRun ? 'Stop manual run' : statusLabel[transition.status]}
           onSubmit={async (e) => {
             e.preventDefault()
             const update = await patch(
@@ -792,7 +829,7 @@ export function TicketDetail({
             if (update) setTransition(null)
           }}
         >
-          <div className="wk-dec-head"><Icon name={ticketState[transition.status].icon} variant="16/solid" size={16} /><div><h3>{transition.status === 'queued' ? (t.status === 'paused' ? 'Resume' : 'Send back') : transition.status === 'done' ? 'Complete' : transition.status === 'paused' ? 'Pause' : 'Cancel ticket'}</h3></div></div>
+          <div className="wk-dec-head"><Icon name={ticketState[transition.status].icon} variant="16/solid" size={16} /><div><h3>{transition.stopRun ? 'Stop manual run' : transition.status === 'queued' ? (t.status === 'paused' ? 'Resume' : 'Send back') : transition.status === 'done' ? 'Complete' : transition.status === 'paused' ? 'Pause' : 'Cancel ticket'}</h3></div></div>
           <div className="wk-dec-body">
             <Textarea required autoFocus label={transition.status === 'done' ? 'Result and evidence' : transition.status === 'queued' ? 'Note for the next round' : 'Reason or next move'} value={reason} onChange={(e) => setReason(e.target.value)} />
             {transition.status === 'done' && externalDelivery(reason) && (

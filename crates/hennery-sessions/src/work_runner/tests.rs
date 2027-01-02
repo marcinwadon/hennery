@@ -128,7 +128,7 @@ fn interrupted_external_effect_blocks_and_old_session_loses_authority() {
     assert_eq!(f.count(), 1);
     let c = f.store.conn();
     assert_eq!(
-        c.query_row("SELECT count(*) FROM work_active_assignments", [], |r| r
+        c.query_row("SELECT count(*) FROM work_current_assignments", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
         0
@@ -1070,4 +1070,186 @@ fn upgrade_restores_an_existing_ordinary_question_from_attempt_and_history() {
     assert_eq!(read["text"], question);
     assert_eq!(read["version"], updated.version);
     assert_eq!(read["kind"], "ordinary_work_question");
+}
+
+fn request_manual(f: &Fixture, ticket: &Ticket, revision: i64, key: &str) -> Result<Ticket> {
+    let mut conn = f.store.conn();
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let ticket = manual_run::request_in(
+        &tx,
+        &f.store,
+        &f.hat,
+        Some("alpha"),
+        &ticket.id,
+        ticket.version,
+        revision,
+        key,
+        "operator:manual-run",
+    )?;
+    tx.commit()?;
+    Ok(ticket)
+}
+
+fn set_autostart(f: &Fixture, enabled: bool) {
+    let mut conn = f.store.conn();
+    let tx = conn.transaction().unwrap();
+    let owner = f.store.owner_id();
+    let mut runner = runner_in(&tx, owner, &f.hat, "alpha").unwrap().unwrap();
+    runner.enabled = enabled;
+    api::save_runner_in(&tx, owner, &f.hat, "alpha", runner).unwrap();
+    tx.commit().unwrap();
+}
+
+#[test]
+fn manual_attempt_uses_project_capacity_and_survives_autostart_toggles_until_stopped() {
+    let f = Fixture::new();
+    set_autostart(&f, false);
+    let sibling = f
+        .store
+        .create_ticket(
+            &f.hat,
+            "operator",
+            &serde_json::from_value(json!({"title":"Other queued","project":"alpha","request_key":"other"})).unwrap(),
+        )
+        .unwrap();
+    let paused = f
+        .store
+        .update_ticket(
+            &f.hat,
+            &f.ticket.id,
+            "operator",
+            &UpdateTicket {
+                expected_version: f.ticket.version,
+                request_key: "pause".into(),
+                status: Some("paused".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let queued = request_manual(&f, &paused, 2, "launch").unwrap();
+    assert_eq!(queued.status, "queued");
+    assert_eq!(
+        request_manual(&f, &paused, 2, "launch").unwrap().version,
+        queued.version
+    );
+    assert_eq!(
+        request_manual(&f, &queued, 2, "new-key").unwrap_err().to_string(),
+        "work_manual_pending"
+    );
+    assert_eq!(
+        request_manual(&f, &sibling, 1, "old-config").unwrap_err().to_string(),
+        "work_runner_revision"
+    );
+
+    // Capacity is shared even with other explicitly authorized requests.
+    let other = request_manual(&f, &sibling, 2, "also-launch").unwrap();
+    f.assign();
+    let session = f.session();
+    f.store.assign_work(&f.hat, "alpha", &other.id, "host").unwrap();
+    assert_eq!(f.count(), 1);
+    set_autostart(&f, true);
+    set_autostart(&f, false);
+    assert_eq!(f.ticket().status, "working");
+    assert!(
+        f.store
+            .work_answer_allowed_in(&f.store.conn(), &session, "pending")
+            .unwrap()
+    );
+    {
+        let c = f.store.conn();
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM work_current_assignments WHERE session_id=?1",
+                [&session],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+
+    // Stop removes the worker fence and also prevents a later fresh attempt.
+    let stopped = f
+        .store
+        .update_ticket(
+            &f.hat,
+            &f.ticket.id,
+            "operator",
+            &UpdateTicket {
+                expected_version: f.ticket().version,
+                request_key: "stop".into(),
+                status: Some("paused".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(stopped.status, "paused");
+    assert!(
+        !f.store
+            .work_answer_allowed_in(&f.store.conn(), &session, "pending")
+            .unwrap()
+    );
+    f.store.assign_work(&f.hat, "alpha", &other.id, "host").unwrap();
+    assert_eq!(f.count(), 1);
+    f.store
+        .conn()
+        .execute("UPDATE sessions SET lifecycle='closed' WHERE id=?1", [&session])
+        .unwrap();
+    f.store.reconcile_work(|_| true).unwrap();
+    f.store.assign_work(&f.hat, "alpha", &other.id, "host").unwrap();
+    assert_eq!(f.count(), 2);
+    f.assign();
+    assert_eq!(f.count(), 2);
+}
+
+#[test]
+fn manual_authorization_is_invalidated_by_later_ticket_edits_and_never_replayed_as_a_new_attempt() {
+    let f = Fixture::new();
+    set_autostart(&f, false);
+    let queued = request_manual(&f, &f.ticket, 2, "first").unwrap();
+    f.store
+        .update_ticket(
+            &f.hat,
+            &queued.id,
+            "operator",
+            &UpdateTicket {
+                expected_version: queued.version,
+                request_key: "change".into(),
+                next_action: Some("Revised before launch".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.assign();
+    assert_eq!(f.count(), 0);
+    assert_eq!(
+        request_manual(&f, &f.ticket, 2, "first").unwrap().version,
+        queued.version
+    );
+    f.assign();
+    assert_eq!(f.count(), 0);
+    request_manual(&f, &f.ticket(), 2, "fresh").unwrap();
+    f.assign();
+    assert_eq!(f.count(), 1);
+}
+
+#[test]
+fn changing_the_runner_binding_voids_a_queued_manual_request() {
+    let f = Fixture::new();
+    set_autostart(&f, false);
+    request_manual(&f, &f.ticket, 2, "launch").unwrap();
+    {
+        let mut conn = f.store.conn();
+        let tx = conn.transaction().unwrap();
+        let owner = f.store.owner_id();
+        let mut runner = runner_in(&tx, owner, &f.hat, "alpha").unwrap().unwrap();
+        runner.cwd = "/different-folder".into();
+        api::save_runner_in(&tx, owner, &f.hat, "alpha", runner).unwrap();
+        tx.commit().unwrap();
+    }
+    f.assign();
+    assert_eq!(f.count(), 0);
+    request_manual(&f, &f.ticket(), 3, "reviewed-new-folder").unwrap();
+    f.assign();
+    assert_eq!(f.count(), 1);
 }
