@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.26.0
+
+- Verify the literal root package version of one GitHub pull request at its exact observed head with a one-shot, read-only host check.
+- Run trusted cross-repository Work with the saved project runtime. Follow independently verified GitHub checks and review, and bound total attempts. Jira links remain context for paused intake.
+- Preview and apply versioned Work plans as paused tickets. An operator can approve a bounded software autopilot run for a reviewed plan. Autopilot starts off in every project.
+- Inspect the fleet-wide Work queue and drain admission for maintenance. Running turns can finish. Recover unsent launches without replaying an uncertain effect after collector loss.
+
 ## 0.25.0
 
 - Delegate an exact GitHub issue or pull request as paused Work and read its observed state. Jira links can carry context for a paused ticket.

@@ -26,6 +26,14 @@ pub enum WorkGithubRead {
         #[ts(type = "number[]")]
         numbers: Vec<u64>,
     },
+    /// Fixed read-only verifier, gated separately from ordinary GitHub reads.
+    PackageVersion {
+        #[ts(type = "number")]
+        number: u64,
+        head: String,
+        expected: String,
+        binding: String,
+    },
     Issue {
         #[ts(type = "number")]
         number: u64,
@@ -76,7 +84,7 @@ impl WorkGithubRead {
     /// Issue reads use the REST issue endpoint.
     pub fn query(&self) -> String {
         match self {
-            Self::Issue { .. } => String::new(),
+            Self::Issue { .. } | Self::PackageVersion { .. } => String::new(),
             Self::Pull { .. } => format!("query($o:String!,$r:String!,$n:Int!){{repository(owner:$o,name:$r){{pullRequest(number:$n){{{DETAIL} {PROOF}}}}}}}"),
             Self::Threads { .. } => "query($o:String!,$r:String!,$n:Int!,$c:String!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){nodes{id isResolved isOutdated comments(last:1){totalCount nodes{id updatedAt}}} pageInfo{hasNextPage endCursor}}}}}".into(),
             Self::Open { inventory } | Self::Closed { inventory } => {

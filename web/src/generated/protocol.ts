@@ -591,7 +591,7 @@ export type AcpProtocolPreference = "v1" | "v2" | "v2-v1";
  * collector never sends a frame that needs a capability to a host that
  * lacks it.
  */
-export type Capability = "workspaces" | "operator_workspaces" | "plugin_context" | "projects" | "work_github_read" | "images" | "files" | "park" | "idle_hold" | "cache_retention" | "idle_timeout" | "resolve_path" | "forget_session" | "mcp_servers" | "mcp_source_policy" | "mcp_native_sources" | "catalog_probe" | "catalog_probe_cancel" | "delegation_config" | "operator_resume" | "prompt_mailbox_snapshot" | "steering" | "skills" | "hook_sets" | "unstable_quota" | "workspace_prepare" | "agent_switch" | "quota_read";
+export type Capability = "workspaces" | "operator_workspaces" | "plugin_context" | "projects" | "work_github_read" | "work_package_version_v1" | "images" | "files" | "park" | "idle_hold" | "cache_retention" | "idle_timeout" | "resolve_path" | "forget_session" | "mcp_servers" | "mcp_source_policy" | "mcp_native_sources" | "catalog_probe" | "catalog_probe_cancel" | "delegation_config" | "operator_resume" | "prompt_mailbox_snapshot" | "steering" | "skills" | "hook_sets" | "unstable_quota" | "workspace_prepare" | "agent_switch" | "quota_read";
 
 /**
  * `hello.capabilities`. Deserialized leniently: a capability this build
@@ -859,7 +859,7 @@ export type Project = {
  */
 path: string, };
 
-export type WorkGithubRead = { "kind": "open", inventory: boolean, } | { "kind": "closed", inventory: boolean, } | { "kind": "pull", number: number, } | { "kind": "threads", number: number, } | { "kind": "tracked", numbers: number[], } | { "kind": "issue", number: number, };
+export type WorkGithubRead = { "kind": "open", inventory: boolean, } | { "kind": "closed", inventory: boolean, } | { "kind": "pull", number: number, } | { "kind": "threads", number: number, } | { "kind": "tracked", numbers: number[], } | { "kind": "package_version", number: number, head: string, expected: string, binding: string, } | { "kind": "issue", number: number, };
 
 /**
  * One subdirectory in a `browse_directory` answer (ACP core §7).

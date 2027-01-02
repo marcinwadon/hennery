@@ -1504,7 +1504,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hennery"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-gateway"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-host"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -1587,6 +1587,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "sha2 0.11.3",
  "tar",
  "tempfile",
@@ -1604,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-kernel"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1645,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-memory"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1678,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-pins"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1699,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-proto"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1710,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-sessions"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1747,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-testkit"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -1785,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "hennery-view"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "base64 0.23.1",
  "hennery-proto",

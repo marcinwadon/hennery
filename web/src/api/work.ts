@@ -70,7 +70,7 @@ export interface OriginSummary {
   problem: string | null
   changes: string[]
   proof: 'unverified'
-  proof_reason: 'source.unverified' | 'source.stale' | 'source.changed' | 'proof.no_attestation'
+  proof_reason: 'source.unverified' | 'source.stale' | 'source.changed' | 'proof.no_attestation' | 'proof.criterion_only'
 }
 type Observation = SourceFacts & {
   url: string
@@ -80,7 +80,22 @@ type Observation = SourceFacts & {
   assigned?: string[]
   review?: string | null
 }
+export interface Verification {
+  criterion: 'root.package_json.version'
+  name: string
+  availability: string
+  sequence: number
+  launch: false
+  state?: string
+  expected?: string
+  expires?: number
+  finished?: number | null
+  binding?: string
+  evidence?: { repository: string; number: number; head: string; base: string; tree: string; blob: string; sha256: string; passed: boolean }
+}
+
 export interface Origin extends OriginSummary {
+  verification?: Verification
   observer: string | null
   latest: Observation
   baseline: Observation

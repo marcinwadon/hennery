@@ -31,6 +31,7 @@ pub enum Capability {
     /// Project enumeration and browsing.
     Projects,
     WorkGithubRead,
+    WorkPackageVersionV1,
     /// Image content blocks in prompts.
     Images,
     /// Generic prompt files and bounded session artifact reads.
@@ -1241,6 +1242,10 @@ impl CollectorFrame {
     /// §5.4).
     pub fn probe_capability(&self) -> Result<Option<Capability>, NotAProbe> {
         match self {
+            Self::WorkGithubRead {
+                read: crate::github::WorkGithubRead::PackageVersion { .. },
+                ..
+            } => Ok(Some(Capability::WorkPackageVersionV1)),
             Self::WorkGithubRead { .. } => Ok(Some(Capability::WorkGithubRead)),
             Self::ListProjects { .. } | Self::BrowseDirectory { .. } => Ok(Some(Capability::Projects)),
             Self::ReadFile { .. } => Ok(Some(Capability::Files)),

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { when, workApi, type Origin, type OriginSummary, type Ticket } from '../../api/work'
+import { execApi, when, workApi, type Origin, type OriginSummary, type Ticket } from '../../api/work'
 import Dialog from '../../components/Dialog'
 import { useSessionScope } from '../../components/SessionScope'
 import { Button, Input, Select, Textarea } from '../../components/ui'
@@ -73,7 +73,7 @@ export function OriginPanel({ origin: o, ticket, reload }: { origin: Origin; tic
   const contract = o.contract
   return <section className="daily-facts wk-origin" aria-label="External source">
     <strong>{originLabel(o, now)}</strong>
-    <span>Business status belongs to the source. Local proof is unverified for this revision.</span>
+    <span>Business status belongs to the source. Local proof is unverified for this revision. A single check cannot close the ticket.</span>
     {o.checked && <span>Last complete read {when(o.checked)} · {latest.kind}</span>}
     {o.problem && <p role="alert">Last read incomplete · {o.problem} · {when(o.attempted!)}. Showing the previous snapshot.</p>}
     {latest.head && <span>Observed head {latest.head} · Reported checks {latest.checks || 'unknown'} · Review {latest.review || 'unknown'}</span>}
@@ -107,6 +107,9 @@ export function OriginPanel({ origin: o, ticket, reload }: { origin: Origin; tic
         </div>
       })}
     </details>
+    {o.verification && latest.kind === 'pull' &&
+      <PackageProof key={JSON.stringify([ticket.id, ticket.version, o.epoch, o.verification.sequence])}
+        o={o} ticket={ticket} reload={reload} host={host?.name} />}
     {o.observer && <Button small disabled={!host?.connected || action.busy} onClick={async () => {
       const result = await action.send<Ticket>('POST', workApi(ticket.hat_id) + '/work/origins', {
         url: latest.url, observer: o.observer, project: ticket.project,
@@ -115,5 +118,70 @@ export function OriginPanel({ origin: o, ticket, reload }: { origin: Origin; tic
       if (result) reload()
     }}>Read once via {host?.name ?? 'unavailable observer'}</Button>}
     {action.error && <p role="alert">{action.error} <Button small onClick={reload}>Reload ticket</Button></p>}
+  </section>
+}
+
+const messages: Record<string, string> = {
+  'wait.host': 'Waiting for the observation host.',
+  'wait.source_refresh': 'Read the source again before checking.',
+  'source.changed': 'Review the changed source. The original contract no longer matches.',
+  'contract.changed': 'Requires a paused task with its original scope and one criterion.',
+  'source.ownership': 'Check source ownership before proceeding.',
+  'profile.host_unsupported': 'Host lacks the package version verifier.',
+  'profile.observer_unavailable': 'The authorised observer is unavailable.',
+  'profile.checkout_unavailable': 'Could not verify a regular package.json at this head.',
+  'profile.provider_denied': 'The provider denied this read.',
+  'proof.running': 'Checking the pinned file…',
+  'wait.provider_limit': 'Provider limit reached. Retry after reset.',
+  'wait.provider': 'Provider busy. Retry later.',
+  'proof.expired': 'Check expired.',
+  'proof.revoked': 'Check revoked.',
+  'proof.stale': 'Source or ticket changed. Evidence is stale.',
+  'criterion.passed': 'Package version matched.',
+  'criterion.failed': 'Package version did not match.',
+}
+
+function PackageProof({ o, ticket, reload, host }: { o: Origin; ticket: Ticket; reload: () => void; host?: string }) {
+  const v = o.verification!
+  const now = useNow(1000)
+  const [expected, setExpected] = useState('')
+  const check = useWorkMutation()
+  const revoke = useWorkMutation()
+  const path = execApi(ticket.hat_id, ticket.id) + '/proof'
+  const availability = o.expires && now >= o.expires * 1000 ? 'wait.source_refresh' : v.availability
+  const state = v.state !== 'proof.revoked' && v.expires && now >= v.expires * 1000 ? 'proof.expired' : v.state
+  const ready = availability === 'ready' && v.name === 'github.package_version.v1' && v.criterion === 'root.package_json.version' && v.launch === false && host
+  const evidence = ready && (state === 'criterion.passed' || state === 'criterion.failed') ? v.evidence : null
+  return <section className="daily-facts wk-proof" aria-label="Package version check">
+    <strong>Package version check</strong>
+    {availability !== 'ready' && <span>{messages[availability] ?? availability}</span>}
+    {state && <span role="status">{messages[state] ?? state} · {v.expected}</span>}
+    {evidence && <details>
+      <summary>Inspect proof</summary>
+      <p>Check {v.sequence} · {evidence.repository} #{evidence.number} · {when(v.finished!)}</p>
+      <p>Head {evidence.head}</p><p>Base {evidence.base}</p>
+      <p>Tree {evidence.tree}</p><p>Blob {evidence.blob}</p><p>SHA-256 {evidence.sha256}</p>
+      <p>Binding {v.binding}</p>
+    </details>}
+    {v.sequence > 0 && state !== 'proof.revoked' && state !== 'proof.expired' && <>
+      <span>Expires {when(v.expires!)}</span>
+      <Button small disabled={revoke.busy} onClick={async () => {
+        await revoke.send('POST', path + '/' + v.sequence + '/revoke', {}, false)
+        reload()
+      }}>Revoke check</Button>
+    </>}
+    {ready && state !== 'proof.running' && <>
+      <p>Task outcome · {o.contract.finish}</p>
+      <p>Allow {host} to read the PR and compare only the root package.json version once at this head. No scripts, agent or writes. A new check replaces the last result.</p>
+      <Input label="Expected package version" value={expected} disabled={check.busy} onChange={event => setExpected(event.target.value)} />
+      <Button small disabled={check.busy || revoke.busy || !/^[a-zA-Z0-9.+-]{1,96}$/.test(expected)} onClick={async () => {
+        await check.send('POST', path, {
+          profile: v.name, expected, project: ticket.project, version: ticket.version, epoch: o.epoch,
+          observer: o.observer, revision: o.latest.revision, head: o.latest.head, previous: v.sequence,
+        })
+        reload()
+      }}>Verify package version once</Button>
+    </>}
+    {(check.error || revoke.error) && <p role="alert">{check.error || revoke.error}</p>}
   </section>
 }
