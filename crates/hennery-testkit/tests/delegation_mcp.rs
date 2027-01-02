@@ -2451,7 +2451,7 @@ async fn native_work_manual_run_uses_confirmed_full_access_with_autostart_off() 
 async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
     use hennery_proto::{
         delegation_host::{CatalogFreshness, ConfigCompleteness, ConfigEvidence, HostCatalog, SecurityClassification},
-        frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig},
+        frames::{CollectorFrame, ConfigValue, HostFrame, Indexed, SessionBody, SessionConfig, TurnOutcome},
     };
     let h = Harness::new().await;
     let conn = hennery_kernel::db::open(&h._dir.path().join("hennery.db")).unwrap();
@@ -2561,12 +2561,21 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         let settings = rpc(&h.token, "work_config_read", json!({"project":project})).await;
         assert_eq!(settings["structuredContent"]["runner"]["session_config"], runtime);
         assert_eq!(settings["structuredContent"]["runner"]["enabled"], enabled);
-        let create = serde_json::from_value(json!({"project":project,"title":project,"request_key":project})).unwrap();
-        let ticket = h.state.store.create_ticket(&h.hat, "operator", &create).unwrap();
-        tickets.push((ticket.id, cwd));
+        tickets.push(cwd);
     }
-    let good = &tickets[0].0;
-    let bad = &tickets[1].0;
+    let bad = h
+        .state
+        .store
+        .create_ticket(
+            &h.hat,
+            "operator",
+            &serde_json::from_value(json!({
+                "project":"unoffered","title":"Unavailable runtime","request_key":"unoffered"
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .id;
     let verifier = h
         .state
         .store
@@ -2574,7 +2583,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
             "verifier",
             "host",
             "codex",
-            tickets[0].1.to_str().unwrap(),
+            tickets[0].to_str().unwrap(),
             &h.hat,
             None,
             McpContext {
@@ -2600,6 +2609,47 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         .store
         .ingest("verifier", 1, &SessionBody::session_started("r", "verify-work"))
         .unwrap();
+    let historical =
+        "Import both tickets paused. Keep them paused until individually selected. Do not write to the provider.";
+    assert!(
+        h.state
+            .store
+            .open_turn("verifier", "import-paused", &[json!({"type":"text","text":historical})])
+            .unwrap()
+    );
+    let imported = rpc(
+        &verifier,
+        "work_import",
+        json!({
+            "project":"explicit","expected_runner_revision":1,"request_key":"import-paused",
+            "tickets":[{"external_key":"SELECTED","title":"Implement the selected local task"},
+                       {"external_key":"SIBLING","title":"Keep this sibling paused"}]
+        }),
+    )
+    .await;
+    assert_eq!(imported["isError"], false, "{imported}");
+    let good = imported["structuredContent"]["ticket_ids"]["SELECTED"]
+        .as_str()
+        .unwrap();
+    let sibling = imported["structuredContent"]["ticket_ids"]["SIBLING"].as_str().unwrap();
+    for (offset, body) in [
+        SessionBody::TurnStarted {
+            turn_id: "import-paused".into(),
+            request_id: "import-paused".into(),
+        },
+        SessionBody::TurnEnded {
+            turn_id: "import-paused".into(),
+            outcome: TurnOutcome::Failed,
+            error: None,
+            usage: None,
+            stop_reason: None,
+        },
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.state.store.ingest("verifier", offset as u64 + 2, body).unwrap();
+    }
     if manual {
         assert!(
             h.state
@@ -2621,6 +2671,19 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         )
         .await;
         assert_eq!(requested["isError"], false, "{requested}");
+    } else {
+        let resume = browser
+            .patch(
+                h.url
+                    .replace("/mcp/builtin/hennery", &format!("/api/hats/{}/tickets/{good}", h.hat)),
+            )
+            .header("origin", ORIGIN)
+            .header("cookie", format!("__Host-hennery_session={cookie}"))
+            .json(&json!({"expected_version":1,"request_key":"resume-selected","status":"queued"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resume.status(), StatusCode::OK, "{}", resume.text().await.unwrap());
     }
     let options = vec![
         json!({"type":"select","id":"model","category":"model","currentValue":"other-model","options":[{"value":"test-model"},{"value":"other-model"}]}),
@@ -2679,11 +2742,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
                 {
                     assert!(!operator_initiated, "Work keeps the workspace root fence");
                     assert_eq!(agent, "codex");
-                    assert_eq!(
-                        cwd,
-                        tickets[0].1.to_str().unwrap(),
-                        "Unconfirmed modes must never attach"
-                    );
+                    assert_eq!(cwd, tickets[0].to_str().unwrap(), "Unconfirmed modes must never attach");
                     let worker_token = mcp
                         .mcp_servers
                         .into_iter()
@@ -2708,7 +2767,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(&attempt, good);
+    assert_eq!(attempt, good);
     assert_eq!(config.model.as_deref(), Some("test-model"));
     assert_eq!(config.mode.as_deref(), Some("agent-full-access"));
     assert_eq!(config.axes["reasoning_effort"], ConfigValue::Id("high".into()));
@@ -2765,12 +2824,26 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         loop {
             let frame = frames.recv().await.unwrap();
             if let CollectorFrame::DelegatedPrompt {
-                session_id, expected, ..
+                session_id,
+                content,
+                expected,
+                ..
             } = frame
             {
                 assert_eq!(session_id, session);
                 assert_eq!(expected.attach_generation, generation);
                 assert_eq!(expected.config_revision, 2);
+                let prompt = content[0]["text"].as_str().unwrap();
+                assert!(
+                    prompt.contains(&format!("Hennery admitted ticket {good} for attempt generation 1")),
+                    "{prompt}"
+                );
+                assert!(prompt.contains("governs initial admission"), "{prompt}");
+                assert!(
+                    !prompt.contains(historical),
+                    "The historical batch text stays outside the launch prompt"
+                );
+                assert!(!prompt.contains(sibling), "No other ticket is admitted");
                 break;
             }
             assert!(!matches!(frame, CollectorFrame::DelegatedAttach { .. }));
@@ -2802,7 +2875,24 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
     );
     let current = rpc(&worker_token, "work_current", json!({})).await;
     assert_eq!(current["isError"], false, "{current}");
-    assert_eq!(current["structuredContent"]["ticket"]["id"], *good);
+    assert_eq!(current["structuredContent"]["ticket"]["id"], good);
+    assert_eq!(current["structuredContent"]["ticket"]["original_request"], historical);
+    assert_eq!(
+        current["structuredContent"]["admission"],
+        json!({
+            "ticket_id":good,"generation":1,"kind":if manual {"manual_run"} else {"project_queue"},
+            "host_id":"host","agent":"codex","cwd":tickets[0]
+        })
+    );
+    let sibling_attempts = rpc(
+        &verifier,
+        "work_list_attempts",
+        json!({
+            "project":"explicit","expected_runner_revision":1,"ticket_id":sibling
+        }),
+    )
+    .await;
+    assert_eq!(sibling_attempts["structuredContent"]["total"], 0, "{sibling_attempts}");
     if manual {
         assert_eq!(succeeded["enabled"], false);
         assert_eq!(succeeded["manual_run"]["state"], "running");
@@ -2822,7 +2912,7 @@ async fn assert_work_launch_uses_approved_and_confirmed_config(manual: bool) {
         attempts["structuredContent"]["attempts"][0]["launch"]["confirmed"],
         true
     );
-    let rejected = execution(bad).await;
+    let rejected = execution(&bad).await;
     assert_eq!(rejected["attempts"][0]["launch"]["confirmed"], false, "{rejected}");
     assert_eq!(
         rejected["attempts"][0]["launch"]["error"], "configuration_unavailable",
