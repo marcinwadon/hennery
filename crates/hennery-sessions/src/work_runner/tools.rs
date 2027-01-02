@@ -145,15 +145,19 @@ struct Link {
 }
 
 fn bound(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext) -> Result<Ticket> {
-    let id: String = tx
+    assigned(tx, store, c).map(|(ticket, _)| ticket)
+}
+
+fn assigned(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext) -> Result<(Ticket, i64)> {
+    let (id, generation): (String, i64) = tx
         .query_row(
-            "SELECT ticket_id FROM work_current_assignments WHERE owner_id=?1 AND session_id=?2",
-            params![store.owner_id(), c.session_id()],
-            |r| r.get(0),
+            "SELECT ticket_id,generation FROM work_current_assignments WHERE owner_id=?1 AND session_id=?2 AND hat_id=?3",
+            params![store.owner_id(), c.session_id(), c.hat_id()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
         .context("work_assignment_changed")?;
-    store.get_ticket_in(tx, c.hat_id(), &id)
+    Ok((store.get_ticket_in(tx, c.hat_id(), &id)?, generation))
 }
 
 fn capture(tx: &Transaction<'_>, store: &Store, c: &SessionToolContext, project: &str, a: Capture) -> Result<Value> {
@@ -510,7 +514,15 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
     };
     if name == "work_current" {
         ensure!(args.as_object().is_some_and(|o| o.is_empty()), "invalid_arguments");
-        let t = bound(&tx, store, &c)?;
+        let (t, generation) = assigned(&tx, store, &c)?;
+        let manual = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_manual_runs WHERE owner_id=?1 AND hat_id=?2 AND project=?3
+               AND ticket_id=?4 AND generation=?5 AND cancelled=0)",
+            params![store.owner_id(), c.hat_id(), t.project, t.id, generation],
+            |r| r.get(0),
+        )?;
+        let admission = json!({"ticket_id":t.id,"generation":generation,
+            "kind":super::AdmissionKind::for_attempt(manual),"host_id":c.host_id(),"agent":c.agent(),"cwd":c.canonical_cwd()});
         let mut s=tx.prepare("SELECT generation,session_id,checkpoint,effect_pending,host_id,agent,cwd FROM work_attempts WHERE owner_id=?1 AND ticket_id=?2 ORDER BY generation DESC LIMIT 8")?;
         let checkpoints=s.query_map(params![store.owner_id(),t.id],|r|Ok(json!({"generation":r.get::<_,i64>(0)?,"session_id":r.get::<_,Option<String>>(1)?,"checkpoint":r.get::<_,String>(2)?,"effect_pending":r.get::<_,bool>(3)?,"host_id":r.get::<_,String>(4)?,"agent":r.get::<_,String>(5)?,"cwd":r.get::<_,String>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let links = crate::work_rules::ticket_links_in(&tx, store, c.hat_id(), &t.id)?;
@@ -549,7 +561,7 @@ fn execute_local(store: &Store, identity: &SessionIdentity, name: &str, args: Va
             s.query_map(params![store.owner_id(),c.hat_id(),t.parent_id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"original_request":r.get::<_,String>(1)?,"authority":r.get::<_,Option<String>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?
         };
         return Ok(
-            json!({"ticket":t,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
+            json!({"ticket":t,"admission":admission,"project_repositories":repositories,"operator_answers":operator_answers,"delegated_answers":delegated_answers,"operator_instructions":store.operator_instructions_in(&tx,c.hat_id(),&t.id)?,"parent_scope":parent_scope,"checkpoints":checkpoints,"children":children,"linked_sources":links}),
         );
     }
     let key = args
